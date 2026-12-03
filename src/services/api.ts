@@ -1274,6 +1274,7 @@ export class ChatAPI {
       method: 'POST',
       body: JSON.stringify({
         action,
+        ...(action === 'deleteConversation' ? { delete_intent: 'user_confirmed_v1' } : {}),
         client_conversation_id: conversationId,
         expected_identity_id: this.expectedIdentityId,
       }),
@@ -1350,6 +1351,7 @@ export class ChatAPI {
       signal: options.signal,
       body: JSON.stringify(this.protectedPayload({
         action: 'deleteSavedConversation',
+        delete_intent: 'user_confirmed_v1',
         client_conversation_id: conversationId,
         expected_revision: expectedRevision,
       })),

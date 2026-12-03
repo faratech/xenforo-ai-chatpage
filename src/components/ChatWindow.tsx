@@ -818,6 +818,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
       currentId: id,
       createdFallback: !loaded.store.conversations[id],
       tombstones: loaded.store.tombstones,
+      explicitDeletions: loaded.store.explicitDeletions ?? {},
       pendingServerDeletions: loaded.store.pendingServerDeletions,
       unavailable: loaded.unavailable,
       requestedId,
@@ -923,6 +924,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
   const textFieldRef = useRef<HTMLDivElement>(null);
   const conversationsRef = useRef(conversations);
   const currentConversationIdRef = useRef(currentConversationId);
+  const explicitDeletionsRef = useRef(initialChatState.explicitDeletions);
   const tombstonesRef = useRef(initialChatState.tombstones);
   const pendingDeletionsRef = useRef(initialChatState.pendingServerDeletions);
   const pendingDeletionRetryAtRef = useRef<Record<string, number>>({});
@@ -1078,6 +1080,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
       version: 5,
       conversations: conversationsRef.current,
       tombstones: tombstonesRef.current,
+      explicitDeletions: explicitDeletionsRef.current,
       pendingServerDeletions: pendingDeletionsRef.current,
       trimmed: {},
     }, currentConversationIdRef.current);
@@ -1094,21 +1097,14 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     // markers into the written envelope, so another tab cannot merge the
     // excess straight back, and no server deletion is queued — hitting the
     // history limit is not the user asking to delete their account's copy.
-    if (result.evictedIds.length) {
-      const evictedAt = Date.now();
-      tombstonesRef.current = { ...tombstonesRef.current };
-      pendingDeletionsRef.current = { ...pendingDeletionsRef.current };
-      for (const id of result.evictedIds) {
-        tombstonesRef.current[id] = evictedAt;
-        pendingDeletionsRef.current[id] = evictedAt;
-      }
+    if (result.persisted && result.evictedIds.length) {
       queueMicrotask(() => {
         setConversations(previous => {
           const next = { ...previous };
           for (const id of result.evictedIds) delete next[id];
           return next;
         });
-        setErrorMessage('Browser storage is full. The oldest conversations were removed to keep saving history.');
+        setErrorMessage('Browser storage is full. The oldest conversations were removed from this browser to keep saving history.');
       });
     } else if (!result.persisted) {
       queueMicrotask(() => setErrorMessage('Browser storage is full. New chat history will not persist after reload.'));
@@ -2026,6 +2022,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
 
   const retryPendingDeletions = useCallback(() => {
     for (const conversationId of Object.keys(pendingDeletionsRef.current)) {
+      if (explicitDeletionsRef.current[conversationId] === undefined) continue;
       if ((pendingDeletionRetryAtRef.current[conversationId] ?? 0) > Date.now()) continue;
       void ChatAPI.deleteConversation(conversationId).then(() => {
         tombstonesRef.current = {
@@ -2078,8 +2075,10 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
 
     // Tombstone first: the deletion must win across tabs even if another
     // tab writes this conversation again before seeing our update.
-    tombstonesRef.current = { ...tombstonesRef.current, [conversationId]: Date.now() };
-    pendingDeletionsRef.current = { ...pendingDeletionsRef.current, [conversationId]: Date.now() };
+    const deletedAt = Date.now();
+    explicitDeletionsRef.current = { ...explicitDeletionsRef.current, [conversationId]: deletedAt };
+    tombstonesRef.current = { ...tombstonesRef.current, [conversationId]: deletedAt };
+    pendingDeletionsRef.current = { ...pendingDeletionsRef.current, [conversationId]: deletedAt };
     if (scrollPositionsRef.current[conversationId] !== undefined) {
       const nextScrollPositions = { ...scrollPositionsRef.current };
       delete nextScrollPositions[conversationId];
@@ -2286,6 +2285,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
       version: 5,
       conversations: nextConversations,
       tombstones,
+      explicitDeletions: explicitDeletionsRef.current,
       pendingServerDeletions: {},
       trimmed: {},
     }, conversationId);
@@ -2362,7 +2362,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
           }
         }
 
-        const tombstoned = summaries.filter(summary => tombstonesRef.current[summary.id] !== undefined);
+        const tombstoned = summaries.filter(summary => explicitDeletionsRef.current[summary.id] !== undefined);
         const tombstoneResults = await settleInBatches(tombstoned.map(summary => async () => {
           try {
             await ChatAPI.deleteSavedConversation(summary.id, summary.revision, { signal: controller.signal });
@@ -2635,9 +2635,11 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
           version: 5,
           conversations: previous,
           tombstones: tombstonesRef.current,
+          explicitDeletions: explicitDeletionsRef.current,
           pendingServerDeletions: pendingDeletionsRef.current,
           trimmed: {},
         }, remote);
+        explicitDeletionsRef.current = merged.explicitDeletions ?? {};
         tombstonesRef.current = merged.tombstones;
         pendingDeletionsRef.current = merged.pendingServerDeletions;
         return enforceCapWithLocalTrim(merged.conversations, currentConversationIdRef.current);
@@ -4030,6 +4032,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
           [active.conversationId]: restored,
         },
         tombstones: tombstonesRef.current,
+        explicitDeletions: explicitDeletionsRef.current,
         pendingServerDeletions: pendingDeletionsRef.current,
         trimmed: {},
       }, currentConversationIdRef.current);
