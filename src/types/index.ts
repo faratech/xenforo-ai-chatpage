@@ -131,6 +131,8 @@ export interface ChatStoreV4 {
 /** Current envelope; v4 remains readable for migration and older open tabs. */
 export interface ChatStoreV5 extends Omit<ChatStoreV4, 'version'> {
   version: 5;
+  /** IDs the member explicitly confirmed for deletion, including offline requests. */
+  explicitDeletions?: Record<string, number>;
 }
 
 /**

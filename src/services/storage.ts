@@ -288,6 +288,26 @@ const parseTimestampMap = (value: unknown): Record<string, number> => {
   return result;
 };
 
+// Older clients used the same tombstone for quota eviction and user deletion.
+// Keep ambiguous markers local and let authoritative cloud inventory restore
+// surviving copies. Only the current client records explicit deletion intent.
+const readDeletionState = (parsed: Record<string, unknown>) => {
+  const tombstones = parseTimestampMap(parsed.tombstones);
+  const pending = parseTimestampMap(parsed.pendingServerDeletions);
+  const trimmed = parseTimestampMap(parsed.trimmed);
+  const explicitDeletions = parseTimestampMap(parsed.explicitDeletions);
+  if (!isRecord(parsed.explicitDeletions)) {
+    for (const [id, time] of [...Object.entries(tombstones), ...Object.entries(pending)]) {
+      trimmed[id] = Math.max(trimmed[id] ?? 0, time);
+    }
+    return { tombstones: {}, pendingServerDeletions: {}, explicitDeletions, trimmed };
+  }
+  for (const id of Object.keys(pending)) {
+    if (explicitDeletions[id] === undefined) delete pending[id];
+  }
+  return { tombstones, pendingServerDeletions: pending, explicitDeletions, trimmed };
+};
+
 export const parseStore = (raw: string | null): ChatStoreV5 | null => {
   if (!raw) return null;
   try {
@@ -304,9 +324,7 @@ export const parseStore = (raw: string | null): ChatStoreV5 | null => {
     return {
       version: 5,
       conversations,
-      tombstones: parseTimestampMap(parsed.tombstones),
-      pendingServerDeletions: parseTimestampMap(parsed.pendingServerDeletions),
-      trimmed: parseTimestampMap(parsed.trimmed),
+      ...readDeletionState(parsed),
     };
   } catch {
     return null;
@@ -341,9 +359,7 @@ const parseV3Store = (raw: string | null): ChatStoreV3 | null => {
 const upgradeV3Store = (store: ChatStoreV3): ChatStoreV5 => ({
   version: 5,
   conversations: store.conversations,
-  tombstones: store.tombstones,
-  pendingServerDeletions: store.pendingServerDeletions,
-  trimmed: {},
+  ...readDeletionState({ ...store }),
 });
 
 export const emptyStore = (): ChatStoreV5 => ({
@@ -444,6 +460,10 @@ export const mergeStores = (local: ChatStoreV5, remote: ChatStoreV5): ChatStoreV
   for (const [id, timestamp] of Object.entries(remote.tombstones)) {
     tombstones[id] = Math.max(tombstones[id] ?? 0, timestamp);
   }
+  const explicitDeletions = { ...local.explicitDeletions };
+  for (const [id, timestamp] of Object.entries(remote.explicitDeletions ?? {})) {
+    explicitDeletions[id] = Math.max(explicitDeletions[id] ?? 0, timestamp);
+  }
   const pendingServerDeletions: Record<string, number> = { ...local.pendingServerDeletions };
   for (const [id, timestamp] of Object.entries(remote.pendingServerDeletions)) {
     pendingServerDeletions[id] = Math.max(pendingServerDeletions[id] ?? 0, timestamp);
@@ -459,7 +479,7 @@ export const mergeStores = (local: ChatStoreV5, remote: ChatStoreV5): ChatStoreV
   for (const [id, timestamp] of Object.entries(pendingServerDeletions)) {
     if ((tombstones[id] ?? 0) > timestamp) delete pendingServerDeletions[id];
   }
-  return applyTombstones({ version: 5, conversations, tombstones, pendingServerDeletions, trimmed });
+  return applyTombstones({ version: 5, conversations, tombstones, pendingServerDeletions, explicitDeletions, trimmed });
 };
 
 const sortedByKey = <T>(map: Record<string, T>): Record<string, T> => {
@@ -481,6 +501,7 @@ export const serializeStore = (store: ChatStoreV5): string => JSON.stringify({
   tombstones: sortedByKey(store.tombstones),
   pendingServerDeletions: sortedByKey(store.pendingServerDeletions),
   trimmed: sortedByKey(store.trimmed),
+  explicitDeletions: sortedByKey(store.explicitDeletions ?? {}),
 });
 
 // DOMException does not extend Error in every runtime; match on shape.
@@ -575,6 +596,7 @@ export const loadStore = (userId: string): LoadResult => {
           reduced.tombstones = store.tombstones;
           reduced.pendingServerDeletions = store.pendingServerDeletions;
           reduced.trimmed = store.trimmed;
+          reduced.explicitDeletions = store.explicitDeletions;
           localStorage.setItem(keys.store, serializeStore(reduced));
           store = reduced;
           persisted = true;
@@ -728,7 +750,7 @@ export const saveStore = (
       // the evicted conversation would merge it straight back. Callers that
       // treat quota eviction as deletion (persistStore) additionally
       // tombstone these ids; the trimmed marker alone already defeats
-      // cross-tab resurrection for callers that discard the SaveResult.
+      // cross-tab resurrection without requesting any account deletion.
       prepared = markTrimmed({ ...prepared, conversations }, [oldest.id]);
     }
   }

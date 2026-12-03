@@ -526,6 +526,7 @@ describe('cross-tab deletion propagation', () => {
       version: 5,
       conversations: {},
       tombstones: { [conversationId]: Date.now() },
+      explicitDeletions: { [conversationId]: Date.now() },
       pendingServerDeletions: {},
       trimmed: {},
     };
@@ -565,6 +566,7 @@ describe('cross-tab deletion propagation', () => {
       version: 5,
       conversations: {},
       tombstones: { [conversationId]: Date.now() },
+      explicitDeletions: { [conversationId]: Date.now() },
       pendingServerDeletions: {},
       trimmed: {},
     };

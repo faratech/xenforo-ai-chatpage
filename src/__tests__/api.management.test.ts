@@ -33,6 +33,16 @@ afterEach(() => {
 });
 
 describe('attachment and share management API contracts', () => {
+  it('marks only explicitly confirmed single-chat deletions on the wire', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(jsonResponse({ success: true }))));
+    await ChatAPI.deleteConversation('conv_1');
+    await ChatAPI.deleteSavedConversation('conv_1', 3);
+    await ChatAPI.clearConversation('conv_1');
+    expect(jsonBodyAt(0).delete_intent).toBe('user_confirmed_v1');
+    expect(jsonBodyAt(1).delete_intent).toBe('user_confirmed_v1');
+    expect(jsonBodyAt(2)).not.toHaveProperty('delete_intent');
+  });
+
   it('deletes an attachment through the protected JSON wire', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
       success: true,

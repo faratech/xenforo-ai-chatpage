@@ -1373,6 +1373,53 @@ describe('authenticated history, feedback, and sharing', () => {
     apiMocks.getSavedConversation.mockResolvedValue({ success: true, conversation });
   };
 
+  it('rehydrates a surviving account chat after a legacy browser queued an ambiguous delete', async () => {
+    mockCloudList();
+    window.localStorage.setItem('chat_store:v5:42', JSON.stringify({
+      version: 5, conversations: {}, tombstones: { conv_cloud: 1000 },
+      pendingServerDeletions: { conv_cloud: 1000 }, trimmed: { conv_cloud: 999 },
+    }));
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    expect(await screen.findByText('Cloud answer')).toBeInTheDocument();
+    expect(apiMocks.deleteConversation).not.toHaveBeenCalled();
+    expect(apiMocks.deleteSavedConversation).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('keeps browser quota eviction local (permanent failure %s)', async permanent => {
+    const key = 'chat_store:v5:guest_quota';
+    const conversation = (id: string, time: number) => ({
+      id, title: id, createdAt: time, updatedAt: time,
+      messages: [{ id: id + '_message', role: 'ai', rawContent: id + ' content', timestamp: time }],
+    });
+    window.localStorage.setItem(key, JSON.stringify({
+      version: 5,
+      conversations: { current: conversation('current', 2000), oldest: conversation('oldest', 1000) },
+      tombstones: {}, pendingServerDeletions: {}, trimmed: {},
+    }));
+    window.localStorage.setItem('current_conversation_id:v5:guest_quota', 'current');
+    const realWrite = window.localStorage.setItem.bind(window.localStorage);
+    vi.spyOn(window.localStorage, 'setItem').mockImplementation((item: string, value: string) => {
+      if (item === key && (permanent || JSON.parse(value).conversations.oldest)) {
+        throw new DOMException('Full', 'QuotaExceededError');
+      }
+      realWrite(item, value);
+    });
+
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_quota" />);
+    await screen.findByText(/Browser storage is full/);
+    fireEvent.click(screen.getByLabelText('Open chat history'));
+    if (permanent) {
+      expect((await screen.findAllByText('oldest')).length).toBeGreaterThan(0);
+    } else {
+      const saved = JSON.parse(window.localStorage.getItem(key)!);
+      expect(saved.trimmed.oldest).toEqual(expect.any(Number));
+      expect(saved.tombstones).toEqual({});
+      expect(saved.pendingServerDeletions).toEqual({});
+    }
+    expect(apiMocks.deleteConversation).not.toHaveBeenCalled();
+    expect(apiMocks.deleteSavedConversation).not.toHaveBeenCalled();
+  });
+
   it('removes a previously synced local record absent from a complete cloud inventory', async () => {
     window.localStorage.setItem('chat_store:v5:42', JSON.stringify({
       version: 5,
@@ -3206,7 +3253,7 @@ describe('the relocated forum ad', () => {
     expect(screen.queryByLabelText('Advertisement')).not.toBeInTheDocument();
     const removeLoader = withAdSenseLoader();
     expect(await screen.findByLabelText('Advertisement')).toBeInTheDocument();
-    expect(pushed).toHaveLength(1);
+    await waitFor(() => expect(pushed).toHaveLength(1));
     removeLoader();
   });
 

@@ -73,8 +73,10 @@ describe('storage migrations', () => {
     storage.failWrites(keys.store, 10);
     const loaded = loadStore('support-migration');
     expect(loaded.store.conversations.conv_old.draft).toBe('Unsent diagnostic details');
-    expect(loaded.store.tombstones.conv_deleted).toBe(3000);
-    expect(loaded.store.pendingServerDeletions.conv_pending).toBe(2500);
+    expect(loaded.store.trimmed.conv_deleted).toBe(3000);
+    expect(loaded.store.tombstones).toEqual({});
+    expect(loaded.store.trimmed.conv_pending).toBe(2500);
+    expect(loaded.store.pendingServerDeletions).toEqual({});
     expect(storage.getItem(keys.legacyStoreV4)).toBe(legacy);
     storage.failWrites(keys.store, 0);
     saveStore('support-migration', loaded.store, 'conv_old');
@@ -128,7 +130,7 @@ describe('storage migrations', () => {
     expect(parseStore(storage.getItem(keys.store))?.version).toBe(5);
   });
 
-  it('upgrades v3 while preserving conversations, tombstones, and pending deletions', () => {
+  it('preserves v3 transcripts and converts ambiguous deletion markers into browser-only trims', () => {
     const keys = storageKeys('42');
     storage.setItem(keys.legacyStoreV3, JSON.stringify({
       version: 3,
@@ -143,8 +145,9 @@ describe('storage migrations', () => {
     expect(loaded.store.version).toBe(5);
     expect(loaded.currentId).toBe('conv_1');
     expect(loaded.store.conversations.conv_1).toBeDefined();
-    expect(loaded.store.tombstones).toEqual({ conv_gone: 2_000 });
-    expect(loaded.store.pendingServerDeletions).toEqual({ conv_pending: 3_000 });
+    expect(loaded.store.trimmed).toEqual({ conv_gone: 2_000, conv_pending: 3_000 });
+    expect(loaded.store.tombstones).toEqual({});
+    expect(loaded.store.pendingServerDeletions).toEqual({});
     expect(storage.getItem(keys.legacyStoreV3)).toBeNull();
     expect(storage.getItem(keys.legacyCurrentV3)).toBeNull();
   });
@@ -337,6 +340,7 @@ describe('tombstones', () => {
     saveStore('42', {
       ...emptyStore(),
       tombstones: { conv_deleted: deletedAt },
+      explicitDeletions: { conv_deleted: deletedAt },
       pendingServerDeletions: { conv_deleted: deletedAt },
     }, 'conv_other');
 
@@ -585,6 +589,7 @@ describe('pending server deletions', () => {
       ...emptyStore(),
       conversations: { conv_current: conversation('conv_current', 1_000) },
       tombstones: { conv_gone: Date.now() },
+      explicitDeletions: { conv_gone: Date.now() },
       pendingServerDeletions: { conv_gone: Date.now() },
     };
     saveStore('42', store, 'conv_current');
@@ -615,6 +620,7 @@ describe('pending server deletions', () => {
       ...emptyStore(),
       conversations: { conv_current: conversation('conv_current', Date.now()) },
       tombstones: { conv_pending: queuedAt },
+      explicitDeletions: { conv_pending: queuedAt },
       pendingServerDeletions: { conv_pending: queuedAt },
     }, 'conv_current');
 
