@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
@@ -234,7 +234,8 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
   const conversationMenuId = useId();
   const handleMobileOpen = useCallback(() => onOpen?.(), [onOpen]);
 
-  useEffect(() => {
+  // Save the opener before the drawer's focus trap moves focus in its passive effect.
+  useLayoutEffect(() => {
     if (open && !previousMobileOpenRef.current) {
       const activeElement = document.activeElement;
       if (activeElement instanceof HTMLElement && !activeElement.closest('.wf-history-mobile-drawer')) {

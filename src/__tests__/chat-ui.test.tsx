@@ -3220,6 +3220,12 @@ describe('the relocated forum ad', () => {
     document.getElementById('wf-ad-breadcrumb')?.remove();
     delete window.adsbygoogle;
     delete (window as Window & { __wfAdGate?: unknown }).__wfAdGate;
+    if (vi.isFakeTimers()) {
+      // Removing an iframe queues a shared jsdom render. Losing its timer
+      // leaves later streaming tests waiting forever for an animation frame.
+      cleanup();
+      vi.runOnlyPendingTimers();
+    }
     vi.useRealTimers();
   });
 
