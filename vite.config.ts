@@ -149,36 +149,33 @@ export default defineConfig(({ command, mode }) => {
             }
             return 'static/media/[name]-[hash][extname]';
           },
-          manualChunks(id) {
-            // Bootstrap and the lazy preferences dialog share the install
-            // prompt singleton. Keep it content-hashed so no lazy chunk ever
-            // imports the stable main.js release entry.
-            if (id.endsWith('/src/services/pwa.ts')) {
-              return 'pwa';
-            }
-            if (id === '\0vite/preload-helper.js') {
-              return 'preload-runtime';
-            }
-            // Vite 8.3 folds shared formatting code into ChatWindow by
-            // default, pushing that lazy chunk past the release size cap.
-            if (id.endsWith('/src/utils/helpers.ts')) {
-              return 'helpers';
-            }
-            if (id.includes('node_modules/@mui/icons-material/')) {
-              return 'mui-icons';
-            }
-            if (id.includes('node_modules/@mui/')) {
-              return 'mui';
-            }
-            if (id.includes('node_modules/@emotion/')) {
-              return 'emotion';
-            }
-            if (
-              id.includes('node_modules/react/') ||
-              id.includes('node_modules/react-dom/')
-            ) {
-              return 'vendor';
-            }
+          codeSplitting: {
+            groups: [
+              // Keep shared bootstrap imports hashed. Lazy routes must never
+              // import the stable main.js entry, even for the PWA singleton.
+              { name: 'pwa', test: /\/src\/services\/pwa\.ts$/ },
+              { name: 'preload-runtime', test: id => id === '\0vite/preload-helper.js' },
+              { name: 'helpers', test: /\/src\/utils\/helpers\.ts$/ },
+              { name: 'vendor', test: /node_modules\/(react|react-dom)\// },
+              { name: 'mui', test: /node_modules\/(@mui|@emotion)\// },
+              // Compress related dialogs together. Keep their dependencies in
+              // shared chunks so these optional routes stay off the startup path.
+              {
+                name: 'SupportCasesDialog',
+                test: /\/src\/components\/(SupportCasesDialog|GuidedSupportPanel|SupportResponseDetails)\.tsx$/,
+                includeDependenciesRecursively: false,
+              },
+              {
+                name: 'ExportConversationDialog',
+                test: /\/src\/(components\/ExportConversation(Collection)?Dialog\.tsx|services\/conversationExport\.ts)$/,
+                includeDependenciesRecursively: false,
+              },
+              {
+                name: 'PreferencesDialog',
+                test: /\/src\/components\/(AccountDataDialog|ShareLinksDialog|PreferencesDialog)\.tsx$/,
+                includeDependenciesRecursively: false,
+              },
+            ],
           },
         },
       },
