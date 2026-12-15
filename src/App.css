@@ -37,7 +37,8 @@
   --wf-shadow-menu: rgba(0, 0, 0, 0.14) 0 6px 20px 0, rgba(0, 0, 0, 0.08) 0 1px 3px 0;
   --wf-column: 720px;
   --wf-radius: 8px;
-  --wf-font: 'Segoe UI Variable Text', 'Segoe UI', -apple-system, BlinkMacSystemFont, Inter, Roboto, 'Helvetica Neue', Arial, sans-serif;
+  /* Same stack as the forum, whose own rule sets the font on form controls. */
+  --wf-font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --wf-mono: Consolas, 'Cascadia Mono', ui-monospace, 'SF Mono', Menlo, Monaco, monospace;
   color-scheme: light;
 }

@@ -53,7 +53,6 @@ export const Icon = ({ name, size = 18, className, style }: {
     width={size}
     height={size}
     viewBox="0 0 24 24"
-    fill={name === 'stop' ? 'currentColor' : 'none'}
     stroke="currentColor"
     strokeWidth={name === 'more' ? 2.75 : 1.75}
     strokeLinecap="round"
@@ -61,7 +60,9 @@ export const Icon = ({ name, size = 18, className, style }: {
     aria-hidden="true"
     focusable="false"
     className={className}
-    style={{ flexShrink: 0, ...style }}
+    // Inline because the host forum ships `svg { fill: currentColor }`, which
+    // outranks a fill attribute and turns every outline into a blob.
+    style={{ flexShrink: 0, fill: name === 'stop' ? 'currentColor' : 'none', ...style }}
   >
     <path d={PATHS[name]} />
   </svg>
