@@ -14,6 +14,7 @@ interface ChatIdentity {
   userName: string;
   userId: string;
   identityId: string;
+  initialCapabilities?: unknown;
 }
 
 const ACTIVATION_BURST_MS = 500;
@@ -21,7 +22,6 @@ export const IDENTITY_FRESHNESS_MS = 30_000;
 
 export interface AppProps {
   initialIdentityPromise?: Promise<UserData> | null;
-  initialCapabilitiesPromise?: Promise<unknown> | null;
   initialChatWindow?: typeof import('./components/ChatWindow').ChatWindow;
 }
 
@@ -46,7 +46,6 @@ const LazyChatWindow = lazy(() => loadLazyModule(async () => {
  */
 const App: React.FC<AppProps> = ({
   initialIdentityPromise = null,
-  initialCapabilitiesPromise = null,
   initialChatWindow: ChatWindow = LazyChatWindow,
 }) => {
   const domain = ENV.getCurrentDomain();
@@ -95,11 +94,12 @@ const App: React.FC<AppProps> = ({
             retryable: false,
           });
         }
-        const nextIdentity = {
+        const nextIdentity: ChatIdentity = {
           userAvatar: data.avatar || `${domain}/images/default-avatar.webp`,
           userName: data.name || 'Guest',
           userId: resolvedId,
           identityId,
+          ...(data.capabilities !== undefined ? { initialCapabilities: data.capabilities } : {}),
         };
         ChatAPI.setExpectedIdentityId(identityId);
         identityRef.current = nextIdentity;
@@ -336,7 +336,7 @@ const App: React.FC<AppProps> = ({
             userName={identity.userName}
             userId={identity.userId}
             identityVerificationGeneration={identityVerificationGeneration}
-            initialCapabilitiesPromise={initialCapabilitiesPromise}
+            initialCapabilities={identity.initialCapabilities}
           />
         </Suspense>
       </div>

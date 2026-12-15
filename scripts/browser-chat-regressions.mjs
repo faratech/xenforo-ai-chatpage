@@ -22,12 +22,12 @@ const open = async (context, id) => {
 // explicit release of the request, independent of how fast loopback runs.
 async function holdPanels(page) {
   const { promise, resolve } = Promise.withResolvers();
-  const pattern = /\/(?:panels|Message)-[^/]+\.chunk\.js$/;
+  const pattern = /\/(?:chatPanels|chatDialogs|panels|Message)-[^/]+\.chunk\.js$/;
   await page.route(pattern, async route => {
     const fail = await promise;
     if (fail) await route.abort();
     else await route.continue();
-  }, { times: 2 });
+  }, { times: 4 });
   const requested = page.waitForRequest(pattern);
   await page.goto(server.origin + '/chatpage/', { waitUntil: 'domcontentloaded' });
   await requested;

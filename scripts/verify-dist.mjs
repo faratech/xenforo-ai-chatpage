@@ -109,7 +109,7 @@ if (
 }
 
 const requiredMarkup = [
-  /<div id="root" class="google-anno-skip" style="min-height:100dvh"><\/div>/,
+  /<div id="root" class="google-anno-skip" style="min-height:100dvh">/,
   /<script type="module"[^>]+src="\/chatpage\/static\/js\/main\.js\?v=2"/,
   /<link rel="stylesheet"[^>]+href="\/chatpage\/static\/css\/main\.css\?v=2"/,
 ];

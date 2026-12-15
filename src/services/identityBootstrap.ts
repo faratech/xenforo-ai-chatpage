@@ -30,11 +30,3 @@ const bootstrapPost = <T>(action: string, label: string): Promise<T> => {
  */
 export const startIdentityBootstrap = (): Promise<UserData> =>
   bootstrapPost<UserData>('getUserData', 'Identity bootstrap');
-
-/**
- * Starts the capabilities check in parallel with identity so ChatWindow does
- * not wait a second serial RTT after mounting before enabling attachments,
- * branching, and guided support controls.
- */
-export const startCapabilitiesBootstrap = (): Promise<unknown> =>
-  bootstrapPost<unknown>('getChatCapabilities', 'Capabilities bootstrap');

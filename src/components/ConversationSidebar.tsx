@@ -1,36 +1,42 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
-import Typography from '@mui/material/Typography';
-import Drawer from '@mui/material/Drawer';
-import useMediaQuery from '@mui/material/useMediaQuery';
-import { useTheme } from '@mui/material/styles';
-import SwipeableDrawer from '@mui/material/SwipeableDrawer';
-import List from '@mui/material/List';
-import ListItemButton from '@mui/material/ListItemButton';
-import ListItemText from '@mui/material/ListItemText';
-import ListSubheader from '@mui/material/ListSubheader';
-import Avatar from '@mui/material/Avatar';
-import IconButton from '@mui/material/IconButton';
-import InputAdornment from '@mui/material/InputAdornment';
-import Menu from '@mui/material/Menu';
-import MenuItem from '@mui/material/MenuItem';
-import TextField from '@mui/material/TextField';
+import { createPortal } from 'react-dom';
 import { Tooltip } from './Tooltip';
-import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlineOutlined';
-import AddIcon from '@mui/icons-material/Add';
-import CloseIcon from '@mui/icons-material/Close';
-import DeleteIcon from '@mui/icons-material/Delete';
-import EditIcon from '@mui/icons-material/Edit';
-import ArchiveOutlinedIcon from '@mui/icons-material/ArchiveOutlined';
-import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
-import MenuIcon from '@mui/icons-material/Menu';
-import MenuOpenIcon from '@mui/icons-material/MenuOpen';
-import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
-import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
-import SearchIcon from '@mui/icons-material/Search';
+import { AddIcon, MenuIcon, useCompactLayout } from './StartupPrimitives';
 import type { Conversation, ConversationSidebarProps } from '../types';
 import { ASSISTANT_NAME, BOT_AVATAR } from '../config/brand';
+
+const SidebarIcon = ({ path, size = 18, className, style, 'aria-label': ariaLabel }: {
+  path: string;
+  size?: number;
+  className?: string;
+  style?: React.CSSProperties;
+  'aria-label'?: string;
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    aria-hidden="true"
+    aria-label={ariaLabel}
+    focusable="false"
+    className={className}
+    style={{ flexShrink: 0, ...style }}
+  >
+    <path d={path} />
+  </svg>
+);
+
+const CHAT_BUBBLE_PATH = 'M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2m0 14H6l-2 2V4h16z';
+const CLOSE_PATH = 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z';
+const DELETE_PATH = 'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z';
+const EDIT_PATH = 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34a.9959.9959 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z';
+const ARCHIVE_PATH = 'm20.54 5.23-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27M6.24 5h11.52l.81.97H5.44zM5 19V8h14v11zm8.45-9h-2.9v3H8l4 4 4-4h-2.55z';
+const DOWNLOAD_PATH = 'M18 15v3H6v-3H4v3c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2v-3zm-1-4-1.41-1.41L13 12.17V4h-2v8.17L8.41 9.59 7 11l5 5z';
+const MENU_OPEN_PATH = 'M3 18h13v-2H3zm0-5h10v-2H3zm0-7v2h13V6zm18 9.59L17.42 12 21 8.41 19.59 7l-5 5 5 5z';
+const MORE_HORIZ_PATH = 'M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2';
+const PIN_PATH = 'M14 4v5c0 1.12.37 2.16 1 3H9c.65-.86 1-1.9 1-3V4zm3-2H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3V4h1c.55 0 1-.45 1-1s-.45-1-1-1';
+const SEARCH_PATH = 'M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14';
 
 type DateGroup = 'Today' | 'Yesterday' | 'Previous 7 days' | 'Older';
 type LibraryView = 'all' | 'pinned' | 'archived';
@@ -155,14 +161,9 @@ const highlightMatches = (value: string, normalizedQuery: string) => {
     if (matchAt < 0) break;
     if (matchAt > offset) parts.push(value.slice(offset, matchAt));
     parts.push(
-      <Box
-        component="mark"
-        key={key}
-        className="wf-history-match"
-        sx={{ px: 0.15, borderRadius: 0.35, bgcolor: 'warning.light', color: 'warning.contrastText' }}
-      >
+      <mark key={key} className="wf-history-match">
         {value.slice(matchAt, matchAt + normalizedQuery.length)}
-      </Box>,
+      </mark>,
     );
     key += 1;
     offset = matchAt + normalizedQuery.length;
@@ -229,11 +230,13 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
   desktopCollapsed = false,
   onToggleDesktopCollapsed,
 }) => {
-  const theme = useTheme();
-  const mobileLayout = useMediaQuery(theme.breakpoints.down('md'), { noSsr: true });
+  const mobileLayout = useCompactLayout();
   // Keep the swipe target mounted. Populate the hidden drawer only when a
   // gesture or keyboard/button open begins, then preserve its scroll state.
   const [drawerVisited, setDrawerVisited] = useState(false);
+  const swipeStartXRef = useRef<number | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+  const drawerPaperRef = useRef<HTMLDivElement | null>(null);
   const [query, setQuery] = useState('');
   const [libraryView, setLibraryView] = useState<LibraryView>('all');
   const [selectionMode, setSelectionMode] = useState(false);
@@ -268,9 +271,10 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
   const conversationMenuId = useId();
   const handleMobileOpen = useCallback(() => onOpen?.(), [onOpen]);
 
-  // Save the opener before the drawer's focus trap moves focus in its passive effect.
+  // Save the opener before the drawer moves focus, and handle open/close lifecycle.
   useLayoutEffect(() => {
-    if (open && !previousMobileOpenRef.current) {
+    const wasOpen = previousMobileOpenRef.current;
+    if (open && !wasOpen) {
       const activeElement = document.activeElement;
       if (activeElement instanceof HTMLElement && !activeElement.closest('.wf-history-mobile-drawer')) {
         mobileReturnFocusRef.current = activeElement;
@@ -278,7 +282,75 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
     }
     mobileDrawerOpenRef.current = open;
     previousMobileOpenRef.current = open;
+    if (open && !wasOpen) {
+      setDrawerVisited(true);
+    } else if (!open && wasOpen) {
+      const returnFocus = mobileReturnFocusRef.current;
+      mobileReturnFocusRef.current = null;
+      if (returnFocus?.isConnected) returnFocus.focus();
+    }
   }, [open]);
+
+  useEffect(() => {
+    if (!mobileLayout || !open) return;
+    if (shortcutFocusPendingRef.current) {
+      shortcutFocusPendingRef.current = false;
+      requestAnimationFrame(() => mobileSearchRef.current?.focus());
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !menuState) {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [menuState, mobileLayout, onClose, open]);
+
+  useEffect(() => {
+    if (menuState) {
+      const onPointerDown = (event: MouseEvent) => {
+        if (
+          menuContainerRef.current
+          && !menuContainerRef.current.contains(event.target as Node)
+          && !menuState.anchor.contains(event.target as Node)
+        ) {
+          setMenuState(null);
+        }
+      };
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setMenuState(null);
+        }
+      };
+      document.addEventListener('mousedown', onPointerDown);
+      document.addEventListener('keydown', onKeyDown);
+      return () => {
+        document.removeEventListener('mousedown', onPointerDown);
+        document.removeEventListener('keydown', onKeyDown);
+      };
+    }
+    // Menu closed: run pending dialog or focus restoration after unmount.
+    const pendingDialogAction = pendingMenuDialogActionRef.current;
+    pendingMenuDialogActionRef.current = null;
+    if (pendingDialogAction) {
+      (pendingDialogAction.mobile ? mobileSearchRef : desktopSearchRef).current?.focus();
+      pendingDialogAction.run();
+      return undefined;
+    }
+    const pendingFocus = pendingMenuFocusRef.current;
+    pendingMenuFocusRef.current = null;
+    if (!pendingFocus) return undefined;
+    if (pendingFocus.mobile && !mobileDrawerOpenRef.current) return undefined;
+    const refs = pendingFocus.mobile ? mobileResultRefs : desktopResultRefs;
+    const result = [pendingFocus.conversationId, ...pendingFocus.fallbackIds]
+      .map(id => refs.current.get(id))
+      .find(Boolean);
+    const trigger = pendingFocus.trigger.isConnected ? pendingFocus.trigger : null;
+    (trigger ?? result ?? (pendingFocus.mobile ? mobileSearchRef : desktopSearchRef).current)?.focus();
+    return undefined;
+  }, [menuState]);
 
   // A breakpoint change can unmount the menu anchor or an open drawer.
   useLayoutEffect(() => {
@@ -440,6 +512,22 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
     (mobile ? mobileSearchRef : desktopSearchRef).current?.focus();
   }, []);
 
+  const setSearchInputRef = useCallback((mobile: boolean, element: HTMLInputElement | null) => {
+    if (mobile) mobileSearchRef.current = element;
+    else desktopSearchRef.current = element;
+  }, []);
+
+  const setSelectButtonRef = useCallback((mobile: boolean, element: HTMLButtonElement | null) => {
+    if (mobile) mobileSelectRef.current = element;
+    else desktopSelectRef.current = element;
+  }, []);
+
+  const setResultButtonRef = useCallback((mobile: boolean, conversationId: string, element: HTMLButtonElement | null) => {
+    const map = mobile ? mobileResultRefs.current : desktopResultRefs.current;
+    if (element) map.set(conversationId, element);
+    else map.delete(conversationId);
+  }, []);
+
   useEffect(() => {
     if (!shortcutFocusPendingRef.current) return;
     // The temporary Drawer's focus trap runs as it mounts. Mobile focus is
@@ -567,11 +655,6 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
     };
   };
 
-  const closeConversationMenu = () => {
-    prepareConversationMenuFocus();
-    setMenuState(null);
-  };
-
   const runConversationMenuAction = (action: (conversation: LibraryConversation) => void) => {
     if (!menuState) return;
     const { conversation } = menuState;
@@ -590,227 +673,176 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
     setMenuState(null);
   };
 
-  const renderContent = (collapsed: boolean, mobile: boolean) => (
-    <Box className={collapsed ? 'wf-history-rail is-collapsed' : 'wf-history-rail'} sx={{ display: 'flex', flexDirection: 'column', height: '100%', minWidth: 0 }}>
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: collapsed ? 'center' : 'space-between',
-          gap: 1,
-          minHeight: 62,
-          px: collapsed ? 1 : 2,
-          borderBottom: (theme) => `1px solid ${theme.palette.divider}`,
-        }}
-      >
+  const mobile = mobileLayout;
+  const collapsed = !mobileLayout && desktopCollapsed;
+  const sidebarContent = (!mobileLayout || open || drawerVisited) ? (
+    <div className={collapsed ? 'wf-history-rail is-collapsed' : 'wf-history-rail'}>
+      <div className={collapsed ? 'wf-sidebar-header is-collapsed' : 'wf-sidebar-header'}>
         {!collapsed && (
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
-            <Avatar src={BOT_AVATAR} alt={ASSISTANT_NAME} sx={{ width: 30, height: 30, bgcolor: '#0a2c4d' }} />
-            <Box sx={{ minWidth: 0 }}>
-              <Typography sx={{ fontWeight: 700, fontSize: 14, lineHeight: 1.1 }}>{mobile ? 'Recent chats' : 'Ask the AI'}</Typography>
-              <Typography noWrap sx={{ fontSize: 11, color: 'text.secondary' }}>{ASSISTANT_NAME}</Typography>
-            </Box>
-          </Box>
+          <div className="wf-sidebar-brand">
+            <img className="wf-sidebar-avatar" src={BOT_AVATAR} alt={ASSISTANT_NAME} width={30} height={30} />
+            <div style={{ minWidth: 0 }}>
+              <p className="wf-sidebar-title">{mobile ? 'Recent chats' : 'Ask the AI'}</p>
+              <p className="wf-sidebar-subtitle">{ASSISTANT_NAME}</p>
+            </div>
+          </div>
         )}
         {mobile ? (
-          <IconButton onClick={onClose} aria-label="Close chat history" size="small">
-            <CloseIcon />
-          </IconButton>
+          <button type="button" className="wf-icon-btn" onClick={onClose} aria-label="Close chat history">
+            <SidebarIcon path={CLOSE_PATH} size={20} />
+          </button>
         ) : (
           <Tooltip title={collapsed ? 'Expand chat history' : 'Collapse chat history'} placement="right">
-            <IconButton onClick={onToggleDesktopCollapsed} aria-label={collapsed ? 'Expand chat history' : 'Collapse chat history'} size="small">
-              {collapsed ? <MenuIcon /> : <MenuOpenIcon />}
-            </IconButton>
+            <button type="button" className="wf-icon-btn" onClick={onToggleDesktopCollapsed} aria-label={collapsed ? 'Expand chat history' : 'Collapse chat history'}>
+              {collapsed ? <MenuIcon size={20} /> : <SidebarIcon path={MENU_OPEN_PATH} size={20} />}
+            </button>
           </Tooltip>
         )}
-      </Box>
+      </div>
 
-      <Box sx={{ p: collapsed ? 1 : 1.5 }}>
+      <div className={collapsed ? 'wf-sidebar-new-wrap is-collapsed' : 'wf-sidebar-new-wrap'}>
         {collapsed ? (
           <Tooltip title="New chat" placement="right">
-            <IconButton
-              color="primary"
+            <button
+              type="button"
+              className="wf-icon-btn wf-sidebar-new-collapsed"
               aria-label="New chat"
               onClick={() => { onNewConversation(); if (mobile) onClose(); }}
-              sx={{ width: 44, height: 44, mx: 'auto', display: 'flex', border: '1px solid', borderColor: 'divider' }}
             >
-              <AddIcon />
-            </IconButton>
+              <AddIcon size={20} />
+            </button>
           </Tooltip>
         ) : (
-          <Button
-            fullWidth
-            variant="contained"
-            startIcon={<AddIcon />}
+          <button
+            type="button"
+            className="wf-btn wf-btn-contained"
+            style={{ width: '100%' }}
             onClick={() => { onNewConversation(); if (mobile) onClose(); }}
           >
+            <AddIcon size={18} />
             New chat
-          </Button>
+          </button>
         )}
-      </Box>
+      </div>
 
       {!collapsed && (
-        <Box sx={{ px: 1.5, pb: 1 }}>
-          <TextField
-            type="search"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setActiveResultIndex(-1);
-            }}
-            onKeyDown={(event) => handleSearchKeyDown(event, mobile)}
-            inputRef={mobile ? mobileSearchRef : desktopSearchRef}
-            placeholder="Search chats"
-            slotProps={{
-              htmlInput: {
-                'aria-label': 'Search chat history',
-                'aria-keyshortcuts': 'Control+K Meta+K',
-              },
-              input: {
-                startAdornment: (
-                  <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18 }} /></InputAdornment>
-                ),
-                endAdornment: query ? (
-                  <InputAdornment position="end">
-                    <IconButton size="small" onClick={() => clearSearch(mobile)} aria-label="Clear chat search"><CloseIcon fontSize="small" /></IconButton>
-                  </InputAdornment>
-                ) : undefined,
-              },
-            }}
-            size="small"
-            fullWidth
-          />
+        <div className="wf-sidebar-search-wrap">
+          <div className="wf-sidebar-search-box">
+            <SidebarIcon path={SEARCH_PATH} size={18} style={{ color: 'var(--wf-muted)' }} />
+            <input
+              type="search"
+              className="wf-sidebar-search-input"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setActiveResultIndex(-1);
+              }}
+              onKeyDown={(event) => handleSearchKeyDown(event, mobile)}
+              ref={(element) => setSearchInputRef(mobile, element)}
+              placeholder="Search chats"
+              aria-label="Search chat history"
+              aria-keyshortcuts="Control+K Meta+K"
+            />
+            {query && (
+              <button type="button" className="wf-icon-btn" onClick={() => clearSearch(mobile)} aria-label="Clear chat search">
+                <SidebarIcon path={CLOSE_PATH} size={16} />
+              </button>
+            )}
+          </div>
           {historyLoading && (
-            <Typography role="status" sx={{ mt: 0.75, fontSize: 12, color: 'text.secondary' }}>
+            <div role="status" style={{ marginTop: 6, fontSize: 12, color: 'var(--wf-muted)' }}>
               Loading history… Search and selection cover loaded chats.
-            </Typography>
+            </div>
           )}
-          <Typography
+          <div
             role="status"
             aria-live="polite"
             aria-atomic="true"
             className="wf-sr-only"
           >
             {searchAnnouncement}
-          </Typography>
-        </Box>
+          </div>
+        </div>
       )}
 
       {!collapsed && (
-        <Box sx={{ px: 1.5, pb: 1 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-            <Box
-              role="group"
-              aria-label="Chat history view"
-              sx={{
-                flex: 1,
-                display: 'grid',
-                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                overflow: 'hidden',
-                border: '1px solid',
-                borderColor: 'divider',
-                borderRadius: 1,
-                '& > button:not(:first-of-type)': { borderLeft: '1px solid', borderColor: 'divider' },
-              }}
-            >
+        <div className="wf-sidebar-controls">
+          <div className="wf-sidebar-controls-row">
+            <div role="group" aria-label="Chat history view" className="wf-sidebar-tabs">
               {([
                 ['all', 'All'],
                 ['pinned', 'Pinned'],
                 ['archived', 'Archived'],
               ] as const).map(([view, label]) => (
-                <Button
+                <button
                   key={view}
-                  size="small"
-                  variant={libraryView === view ? 'contained' : 'text'}
+                  type="button"
+                  className={libraryView === view ? 'wf-sidebar-tab is-active' : 'wf-sidebar-tab'}
                   aria-label={`${label} chats`}
                   aria-pressed={libraryView === view}
                   onClick={() => changeLibraryView(view)}
-                  sx={{ minWidth: 0, borderRadius: 0, px: 0.5, py: 0.45, fontSize: 10.5, lineHeight: 1.4, textTransform: 'none' }}
                 >
                   {label}
-                </Button>
+                </button>
               ))}
-            </Box>
+            </div>
             {canSelect && (
-              <Button
-                ref={mobile ? mobileSelectRef : desktopSelectRef}
-                size="small"
-                variant={selectionMode ? 'contained' : 'text'}
+              <button
+                ref={(element) => setSelectButtonRef(mobile, element)}
+                type="button"
+                className={selectionMode ? 'wf-btn wf-btn-contained wf-sidebar-select-btn' : 'wf-btn wf-sidebar-select-btn'}
                 onClick={() => selectionMode ? exitSelectionMode() : setSelectionMode(true)}
-                sx={{ minWidth: 48, px: 0.75, fontSize: 10.5, textTransform: 'none' }}
               >
                 {selectionMode ? 'Done' : 'Select'}
-              </Button>
+              </button>
             )}
-          </Box>
+          </div>
           {selectionMode && (
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 28, pt: 0.5 }}>
-              <Typography role="status" aria-live="polite" sx={{ fontSize: 11, color: 'text.secondary' }}>
+            <div className="wf-sidebar-sel-bar">
+              <span role="status" aria-live="polite">
                 {selectedIds.length} selected
-              </Typography>
-              <Button
-                size="small"
+              </span>
+              <button
+                type="button"
+                className="wf-btn wf-btn-sm"
+                style={{ fontSize: 10.5, padding: '2px 4px' }}
                 disabled={selectedIds.length === 0}
                 onClick={clearSelection}
-                sx={{ minWidth: 0, px: 0.5, fontSize: 10.5, textTransform: 'none' }}
               >
                 Clear selection
-              </Button>
-            </Box>
+              </button>
+            </div>
           )}
-        </Box>
+        </div>
       )}
 
-      <List aria-label="Chat history" sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', px: collapsed ? 0.75 : 1, py: 0 }}>
+      <ul aria-label="Chat history" className={collapsed ? 'wf-sidebar-list is-collapsed' : 'wf-sidebar-list'}>
         {groups.map(group => (
-          <Box component="li" key={group.label} sx={{ listStyle: 'none' }}>
+          <li key={group.label}>
             {!collapsed && (
-              <ListSubheader
-                component="div"
-                disableSticky
-                sx={{ px: 1, pt: 1.25, pb: 0.5, bgcolor: 'transparent', color: 'text.secondary', fontSize: 10, fontWeight: 700, lineHeight: 1.4, letterSpacing: '0.06em', textTransform: 'uppercase' }}
-              >
+              <div className="MuiListSubheader-root wf-sidebar-group-header">
                 {group.label}
-              </ListSubheader>
+              </div>
             )}
             {group.results.map(result => {
               const { conversation } = result;
               const isCurrent = conversation.id === currentConversationId;
               const isSelected = selectedConversationIds.has(conversation.id);
               const resultIndex = resultIndexById.get(conversation.id) ?? 0;
+              const secondaryLabel = normalizedQuery ? null
+                : conversation.lineage ? 'Alternate approach'
+                  : conversation.archivedAt ? 'Archived'
+                    : conversation.draft?.trim() ? 'Draft saved' : null;
               const row = (
-                <Box
+                <div
                   key={conversation.id}
-                  sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    position: 'relative',
-                    borderRadius: 1.5,
-                    mb: 0.25,
-                    '&::before': isCurrent && !selectionMode ? {
-                      content: '""',
-                      position: 'absolute',
-                      left: 0,
-                      top: 8,
-                      bottom: 8,
-                      width: 3,
-                      borderRadius: 999,
-                      bgcolor: 'primary.main',
-                      zIndex: 1,
-                    } : undefined,
-                    '&:hover .conversation-menu, &:focus-within .conversation-menu': { opacity: 1 },
-                  }}
+                  className={isCurrent && !selectionMode ? 'wf-sidebar-row is-current' : 'wf-sidebar-row'}
                 >
-                  <ListItemButton
-                    component="button"
+                  <button
                     type="button"
                     id={`wf-history-${mobile ? 'mobile' : 'desktop'}-result-${resultIndex}`}
-                    ref={(element) => {
-                      const refs = mobile ? mobileResultRefs : desktopResultRefs;
-                      if (element) refs.current.set(conversation.id, element);
-                      else refs.current.delete(conversation.id);
-                    }}
-                    selected={selectionMode ? isSelected : isCurrent}
+                    ref={(element) => setResultButtonRef(mobile, conversation.id, element)}
+                    className={`wf-sidebar-row-btn${collapsed ? ' is-collapsed' : ''}${(selectionMode ? isSelected : isCurrent) ? ' is-selected' : ''}`}
                     role={selectionMode ? 'checkbox' : undefined}
                     aria-checked={selectionMode ? isSelected : undefined}
                     aria-current={!selectionMode && isCurrent ? 'page' : undefined}
@@ -820,88 +852,64 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
                     onClick={() => chooseConversation(conversation.id, mobile)}
                     onFocus={() => setActiveResultIndex(resultIndex)}
                     onKeyDown={(event) => handleResultKeyDown(event, resultIndex, mobile)}
-                    sx={{
-                      minWidth: 0,
-                      minHeight: 42,
-                      justifyContent: collapsed ? 'center' : 'flex-start',
-                      borderRadius: 1.5,
-                      px: collapsed ? 1 : 1.25,
-                      gap: 1.25,
-                      '&.Mui-selected': { bgcolor: 'action.selected' },
-                    }}
                   >
                     {selectionMode ? (
-                      <Box
-                        component="span"
+                      <span
                         aria-hidden="true"
-                        sx={{
-                          width: 17,
-                          height: 17,
-                          flexShrink: 0,
-                          display: 'grid',
-                          placeItems: 'center',
-                          border: '1.5px solid',
-                          borderColor: isSelected ? 'primary.main' : 'text.secondary',
-                          borderRadius: 0.5,
-                          bgcolor: isSelected ? 'primary.main' : 'transparent',
-                          color: 'primary.contrastText',
-                          fontSize: 12,
-                          lineHeight: 1,
-                        }}
+                        className={isSelected ? 'wf-sidebar-check is-checked' : 'wf-sidebar-check'}
                       >
                         {isSelected ? '✓' : ''}
-                      </Box>
-                    ) : <ChatBubbleOutlineIcon sx={{ fontSize: 17, opacity: 0.85, flexShrink: 0 }} />}
+                      </span>
+                    ) : <SidebarIcon path={CHAT_BUBBLE_PATH} size={17} style={{ opacity: 0.85 }} />}
                     {!collapsed && (
-                      <ListItemText
-                        primary={normalizedQuery ? highlightMatches(conversation.title, normalizedQuery) : conversation.title}
-                        secondary={normalizedQuery ? (
-                          <>
-                            <Box component="span" sx={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden' }}>
+                      <div className="wf-sidebar-row-text">
+                        <span className={isCurrent ? 'wf-sidebar-row-title is-current' : 'wf-sidebar-row-title'}>
+                          {normalizedQuery ? highlightMatches(conversation.title, normalizedQuery) : conversation.title}
+                        </span>
+                        {normalizedQuery ? (
+                          <div className="wf-sidebar-row-secondary is-search">
+                            <span className="wf-sidebar-excerpt">
                               {highlightMatches(result.excerpt ?? conversation.title, normalizedQuery)}
-                            </Box>
-                            <Box component="span" sx={{ display: 'block', mt: 0.25, color: 'text.secondary', fontSize: 10 }}>
+                            </span>
+                            <span className="wf-sidebar-match-count">
                               {conversation.archivedAt ? 'Archived · ' : ''}{result.matchCount} {result.matchCount === 1 ? 'match' : 'matches'}
-                            </Box>
-                          </>
-                        ) : conversation.lineage ? 'Alternate approach' : conversation.archivedAt ? 'Archived' : conversation.draft?.trim() ? 'Draft saved' : undefined}
-                        slotProps={{
-                          primary: { noWrap: true, sx: { fontSize: 13, fontWeight: isCurrent ? 650 : 500 } },
-                          secondary: { component: 'div', sx: { fontSize: 10.5, color: normalizedQuery ? 'text.secondary' : 'primary.main' } },
-                        }}
-                      />
+                            </span>
+                          </div>
+                        ) : secondaryLabel && (
+                          <div className="wf-sidebar-row-secondary">{secondaryLabel}</div>
+                        )}
+                      </div>
                     )}
                     {!collapsed && !selectionMode && conversation.pinnedAt && !conversation.archivedAt && (
-                      <PushPinOutlinedIcon aria-label="Pinned" sx={{ fontSize: 14, color: 'text.secondary', flexShrink: 0 }} />
+                      <SidebarIcon path={PIN_PATH} size={14} aria-label="Pinned" style={{ color: 'var(--wf-muted)' }} />
                     )}
-                  </ListItemButton>
+                  </button>
                   {!collapsed && !selectionMode && (
-                    <IconButton
-                      className="conversation-menu"
+                    <button
+                      type="button"
+                      className="wf-icon-btn conversation-menu"
                       aria-label={`Actions for ${conversation.title}`}
                       aria-haspopup="menu"
                       aria-expanded={menuState?.conversation.id === conversation.id}
                       aria-controls={menuState?.conversation.id === conversation.id ? conversationMenuId : undefined}
-                      size="small"
                       onClick={(event) => {
                         event.stopPropagation();
                         setMenuState({ anchor: event.currentTarget, conversation });
                       }}
-                      sx={{ opacity: 0, mr: 0.25, flexShrink: 0, '@media (hover: none), (pointer: coarse)': { opacity: 1 } }}
                     >
-                      <MoreHorizIcon fontSize="small" />
-                    </IconButton>
+                      <SidebarIcon path={MORE_HORIZ_PATH} size={18} />
+                    </button>
                   )}
-                </Box>
+                </div>
               );
               return collapsed ? <Tooltip key={conversation.id} title={conversation.title} placement="right">{row}</Tooltip> : row;
             })}
-          </Box>
+          </li>
         ))}
         {!groups.length && !collapsed && !historyLoading && (
-          <Box sx={{ px: 1.5, py: 4, textAlign: 'center' }}>
-            <SearchIcon sx={{ color: 'text.disabled', mb: 0.75 }} />
-            <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
+          <li style={{ padding: '32px 12px', textAlign: 'center' }}>
+            <SidebarIcon path={SEARCH_PATH} size={22} style={{ color: 'var(--wf-muted)', opacity: 0.5, marginBottom: 6 }} />
+            <div style={{ fontSize: 13, color: 'var(--wf-muted)' }}>
               {normalizedQuery
                 ? `No chats match “${query.trim()}”.`
                 : libraryView === 'pinned'
@@ -909,215 +917,220 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
                   : libraryView === 'archived'
                     ? 'No archived chats.'
                     : 'No chats yet.'}
-            </Typography>
-          </Box>
+            </div>
+          </li>
         )}
-      </List>
+      </ul>
 
       {!collapsed && selectionMode && (
-        <Box
-          role="toolbar"
-          aria-label="Bulk chat actions"
-          sx={{
-            display: 'flex',
-            justifyContent: 'center',
-            gap: 0.5,
-            px: 1.5,
-            py: 0.75,
-            borderTop: (theme) => `1px solid ${theme.palette.divider}`,
-          }}
-        >
+        <div role="toolbar" aria-label="Bulk chat actions" className="wf-sidebar-bulk-bar">
           {onBulkArchive && (
             <Tooltip title="Archive selected chats">
               <span>
-                <IconButton
-                  size="small"
+                <button
+                  type="button"
+                  className="wf-icon-btn"
                   disabled={selectedActiveIds.length === 0}
                   aria-label="Archive selected chats"
                   onClick={() => runBulkAction(onBulkArchive, selectedActiveIds, true)}
                 >
-                  <ArchiveOutlinedIcon fontSize="small" />
-                </IconButton>
+                  <SidebarIcon path={ARCHIVE_PATH} size={18} />
+                </button>
               </span>
             </Tooltip>
           )}
           {onBulkRestore && (
             <Tooltip title="Restore selected chats">
               <span>
-                <IconButton
-                  size="small"
+                <button
+                  type="button"
+                  className="wf-icon-btn"
                   disabled={selectedArchivedIds.length === 0}
                   aria-label="Restore selected chats"
                   onClick={() => runBulkAction(onBulkRestore, selectedArchivedIds, true)}
                 >
-                  <ArchiveOutlinedIcon fontSize="small" sx={{ transform: 'rotate(180deg)' }} />
-                </IconButton>
+                  <SidebarIcon path={ARCHIVE_PATH} size={18} style={{ transform: 'rotate(180deg)' }} />
+                </button>
               </span>
             </Tooltip>
           )}
           {onBulkExport && (
             <Tooltip title="Export selected chats">
               <span>
-                <IconButton
-                  size="small"
+                <button
+                  type="button"
+                  className="wf-icon-btn"
                   disabled={selectedIds.length === 0}
                   aria-label="Export selected chats"
                   onClick={() => runBulkAction(onBulkExport, selectedIds)}
                 >
-                  <FileDownloadOutlinedIcon fontSize="small" />
-                </IconButton>
+                  <SidebarIcon path={DOWNLOAD_PATH} size={18} />
+                </button>
               </span>
             </Tooltip>
           )}
           {onBulkDelete && (
             <Tooltip title="Delete selected chats">
               <span>
-                <IconButton
-                  size="small"
-                  color="error"
+                <button
+                  type="button"
+                  className="wf-icon-btn"
+                  style={{ color: '#d9214e' }}
                   disabled={selectedIds.length === 0}
                   aria-label="Delete selected chats"
                   onClick={() => runBulkAction(onBulkDelete, selectedIds)}
                 >
-                  <DeleteIcon fontSize="small" />
-                </IconButton>
+                  <SidebarIcon path={DELETE_PATH} size={18} />
+                </button>
               </span>
             </Tooltip>
           )}
-        </Box>
+        </div>
       )}
 
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: collapsed ? 'center' : 'flex-start', gap: 1, px: collapsed ? 1 : 2, py: 1.25, borderTop: (theme) => `1px solid ${theme.palette.divider}`, color: 'text.secondary' }}>
-        <Avatar src={BOT_AVATAR} alt="" sx={{ width: 20, height: 20, bgcolor: '#0a2c4d' }} />
-        {!collapsed && <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>Grounded in WindowsForum threads</Typography>}
-      </Box>
-    </Box>
-  );
+      <div className={collapsed ? 'wf-sidebar-footer is-collapsed' : 'wf-sidebar-footer'}>
+        <img src={BOT_AVATAR} alt="" width={20} height={20} style={{ borderRadius: '50%', backgroundColor: '#0a2c4d' }} />
+        {!collapsed && <span>Grounded in WindowsForum threads</span>}
+      </div>
+    </div>
+  ) : null;
+
+  const portalRoot = typeof document !== 'undefined'
+    ? (document.getElementById('wf-chat-window') ?? document.body)
+    : null;
+
+  const menuRect = menuState ? menuState.anchor.getBoundingClientRect() : null;
+  const menuStyle: React.CSSProperties | undefined = menuRect ? {
+    top: Math.min(menuRect.bottom + 4, Math.max(8, window.innerHeight - 200)),
+    left: Math.min(Math.max(8, menuRect.left - 120), Math.max(8, window.innerWidth - 200)),
+  } : undefined;
+
+  const mobileDrawerNode = mobileLayout ? (
+    <>
+      {!open && (
+        <div
+          className="wf-swipe-area"
+          aria-hidden="true"
+          style={{ touchAction: 'pan-y pinch-zoom' }}
+          onTouchStart={(event) => {
+            const x = event.touches[0]?.clientX;
+            if (x !== undefined && x <= 28) swipeStartXRef.current = x;
+          }}
+          onTouchMove={(event) => {
+            if (swipeStartXRef.current === null) return;
+            const x = event.touches[0]?.clientX;
+            if (x !== undefined && x - swipeStartXRef.current >= 40) {
+              swipeStartXRef.current = null;
+              handleMobileOpen();
+            }
+          }}
+          onTouchEnd={() => { swipeStartXRef.current = null; }}
+        />
+      )}
+      <div
+        className={open ? 'MuiModal-root wf-mobile-modal' : 'MuiModal-root MuiModal-hidden wf-mobile-modal'}
+        aria-hidden={!open || undefined}
+        style={open ? undefined : { display: 'none' }}
+      >
+        <div className="wf-mobile-backdrop" aria-hidden="true" onClick={onClose} />
+        <div
+          ref={drawerPaperRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chat history"
+          tabIndex={-1}
+          className="MuiDrawer-paper wf-history-mobile-drawer"
+          style={{ width: '92vw', maxWidth: '360px' }}
+        >
+          {sidebarContent}
+        </div>
+      </div>
+    </>
+  ) : null;
+
+  const menuNode = menuState ? (
+    <div
+      ref={menuContainerRef}
+      id={conversationMenuId}
+      role="menu"
+      aria-label={`Actions for ${menuState.conversation.title}`}
+      className="wf-floating-menu"
+      style={menuStyle}
+    >
+      {onPinConversation && !menuState.conversation.archivedAt && (
+        <button
+          type="button"
+          role="menuitem"
+          className="wf-msg-menu-item"
+          onClick={() => {
+            runConversationMenuAction(conversation => {
+              onPinConversation(conversation.id, !conversation.pinnedAt);
+            });
+          }}
+        >
+          <SidebarIcon path={PIN_PATH} size={18} />
+          <span>{menuState.conversation.pinnedAt ? 'Unpin' : 'Pin'}</span>
+        </button>
+      )}
+      {onArchiveConversation && (
+        <button
+          type="button"
+          role="menuitem"
+          className="wf-msg-menu-item"
+          onClick={() => {
+            runConversationMenuAction(conversation => {
+              onArchiveConversation(conversation.id, !conversation.archivedAt);
+            });
+          }}
+        >
+          <SidebarIcon
+            path={ARCHIVE_PATH}
+            size={18}
+            style={menuState.conversation.archivedAt ? { transform: 'rotate(180deg)' } : undefined}
+          />
+          <span>{menuState.conversation.archivedAt ? 'Restore' : 'Archive'}</span>
+        </button>
+      )}
+      {onRenameConversation && (
+        <button
+          type="button"
+          role="menuitem"
+          className="wf-msg-menu-item"
+          onClick={() => {
+            runConversationDialogAction(conversation => onRenameConversation(conversation.id));
+          }}
+        >
+          <SidebarIcon path={EDIT_PATH} size={18} />
+          <span>Rename</span>
+        </button>
+      )}
+      <button
+        type="button"
+        role="menuitem"
+        className="wf-msg-menu-item is-danger"
+        onClick={() => {
+          runConversationDialogAction(conversation => onDeleteConversation(conversation.id));
+        }}
+      >
+        <SidebarIcon path={DELETE_PATH} size={18} />
+        <span>Delete</span>
+      </button>
+    </div>
+  ) : null;
 
   return (
     <>
       {mobileLayout ? (
-        <SwipeableDrawer
-          anchor="left"
-          open={open}
-          onOpen={handleMobileOpen}
-          onClose={onClose}
-          ModalProps={{ keepMounted: true, container: () => document.getElementById('wf-chat-window') }}
-          slotProps={{
-            // Keep the browser's back gesture from taking over a horizontal
-            // drawer drag. Only the existing edge target claims the swipe.
-            swipeArea: { style: { touchAction: 'pan-y pinch-zoom' } },
-            paper: { className: 'wf-history-mobile-drawer', 'aria-label': 'Chat history' },
-            transition: {
-              onEnter: () => setDrawerVisited(true),
-              onEntered: () => {
-                if (!shortcutFocusPendingRef.current) return;
-                shortcutFocusPendingRef.current = false;
-                focusSearch(true);
-              },
-              onExited: () => {
-                const returnFocus = mobileReturnFocusRef.current;
-                mobileReturnFocusRef.current = null;
-                if (returnFocus?.isConnected) returnFocus.focus();
-              },
-            },
-          }}
-          sx={{ '& .MuiDrawer-paper': { width: '92vw', maxWidth: '360px', bgcolor: 'background.paper' } }}
-        >
-          {(open || drawerVisited) && renderContent(false, true)}
-        </SwipeableDrawer>
+        portalRoot ? createPortal(mobileDrawerNode, portalRoot) : mobileDrawerNode
       ) : (
-        <Drawer
-          variant="permanent"
-          open
-          sx={{
-            width: desktopCollapsed ? 64 : 288,
-            flexShrink: 0,
-            transition: 'width 160ms ease',
-            '& .MuiDrawer-paper': {
-              position: 'relative',
-              width: desktopCollapsed ? 64 : 288,
-              height: '100%',
-              overflow: 'hidden',
-              bgcolor: 'background.paper',
-              transition: 'width 160ms ease',
-            },
-          }}
+        <aside
+          className="MuiDrawer-docked wf-sidebar-desktop"
+          style={{ width: desktopCollapsed ? 64 : 288 }}
         >
-          {renderContent(desktopCollapsed, false)}
-        </Drawer>
+          {sidebarContent}
+        </aside>
       )}
-
-      <Menu
-        id={conversationMenuId}
-        anchorEl={menuState?.anchor ?? null}
-        open={Boolean(menuState)}
-        disableRestoreFocus
-        onClose={closeConversationMenu}
-        container={() => document.getElementById('wf-chat-window')}
-        slotProps={{
-          list: { 'aria-label': menuState ? `Actions for ${menuState.conversation.title}` : 'Conversation actions' },
-          transition: {
-            onExited: () => {
-              const pendingDialogAction = pendingMenuDialogActionRef.current;
-              pendingMenuDialogActionRef.current = null;
-              if (pendingDialogAction) {
-                (pendingDialogAction.mobile ? mobileSearchRef : desktopSearchRef).current?.focus();
-                pendingDialogAction.run();
-                return;
-              }
-              const pendingFocus = pendingMenuFocusRef.current;
-              pendingMenuFocusRef.current = null;
-              if (!pendingFocus) return;
-              if (pendingFocus.mobile && !mobileDrawerOpenRef.current) return;
-              // Pinning may move a row and archiving/restoring may remove it
-              // from this view. Wait until Modal restores focus, then choose
-              // the same row, a neighbour, or finally the search field.
-              const refs = pendingFocus.mobile ? mobileResultRefs : desktopResultRefs;
-              const result = [pendingFocus.conversationId, ...pendingFocus.fallbackIds]
-                .map(id => refs.current.get(id))
-                .find(Boolean);
-              const trigger = pendingFocus.trigger.isConnected ? pendingFocus.trigger : null;
-              (trigger ?? result ?? (pendingFocus.mobile ? mobileSearchRef : desktopSearchRef).current)?.focus();
-            },
-          },
-        }}
-      >
-        {onPinConversation && !menuState?.conversation.archivedAt && (
-          <MenuItem onClick={() => {
-            runConversationMenuAction(conversation => {
-              onPinConversation(conversation.id, !conversation.pinnedAt);
-            });
-          }}>
-            <PushPinOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />
-            {menuState?.conversation.pinnedAt ? 'Unpin' : 'Pin'}
-          </MenuItem>
-        )}
-        {onArchiveConversation && (
-          <MenuItem onClick={() => {
-            runConversationMenuAction(conversation => {
-              onArchiveConversation(conversation.id, !conversation.archivedAt);
-            });
-          }}>
-            {menuState?.conversation.archivedAt
-              ? <ArchiveOutlinedIcon fontSize="small" sx={{ mr: 1.25, transform: 'rotate(180deg)' }} />
-              : <ArchiveOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />}
-            {menuState?.conversation.archivedAt ? 'Restore' : 'Archive'}
-          </MenuItem>
-        )}
-        {onRenameConversation && (
-          <MenuItem onClick={() => {
-            runConversationDialogAction(conversation => onRenameConversation(conversation.id));
-          }}>
-            <EditIcon fontSize="small" sx={{ mr: 1.25 }} /> Rename
-          </MenuItem>
-        )}
-        <MenuItem sx={{ color: 'error.main' }} onClick={() => {
-          runConversationDialogAction(conversation => onDeleteConversation(conversation.id));
-        }}>
-          <DeleteIcon fontSize="small" sx={{ mr: 1.25 }} /> Delete
-        </MenuItem>
-      </Menu>
+      {menuNode && (portalRoot ? createPortal(menuNode, portalRoot) : menuNode)}
     </>
   );
 }, sameSidebar);

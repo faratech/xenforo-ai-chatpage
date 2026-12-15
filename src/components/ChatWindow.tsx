@@ -30,7 +30,7 @@ import type {
   UsageData,
 } from '../types';
 import { serializeConversationHistory } from '../services/historyContext';
-import { useChatPanels, useMessageModule, type ChatPanels, type MessageModule, type MessageView } from '../services/chatPanels';
+import { useChatDialogs, useChatPanels, useMessageModule, type ChatPanels, type MessageModule, type MessageView } from '../services/chatPanels';
 import { PendingMessage } from './PendingMessage';
 import { TurnInProgress } from './turnState';
 import { InputArea } from './InputArea';
@@ -887,8 +887,6 @@ const InteractiveChatWindow = (props: WindowProps) => {
   return <ChatSession {...props} />;
 };
 
-const consumedCapabilitiesBootstraps = new WeakSet<Promise<unknown>>();
-
 const ChatSession = ({
   panels,
   messageModule,
@@ -896,7 +894,7 @@ const ChatSession = ({
   userName,
   userId,
   identityVerificationGeneration = 0,
-  initialCapabilitiesPromise = null,
+  initialCapabilities,
 }: WindowProps) => {
   const MessageComponent = messageModule?.Message ?? PendingMessage;
   const isGuest = userId.startsWith('guest_');
@@ -980,7 +978,11 @@ const ChatSession = ({
   const [supportCasesOpen, setSupportCasesOpen] = useState(false);
   // Until the server answers, a disabled feature is ambiguous. Falling back
   // to legacy actions could upload text without review or edit in place.
-  const [checkedCapabilities, setCapabilities] = useState<ChatCapabilities | null>();
+  const [checkedCapabilities, setCapabilities] = useState<ChatCapabilities | null | undefined>(() => {
+    if (initialCapabilities === undefined) return undefined;
+    const normalized = normalizeCapabilities(initialCapabilities);
+    return normalized === DEFAULT_CHAT_CAPABILITIES ? undefined : normalized;
+  });
   const capabilities = checkedCapabilities ?? DEFAULT_CHAT_CAPABILITIES;
   const optionsReady = !!checkedCapabilities;
   const [guidedSupportOpen, setGuidedSupportOpen] = useState(false);
@@ -991,6 +993,13 @@ const ChatSession = ({
   const forkControllerRef = useRef<AbortController | null>(null);
   const [shareLinksOpen, setShareLinksOpen] = useState(false);
   const [accountDataOpen, setAccountDataOpen] = useState(false);
+  const needsDialogs = showCaptcha
+    || Boolean(renameConversationId)
+    || Boolean(deleteConversationId)
+    || Boolean(clearConversationId)
+    || bulkDeleteConversationIds.length > 0
+    || Boolean(pendingFork);
+  const dialogs = useChatDialogs(needsDialogs);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [exportConversationOpen, setExportConversationOpen] = useState(false);
   const [exportCollectionIds, setExportCollectionIds] = useState<readonly string[]>([]);
@@ -1163,22 +1172,14 @@ const ChatSession = ({
   useEffect(() => {
     if (checkedCapabilities !== undefined) return;
     const controller = new AbortController();
-    const useBootstrap = initialCapabilitiesPromise !== null
-      && !consumedCapabilitiesBootstraps.has(initialCapabilitiesPromise);
-    if (useBootstrap && initialCapabilitiesPromise) {
-      consumedCapabilitiesBootstraps.add(initialCapabilitiesPromise);
-    }
-    const request = useBootstrap && initialCapabilitiesPromise
-      ? initialCapabilitiesPromise.then(normalizeCapabilities)
-      : ChatAPI.getChatCapabilities(controller.signal);
-    void request.then(result => {
+    void ChatAPI.getChatCapabilities(controller.signal).then(result => {
       // The normalizer returns the shared default for an invalid response.
       if (!controller.signal.aborted) setCapabilities(result === DEFAULT_CHAT_CAPABILITIES ? null : result);
     }).catch(() => {
       if (!controller.signal.aborted) setCapabilities(null);
     });
     return () => controller.abort();
-  }, [checkedCapabilities, initialCapabilitiesPromise, userId]);
+  }, [checkedCapabilities, userId]);
 
   useEffect(() => {
     if (!currentConversation.supportCaseId || isGuest || !capabilities.features.guided_support) return;
@@ -3456,7 +3457,7 @@ const ChatSession = ({
   useEffect(() => {
     // A second challenge can arrive in the same batch that closes the old
     // one. Key setup by the submission, even if the dialog stayed open.
-    if (!captchaMessageId || !panels) return;
+    if (!captchaMessageId || !dialogs) return;
     let cancelled = false;
     void loadTurnstile().then(api => {
       const pending = pendingCaptchaRef.current;
@@ -3501,7 +3502,7 @@ const ChatSession = ({
       }
     });
     return () => { cancelled = true; };
-  }, [cancelPendingCaptcha, captchaMessageId, cleanupTurnstileWidget, panels]);
+  }, [cancelPendingCaptcha, captchaMessageId, cleanupTurnstileWidget, dialogs]);
 
   const branchGuard = useCallback((): Conversation | null => {
     if (!optionsReady || activeTurnRef.current || isClearingRef.current || forkInProgressRef.current) return null;
@@ -4507,30 +4508,28 @@ const ChatSession = ({
           style={{ width: desktopRailCollapsed ? 64 : 288 }}
         />
       ) : (
-        <panels.MuiThemeBridge>
-          <panels.ConversationSidebar
-            open={drawerOpen}
-            onOpen={openDrawer}
-            onClose={closeDrawer}
-            conversations={sortedConversations}
-            historyLoading={!isGuest && !cloudReady && isOnline && !cloudSyncPaused}
-            currentConversationId={currentConversationId}
-            onSelectConversation={handleSelectConversation}
-            onDeleteConversation={requestDeleteConversation}
-            onNewConversation={handleNewConversation}
-            onRenameConversation={requestRenameConversation}
-            onPinConversation={handlePinConversation}
-            onArchiveConversation={handleArchiveConversation}
-            onBulkArchive={handleBulkArchive}
-            onBulkRestore={handleBulkRestore}
-            onBulkDelete={requestBulkDelete}
-            onBulkExport={requestBulkExport}
-            onSearchUsed={handleHistorySearchUsed}
-            onSearchResultOpened={handleHistoryResultOpened}
-            desktopCollapsed={desktopRailCollapsed}
-            onToggleDesktopCollapsed={toggleDesktopRail}
-          />
-        </panels.MuiThemeBridge>
+        <panels.ConversationSidebar
+          open={drawerOpen}
+          onOpen={openDrawer}
+          onClose={closeDrawer}
+          conversations={sortedConversations}
+          historyLoading={!isGuest && !cloudReady && isOnline && !cloudSyncPaused}
+          currentConversationId={currentConversationId}
+          onSelectConversation={handleSelectConversation}
+          onDeleteConversation={requestDeleteConversation}
+          onNewConversation={handleNewConversation}
+          onRenameConversation={requestRenameConversation}
+          onPinConversation={handlePinConversation}
+          onArchiveConversation={handleArchiveConversation}
+          onBulkArchive={handleBulkArchive}
+          onBulkRestore={handleBulkRestore}
+          onBulkDelete={requestBulkDelete}
+          onBulkExport={requestBulkExport}
+          onSearchUsed={handleHistorySearchUsed}
+          onSearchResultOpened={handleHistoryResultOpened}
+          desktopCollapsed={desktopRailCollapsed}
+          onToggleDesktopCollapsed={toggleDesktopRail}
+        />
       )}
 
       <div className="wf-chat-main">
@@ -4632,142 +4631,67 @@ const ChatSession = ({
         </div>
 
         {panels && (
-          <panels.MuiThemeBridge>
-            <panels.Popover
-              id="wf-sync-status-popover"
-              open={Boolean(syncStatusAnchor)}
+          <>
+            <panels.SyncStatusPopover
               anchorEl={syncStatusAnchor}
               onClose={() => setSyncStatusAnchor(null)}
-              anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-              transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-              container={() => document.getElementById('wf-chat-window')}
-              slotProps={{
-                paper: {
-                  role: 'dialog',
-                  'aria-labelledby': 'wf-sync-status-title',
-                  tabIndex: -1,
-                  sx: { width: 300, maxWidth: 'calc(100vw - 24px)', p: 2 },
-                },
-              }}
-            >
-              <h2 id="wf-sync-status-title" style={{ margin: 0, fontSize: '0.875rem', fontWeight: 700 }}>Chat history</h2>
-              <p style={{ margin: '4px 0 0', fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
-                {cloudStatusTooltip}
-              </p>
-              <div style={{ marginTop: 12, display: 'grid', gap: 4 }}>
-                <span style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
-                  {isGuest
-                    ? 'Guest chats are stored only in this browser.'
-                    : cloudLastSuccessfulAt
-                      ? `Last successful sync: ${formatSyncTime(cloudLastSuccessfulAt)}`
-                      : 'No successful account sync in this session yet.'}
-                </span>
-                {!isGuest && (
-                  <span style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
-                    {pendingCloudChanges === 0 ? 'No unsaved chat edits on this device.' : `${pendingCloudChanges} chat edit${pendingCloudChanges === 1 ? '' : 's'} waiting to sync.`}
-                  </span>
-                )}
-                {storageUnavailable && (
-                  <BannerAlert severity="warning">
-                    Browser storage is unavailable. Keep this tab open until your work is saved elsewhere.
-                  </BannerAlert>
-                )}
-              </div>
-              {!isGuest && cloudErrorAction === 'reload' ? (
-                <button
-                  type="button"
-                  className="wf-btn wf-btn-outlined wf-btn-sm"
-                  style={{ marginTop: 12 }}
-                  onClick={() => window.location.reload()}
-                >
-                  Reload chat
-                </button>
-              ) : !isGuest && (
-                <button
-                  type="button"
-                  className="wf-btn wf-btn-outlined wf-btn-sm"
-                  style={{ marginTop: 12 }}
-                  disabled={!isOnline || visibleCloudStatus === 'loading' || visibleCloudStatus === 'saving' || cloudSyncPaused}
-                  onClick={handleRetryCloudHistory}
-                >
-                  Retry sync now
-                </button>
-              )}
-            </panels.Popover>
-
-            <panels.Menu
-              id="wf-chat-actions-menu"
+              cloudStatusTooltip={cloudStatusTooltip}
+              isGuest={isGuest}
+              cloudLastSuccessfulAt={cloudLastSuccessfulAt}
+              formatSyncTime={formatSyncTime}
+              pendingCloudChanges={pendingCloudChanges}
+              storageUnavailable={storageUnavailable}
+              cloudErrorAction={cloudErrorAction}
+              isOnline={isOnline}
+              visibleCloudStatus={visibleCloudStatus}
+              cloudSyncPaused={cloudSyncPaused}
+              onRetryCloudHistory={handleRetryCloudHistory}
+            />
+            <panels.ChatActionsMenu
               anchorEl={chatMenuAnchor}
-              open={Boolean(chatMenuAnchor)}
               onClose={() => setChatMenuAnchor(null)}
-              container={() => document.getElementById('wf-chat-window')}
-              slotProps={{ list: { 'aria-label': 'Chat actions' } }}
-            >
-              <panels.ListSubheader disableSticky component="div">Conversation</panels.ListSubheader>
-              <panels.MenuItem disabled={isLoading} onClick={() => {
+              isGuest={isGuest}
+              isLoading={isLoading}
+              isOnline={isOnline}
+              attachmentBusy={attachmentBusy}
+              canBranch={!(capabilities.features.branches && !lastUserMessageId)}
+              hasCloudRevision={Boolean(currentConversation.cloudRevision)}
+              guidedSupportEnabled={capabilities.features.guided_support}
+              onRename={() => {
                 setChatMenuAnchor(null);
                 requestRenameConversation(currentConversationIdRef.current);
-              }}><panels.EditOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Rename</panels.MenuItem>
-              <panels.MenuItem disabled={isLoading || (capabilities.features.branches && !lastUserMessageId)} onClick={handleBranchConversation}>
-                <panels.AccountTreeOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Branch to new chat
-              </panels.MenuItem>
-              {!isGuest && (
-                <panels.MenuItem disabled={!currentConversation.cloudRevision} onClick={() => {
-                  setChatMenuAnchor(null);
-                  setShareLinksOpen(true);
-                }}>
-                  <panels.LinkOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Share links
-                </panels.MenuItem>
-              )}
-              <panels.Divider />
-              <panels.ListSubheader disableSticky component="div">Tools</panels.ListSubheader>
-              {!isGuest && capabilities.features.guided_support && (
-                <panels.MenuItem onClick={() => { setChatMenuAnchor(null); setGuidedSupportOpen(true); }}>
-                  <span style={{ display: 'inline-flex', marginRight: 10 }}><TroubleshootOutlinedIcon size={20} /></span>Troubleshoot Windows
-                </panels.MenuItem>
-              )}
-              {!isGuest && capabilities.features.guided_support && (
-                <panels.MenuItem onClick={() => {
-                  setChatMenuAnchor(null);
-                  setSupportCasesOpen(true);
-                }}>
-                  <panels.SupportAgentIcon fontSize="small" sx={{ mr: 1.25 }} />Support cases
-                </panels.MenuItem>
-              )}
-              <panels.MenuItem onClick={handleExportConversation}>
-                <panels.DownloadOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Export conversation
-              </panels.MenuItem>
-              <panels.MenuItem onClick={handlePrintConversation}>
-                <panels.PrintOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Print
-              </panels.MenuItem>
-              <panels.MenuItem disabled={isLoading || !isOnline} onClick={handleMenuUsage}>
-                <panels.DataUsageOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Usage
-              </panels.MenuItem>
-              <panels.MenuItem onClick={() => {
+              }}
+              onBranch={handleBranchConversation}
+              onShareLinks={() => {
+                setChatMenuAnchor(null);
+                setShareLinksOpen(true);
+              }}
+              onTroubleshoot={() => {
+                setChatMenuAnchor(null);
+                setGuidedSupportOpen(true);
+              }}
+              onSupportCases={() => {
+                setChatMenuAnchor(null);
+                setSupportCasesOpen(true);
+              }}
+              onExport={handleExportConversation}
+              onPrint={handlePrintConversation}
+              onUsage={handleMenuUsage}
+              onPreferences={() => {
                 setChatMenuAnchor(null);
                 setPreferencesOpen(true);
-              }}>
-                <panels.SettingsOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Chat settings
-              </panels.MenuItem>
-              {!isGuest && (
-                <panels.MenuItem disabled={isLoading || attachmentBusy} onClick={() => {
-                  setChatMenuAnchor(null);
-                  setAccountDataOpen(true);
-                }}>
-                  <panels.ManageAccountsOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Account data
-                </panels.MenuItem>
-              )}
-              <panels.Divider />
-              <panels.ListSubheader disableSticky component="div">Manage</panels.ListSubheader>
-              <panels.MenuItem disabled={isLoading || !isOnline} onClick={handleMenuClear}>
-                <panels.RestartAltIcon fontSize="small" sx={{ mr: 1.25 }} />Clear messages
-              </panels.MenuItem>
-              <panels.MenuItem disabled={isLoading} sx={{ color: 'error.main' }} onClick={() => {
+              }}
+              onAccountData={() => {
+                setChatMenuAnchor(null);
+                setAccountDataOpen(true);
+              }}
+              onClear={handleMenuClear}
+              onDelete={() => {
                 setChatMenuAnchor(null);
                 requestDeleteConversation(currentConversationIdRef.current);
-              }}><panels.DeleteOutlineIcon fontSize="small" sx={{ mr: 1.25 }} />Delete chat</panels.MenuItem>
-            </panels.Menu>
-          </panels.MuiThemeBridge>
+              }}
+            />
+          </>
         )}
 
         <div
@@ -5011,9 +4935,9 @@ const ChatSession = ({
           error line appeared, and then the iframe arrived asynchronously and
           grew ~65px — and every one of those shifts moved the reader.
           `keepMounted` so #turnstile-container exists for api.render(). */}
-      {panels && (
-        <panels.MuiThemeBridge>
-          <panels.Dialog
+      {dialogs && (
+        <dialogs.MuiThemeBridge>
+          <dialogs.Dialog
             open={showCaptcha}
             onClose={cancelPendingCaptcha}
             keepMounted
@@ -5022,13 +4946,13 @@ const ChatSession = ({
             // chat DOM or styling reaches the surrounding XenForo page.
             container={() => document.getElementById('wf-chat-window')}
           >
-            <panels.DialogTitle id="wf-captcha-title" sx={{ fontSize: 16 }}>Quick security check</panels.DialogTitle>
-            <panels.DialogContent sx={{ display: 'flex', justifyContent: 'center', pb: 3 }}>
+            <dialogs.DialogTitle id="wf-captcha-title" sx={{ fontSize: 16 }}>Quick security check</dialogs.DialogTitle>
+            <dialogs.DialogContent sx={{ display: 'flex', justifyContent: 'center', pb: 3 }}>
               <div id="turnstile-container" aria-label="Security check" />
-            </panels.DialogContent>
-          </panels.Dialog>
+            </dialogs.DialogContent>
+          </dialogs.Dialog>
 
-          <panels.Dialog
+          <dialogs.Dialog
             open={Boolean(renameConversationId)}
             onClose={() => setRenameConversationId(null)}
             aria-labelledby="wf-rename-chat-title"
@@ -5036,9 +4960,9 @@ const ChatSession = ({
             maxWidth="xs"
             container={() => document.getElementById('wf-chat-window')}
           >
-            <panels.DialogTitle id="wf-rename-chat-title">Rename chat</panels.DialogTitle>
-            <panels.DialogContent>
-              <panels.TextField
+            <dialogs.DialogTitle id="wf-rename-chat-title">Rename chat</dialogs.DialogTitle>
+            <dialogs.DialogContent>
+              <dialogs.TextField
                 autoFocus
                 fullWidth
                 label="Chat name"
@@ -5051,82 +4975,82 @@ const ChatSession = ({
                 helperText={`${renameTitle.length} / 80`}
                 sx={{ mt: 1 }}
               />
-            </panels.DialogContent>
-            <panels.DialogActions>
+            </dialogs.DialogContent>
+            <dialogs.DialogActions>
               <button type="button" className="wf-btn" onClick={() => setRenameConversationId(null)}>Cancel</button>
               <button type="button" className="wf-btn wf-btn-contained" disabled={!renameTitle.trim()} onClick={confirmRenameConversation}>Save</button>
-            </panels.DialogActions>
-          </panels.Dialog>
+            </dialogs.DialogActions>
+          </dialogs.Dialog>
 
-          <panels.Dialog
+          <dialogs.Dialog
             open={Boolean(deleteConversationId)}
             onClose={() => setDeleteConversationId(null)}
             aria-labelledby="wf-delete-chat-title"
             container={() => document.getElementById('wf-chat-window')}
           >
-            <panels.DialogTitle id="wf-delete-chat-title">Delete chat?</panels.DialogTitle>
-            <panels.DialogContent>
+            <dialogs.DialogTitle id="wf-delete-chat-title">Delete chat?</dialogs.DialogTitle>
+            <dialogs.DialogContent>
               <p style={{ margin: 0 }}>
                 “{deleteConversation?.title ?? 'This chat'}” will be removed from this device and queued for secure server deletion. This cannot be undone.
               </p>
-            </panels.DialogContent>
-            <panels.DialogActions>
+            </dialogs.DialogContent>
+            <dialogs.DialogActions>
               <button type="button" className="wf-btn" onClick={() => setDeleteConversationId(null)}>Cancel</button>
               <button type="button" className="wf-btn wf-btn-error" onClick={confirmDeleteConversation}>Delete</button>
-            </panels.DialogActions>
-          </panels.Dialog>
+            </dialogs.DialogActions>
+          </dialogs.Dialog>
 
-          <panels.Dialog
+          <dialogs.Dialog
             open={Boolean(clearConversationId)}
             onClose={() => setClearConversationId(null)}
             aria-labelledby="wf-clear-chat-title"
             container={() => document.getElementById('wf-chat-window')}
           >
-            <panels.DialogTitle id="wf-clear-chat-title">Clear messages?</panels.DialogTitle>
-            <panels.DialogContent>
+            <dialogs.DialogTitle id="wf-clear-chat-title">Clear messages?</dialogs.DialogTitle>
+            <dialogs.DialogContent>
               <p style={{ margin: 0 }}>
                 All messages in “{clearConversation?.title ?? 'this chat'}” will be removed. The chat and its title will remain in history. This cannot be undone.
               </p>
-            </panels.DialogContent>
-            <panels.DialogActions>
+            </dialogs.DialogContent>
+            <dialogs.DialogActions>
               <button type="button" className="wf-btn" onClick={() => setClearConversationId(null)}>Cancel</button>
               <button type="button" className="wf-btn wf-btn-error" onClick={confirmClearConversation}>Clear messages</button>
-            </panels.DialogActions>
-          </panels.Dialog>
+            </dialogs.DialogActions>
+          </dialogs.Dialog>
 
-          <panels.Dialog
+          <dialogs.Dialog
             open={bulkDeleteConversationIds.length > 0}
             onClose={() => setBulkDeleteConversationIds([])}
             aria-labelledby="wf-bulk-delete-chat-title"
             container={() => document.getElementById('wf-chat-window')}
           >
-            <panels.DialogTitle id="wf-bulk-delete-chat-title">Delete selected chats?</panels.DialogTitle>
-            <panels.DialogContent>
+            <dialogs.DialogTitle id="wf-bulk-delete-chat-title">Delete selected chats?</dialogs.DialogTitle>
+            <dialogs.DialogContent>
               <p style={{ margin: 0 }}>
                 {bulkDeleteConversationIds.length} selected {bulkDeleteConversationIds.length === 1 ? 'chat' : 'chats'} will be removed from this device and queued for secure server deletion. This cannot be undone.
               </p>
-            </panels.DialogContent>
-            <panels.DialogActions>
+            </dialogs.DialogContent>
+            <dialogs.DialogActions>
               <button type="button" className="wf-btn" onClick={() => setBulkDeleteConversationIds([])}>Cancel</button>
               <button type="button" className="wf-btn wf-btn-error" onClick={confirmBulkDelete}>Delete selected</button>
-            </panels.DialogActions>
-          </panels.Dialog>
+            </dialogs.DialogActions>
+          </dialogs.Dialog>
 
-          <panels.Dialog open={Boolean(pendingFork)} onClose={() => { if (!isClearing) setPendingFork(undefined); }} aria-labelledby="wf-fork-files-title" fullWidth maxWidth="sm">
-            <panels.DialogTitle id="wf-fork-files-title">Choose evidence for the alternate approach</panels.DialogTitle>
-            <panels.DialogContent>
+          <dialogs.Dialog open={Boolean(pendingFork)} onClose={() => { if (!isClearing) setPendingFork(undefined); }} aria-labelledby="wf-fork-files-title" fullWidth maxWidth="sm">
+            <dialogs.DialogTitle id="wf-fork-files-title">Choose evidence for the alternate approach</dialogs.DialogTitle>
+            <dialogs.DialogContent>
               <p style={{ margin: '0 0 8px', fontSize: '0.875rem' }}>The original chat stays saved. Only the files you select will be copied to the new branch.</p>
-              {pendingFork?.attachments.map(attachment => <panels.FormControlLabel key={attachment.id} sx={{ display: 'flex' }}
-                control={<panels.Checkbox checked={selectedForkAttachments.includes(attachment.id)} disabled={isClearing} onChange={event => setSelectedForkAttachments(previous => event.target.checked ? [...previous, attachment.id] : previous.filter(id => id !== attachment.id))} />}
+              {pendingFork?.attachments.map(attachment => <dialogs.FormControlLabel key={attachment.id} sx={{ display: 'flex' }}
+                control={<dialogs.Checkbox checked={selectedForkAttachments.includes(attachment.id)} disabled={isClearing} onChange={event => setSelectedForkAttachments(previous => event.target.checked ? [...previous, attachment.id] : previous.filter(id => id !== attachment.id))} />}
                 label={`${attachment.name} (${attachment.size.toLocaleString()} bytes)`} />)}
               {selectedForkAttachments.length > capabilities.limits.max_attachments && <BannerAlert severity="warning">Choose at most {capabilities.limits.max_attachments} files.</BannerAlert>}
-            </panels.DialogContent>
-            <panels.DialogActions>
+            </dialogs.DialogContent>
+            <dialogs.DialogActions>
               <button type="button" className="wf-btn" disabled={isClearing} onClick={() => setPendingFork(undefined)}>Cancel</button>
               <button type="button" className="wf-btn wf-btn-contained" disabled={isClearing || selectedForkAttachments.length > capabilities.limits.max_attachments} onClick={() => { if (pendingFork) void createPreservedFork(pendingFork, selectedForkAttachments); }}>Create alternate approach</button>
-            </panels.DialogActions>
-          </panels.Dialog>
-        </panels.MuiThemeBridge>
+            </dialogs.DialogActions>
+          </dialogs.Dialog>
+        </dialogs.MuiThemeBridge>
       )}
 
       {!isGuest && shareLinksOpen && (

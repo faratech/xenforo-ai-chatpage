@@ -2,13 +2,13 @@ import { startTransition, useEffect, useState } from 'react';
 import { loadLazyModule } from './lazyImport';
 
 export type ChatPanels = typeof import('../components/chatPanels');
+export type ChatDialogs = typeof import('../components/chatDialogs');
 export type MessageView = typeof import('../components/Message').Message;
 export interface MessageModule {
   Message: MessageView;
 }
 
 // Cache only code. A verified session owns all account-specific state.
-// Prefetch controls first. Message formatting starts independently on mount.
 function deferredModule<T>(fetchCode: () => Promise<T>, preload = false) {
   let ready: T | undefined;
   let loading: Promise<T> | undefined;
@@ -23,11 +23,11 @@ function deferredModule<T>(fetchCode: () => Promise<T>, preload = false) {
   };
 }
 
-function useModule<T>(source: ReturnType<typeof deferredModule<T>>) {
+function useModule<T>(source: ReturnType<typeof deferredModule<T>>, enabled = true) {
   const [code, setCode] = useState(source.current);
   const [failure, setFailure] = useState<Error>();
   useEffect(() => {
-    if (code) return;
+    if (!enabled || code) return;
     let active = true;
     void source.load().then(module => {
       // Keep this render interruptible by a keystroke or incoming text.
@@ -36,7 +36,7 @@ function useModule<T>(source: ReturnType<typeof deferredModule<T>>) {
       if (active) setFailure(error);
     });
     return () => { active = false; };
-  }, [code, source]);
+  }, [code, enabled, source]);
   if (failure) throw failure;
   return code;
 }
@@ -58,12 +58,17 @@ const hasSavedHistory = (): boolean => {
   return false;
 };
 
-const controls = deferredModule(() => import('../components/chatPanels'), import.meta.env.PROD);
+// Wait until React commits before fetching panels so they never compete with
+// the startup chunks or FCP/LCP on cold mobile loads.
+const controls = deferredModule(() => import('../components/chatPanels'), false);
+// Rare MUI modal dialogs only load when one actually opens.
+const modalDialogs = deferredModule(() => import('../components/chatDialogs'), false);
 // Returning users block on Message before restoring saved scroll positions, so
 // start fetching the formatter as soon as ChatWindow evaluates instead of
 // waiting for getUserData + React mount. New visitors keep it deferred.
 const messages = deferredModule<MessageModule>(() => import('../components/Message'), import.meta.env.PROD && hasSavedHistory());
 
-export const useChatPanels = () => useModule(controls);
-export const useMessageModule = () => useModule(messages);
-export const useMessageView = () => useModule(messages)?.Message;
+export const useChatPanels = () => useModule(controls, true);
+export const useChatDialogs = (enabled: boolean) => useModule(modalDialogs, enabled);
+export const useMessageModule = () => useModule(messages, true);
+export const useMessageView = () => useModule(messages, true)?.Message;

@@ -12,7 +12,7 @@ import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
 import { APIError, ChatAPI } from '../services/api';
 import type { ChatAttachment } from '../services/api';
-import { useChatPanels } from '../services/chatPanels';
+import { useChatDialogs } from '../services/chatPanels';
 import { reportClientEvent } from '../services/telemetry';
 import {
   DIAGNOSTIC_EXTENSIONS,
@@ -188,7 +188,6 @@ export const AttachmentTray = ({
   diagnosticCapability,
   maxMessageBytes,
 }: AttachmentTrayProps) => {
-  const panels = useChatPanels();
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const compactTriggerRef = useRef<HTMLDivElement>(null);
@@ -205,6 +204,7 @@ export const AttachmentTray = ({
   const [error, setError] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [review, setReview] = useState<DiagnosticReview | null>(null);
+  const dialogs = useChatDialogs(review !== null && signedIn);
   const [pastedDraft, setPastedDraft] = useState<PastedDraft | null>(null);
   const [uploadedPaste, setUploadedPaste] = useState<UploadedPaste | null>(null);
   const capability = diagnosticCapability?.enabled ? diagnosticCapability : undefined;
@@ -549,7 +549,7 @@ export const AttachmentTray = ({
     void uploadFiles([new File([pastedDraft.text], 'pasted-diagnostic.txt', { type: 'text/plain' })], pastedDraft);
   };
 
-  const reviewDialog = !panels ? review && (
+  const reviewDialog = !dialogs ? review && (
     // Keep the notice off the textarea row. Shrinking the autosizing input
     // during review can retrigger resize observers in the same frame.
     <Alert severity="info" role="status" sx={compact ? { order: 1, flex: '1 0 100%' } : undefined}
@@ -557,9 +557,9 @@ export const AttachmentTray = ({
       Loading diagnostic review…
     </Alert>
   ) : (
-    <panels.Dialog open={review !== null && signedIn} onClose={cancelReview} fullWidth maxWidth="md" aria-labelledby={`${inputId}-review-title`}>
-      <panels.DialogTitle id={`${inputId}-review-title`}>Review diagnostic files</panels.DialogTitle>
-      <panels.DialogContent dividers>
+    <dialogs.Dialog open={review !== null && signedIn} onClose={cancelReview} fullWidth maxWidth="md" aria-labelledby={`${inputId}-review-title`}>
+      <dialogs.DialogTitle id={`${inputId}-review-title`}>Review diagnostic files</dialogs.DialogTitle>
+      <dialogs.DialogContent dividers>
         <Stack spacing={2}>
           <Alert severity="info" role="note">
             Originals stay on your device during review. Only included files and the edited UTF-8 text below will be uploaded after you approve.
@@ -570,8 +570,8 @@ export const AttachmentTray = ({
             const suggestion = text === undefined ? null : suggestDiagnosticRedactions(text);
             return (
               <Box key={index} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 1.5 }}>
-                <panels.FormControlLabel
-                  control={<panels.Checkbox checked={included} onChange={event => setReview(current => current && ({
+                <dialogs.FormControlLabel
+                  control={<dialogs.Checkbox checked={included} onChange={event => setReview(current => current && ({
                     ...current,
                     files: current.files.map((item, fileIndex) => fileIndex === index ? { ...item, included: event.target.checked } : item),
                   }))} />}
@@ -583,7 +583,7 @@ export const AttachmentTray = ({
                     <Typography variant="caption">
                       Uploaded name: {file.name}.reviewed.txt · {utf8Size(text).toLocaleString()} UTF-8 bytes · {text.split('\n').length} lines
                     </Typography>
-                    <panels.TextField
+                    <dialogs.TextField
                       label={`Reviewed text for ${file.name}`}
                       value={text}
                       onChange={event => setReview(current => current && ({
@@ -619,12 +619,12 @@ export const AttachmentTray = ({
           </Typography>
           {reviewErrors.map((reviewError, index) => <Alert key={index} severity="warning" role="alert">{reviewError}</Alert>)}
         </Stack>
-      </panels.DialogContent>
-      <panels.DialogActions>
+      </dialogs.DialogContent>
+      <dialogs.DialogActions>
         <Button onClick={cancelReview}>Cancel review</Button>
         <Button onClick={approveReview} disabled={reviewErrors.length > 0 || disabled || !capability} variant="contained">Upload reviewed selection</Button>
-      </panels.DialogActions>
-    </panels.Dialog>
+      </dialogs.DialogActions>
+    </dialogs.Dialog>
   );
 
   if (!signedIn) {

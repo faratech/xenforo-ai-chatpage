@@ -226,6 +226,8 @@ export interface UserData {
   identity_id?: string;
   /** Ephemeral XenForo CSRF token returned with identity bootstrap; never persist. */
   csrf_token?: string;
+  /** Optional inline chat capabilities payload from getUserData to avoid a second RTT. */
+  capabilities?: unknown;
 }
 
 export interface UsageData {
@@ -322,6 +324,6 @@ export interface ChatWindowProps {
   userId: string;
   /** Advances only after App has successfully revalidated the same session. */
   identityVerificationGeneration?: number;
-  /** Optional capabilities fetch started in parallel with identity at bootstrap. */
-  initialCapabilitiesPromise?: Promise<unknown> | null;
+  /** Optional inline capabilities payload returned with getUserData. */
+  initialCapabilities?: unknown;
 }
