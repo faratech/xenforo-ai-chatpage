@@ -76,6 +76,8 @@ export interface Conversation {
   /** Optimistic-lock metadata for authenticated cloud history. */
   cloudRevision?: number;
   cloudUpdatedAt?: number;
+  /** Local start time of the last authoritative detail read. Never sent upstream. */
+  cloudReadAt?: number;
   /** Local content clock represented by cloudRevision. Draft edits do not affect it. */
   cloudSyncedLocalUpdatedAt?: number;
   /** Server-backed library state. Timestamps are absent while the state is off. */
@@ -245,7 +247,7 @@ export interface MessageProps {
   userName: string;
   /** Returns false when another active operation prevents accepting the edit. */
   onEdit: (messageId: string, newContent: string) => boolean;
-  onRegenerate: () => void;
+  onRegenerate: (messageId: string) => void;
   canBranch?: boolean;
   /** Whether saved guided-support evidence and case cards may be displayed. */
   showSupportDetails?: boolean;

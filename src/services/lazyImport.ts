@@ -7,10 +7,25 @@ const LAZY_IMPORT_RELOAD_KEY = 'wf_chat_lazy_reload:v1';
  */
 export const LAZY_IMPORT_RELOAD_COOLDOWN_MS = 5 * 60 * 1000;
 
+export const mayReloadChat = () => window.dispatchEvent(new Event('wf-chat-save-before-update', { cancelable: true }));
+
+// A blocked import stays pending in React.lazy until the document is replaced.
+// Keep its recovery notice through account changes or a switch to a share.
+export let reloadDeferred = false;
+
+const prepareRecovery = () => {
+  if (reloadDeferred) return false;
+  if (mayReloadChat()) return true;
+  reloadDeferred = true;
+  window.dispatchEvent(new Event('wf-chat-reload-deferred'));
+  return false;
+};
+
 interface LazyImportRecoveryRuntime {
   online: boolean;
   now: () => number;
   storage: Pick<Storage, 'getItem' | 'setItem'>;
+  prepare?: () => boolean;
   reload: () => void;
 }
 
@@ -30,6 +45,7 @@ const isChunkLoadError = (error: unknown): boolean => {
   const message = typeof rawMessage === 'string' ? rawMessage : '';
   return name === 'ChunkLoadError'
     || /failed to fetch dynamically imported module/i.test(message)
+    || /error loading dynamically imported module/i.test(message)
     || /importing a module script failed/i.test(message)
     || /loading chunk .+ failed/i.test(message)
     || /chunkloaderror/i.test(message);
@@ -38,17 +54,15 @@ const isChunkLoadError = (error: unknown): boolean => {
 const browserRuntime = (): LazyImportRecoveryRuntime | null => {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return null;
 
-  try {
-    return {
-      online: navigator.onLine,
-      now: Date.now,
-      storage: window.sessionStorage,
-      reload: () => window.location.reload(),
-    };
-  } catch {
-    // sessionStorage can be unavailable in locked-down browsing contexts.
-    return null;
-  }
+  return {
+    online: navigator.onLine,
+    now: Date.now,
+    // Read sessionStorage only inside claimRecoveryReload's try/catch, after
+    // protecting active work even in locked-down browsing contexts.
+    get storage() { return window.sessionStorage; },
+    prepare: prepareRecovery,
+    reload: () => window.location.reload(),
+  };
 };
 
 const claimRecoveryReload = (runtime: LazyImportRecoveryRuntime): boolean => {
@@ -82,7 +96,11 @@ export const loadLazyModule = async <T>(
   try {
     return await loader();
   } catch (error) {
-    if (!isChunkLoadError(error) || !runtime || !claimRecoveryReload(runtime)) throw error;
+    if (!isChunkLoadError(error) || !runtime) throw error;
+    // Do not unmount the chat or consume the recovery attempt if a turn,
+    // unsaved draft, upload or editor vetoed navigation.
+    if (runtime.prepare && !runtime.prepare()) return new Promise<T>(() => undefined);
+    if (!claimRecoveryReload(runtime)) throw error;
 
     try {
       runtime.reload();

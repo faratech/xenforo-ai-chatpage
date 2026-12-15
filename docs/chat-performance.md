@@ -1,0 +1,100 @@
+# Chat performance checks
+
+Build both revisions in separate directories and keep the browser executable,
+CPU allocation and network profile fixed. Set `WF_CHROME_PATH` if Chrome or
+Chromium is outside the standard Linux paths. After `npm run build`, the
+following command compares the current `dist/` with an earlier distribution.
+
+```sh
+node scripts/measure-chat.mjs --baseline /path/to/previous/dist --runs 10 > /tmp/chat-runs.jsonl
+```
+
+Supply `--dist` to choose another candidate. Use the same directory for
+`--dist` and `--baseline` to check measurement noise. Run
+`--profile history --conversations 50 --sizes 5,33` for a full sidebar,
+or `--profile startup --raw` for an uncompressed stress run. The lab binds to
+loopback and supplies synthetic identities, conversations and responses.
+The two paths use a standalone page and a simulated forum header with a
+fixed root and flex sizing below the header. The fixture omits the standalone
+module preloads on the forum path. Third-party
+scripts, ad fill, real accounts, provider inference and real network service
+times are outside the experiment.
+
+The separate actions profile uses a fresh cold mobile page for each task.
+It sends a synthetic question as soon as the composer is available, opens
+the drawer, opens a file chooser without uploading a file, and opens the
+chat menu. Compare elapsed times from both navigation and composer readiness.
+
+```sh
+node scripts/measure-chat.mjs --profile actions --baseline /path/to/previous/dist --runs 10 > /tmp/chat-actions.jsonl
+node scripts/measure-chat.mjs --profile memory --baseline /path/to/previous/dist --runs 10 > /tmp/chat-memory.jsonl
+```
+
+## Reading the results
+
+Each line is one JSON observation. The runner alternates build order between
+rounds. Check counts, errors and the exact final answer before comparing
+medians and p95 within each profile. A change to history length, build mode,
+browser, hardware, compression or backend makes a new baseline necessary.
+
+| Measurement | Interpretation |
+| --- | --- |
+| `ready` | Milliseconds from navigation start through the frame following composer insertion. Mobile checks require an editable field inside the viewport below any host header. Startup checks also type into the field. |
+| `cache`, `jsBytes`, `waterfall` | Cold and warm mobile loads, transferred JS body bytes and script start/end times. The default uses gzip, 4× CPU slowdown, 100 ms latency, 200,000 B/s down and 75,000 B/s up. |
+| `shifts`, `lcp`, `fcp` | Unexpected initial layout shifts and browser paint observations before typing. Do not treat the sum of all page shifts as field CLS. |
+| `keys`, `keyTask` | Twelve keydown-to-frame timer samples and total main-thread task time during typing, in milliseconds. This is a lab proxy for responsiveness. |
+| `streamTask`, `long` | Main-thread work and long-task durations in milliseconds from Enter to 210 ms after the final text appears. |
+| `first`, `done`, `updates` | First streaming DOM update, final DOM update and count of visible text changes. The source schedules 32 deltas at 40 ms intervals. Slow rendering can delay these timers and the browser can combine updates. |
+| `action`, `at`, `afterReady` | Cold first action, time since navigation and time since composer readiness in milliseconds. These include automation and browser scheduling. A visible menu item or search field, a file chooser, or a frame with answer text completes an action. |
+| `click`, `afterClick` | Time of the first click and the remaining wait in milliseconds. The file picker must be available before it can be clicked. |
+| `dispatch`, `afterEnter`, `sends` | Milliseconds from Enter to mocked fetch and to the frame following first text, with one send and an exact final answer required. This measures browser work with a synthetic stream. |
+| `count`, `usedSize`, `nodes`, `jsEventListeners` | Memory profile only. After 10, 40, 80 and 120 switches between 3 and 33 messages, collect garbage and record JS heap bytes and DOM counters on the 33-message view. The default is ten conversations. |
+
+The initial graph includes the verified chat session and real composer.
+New conversations accept input while formatted messages and dialogs load.
+Navigation and rich messages load independently. Rendering the new code
+can yield to ongoing typing. Only the active viewport owns a history list.
+On phones the edge swipe target is ready before the drawer contents mount.
+The browser checks cover a cancelled opening during download, a keyboard
+search across a resize and a Chromium edge swipe with a pending draft.
+Saved history waits for the formatter so scroll restoration uses the final
+rows. The browser regressions hold a download open to test first send,
+verification, focus and edits from another tab. They also fail a download
+mid-stream to check that the active turn can finish before a safe reload.
+The file picker loads separately from the review dialog. A valid capability
+response is required before the picker or branch-changing actions become
+available. On failure, Retry options repeats the check while ordinary text
+chat remains available. A server that explicitly disables the optional
+features retains the existing basic chat behavior.
+
+The member fixture seeds nine synchronized conversations, verifies a
+single inventory request, then simulates lost provider context. The
+second attempt must carry the original turn ID and exact history. Only
+the recovered request can start the synthetic answer.
+
+The layout checks exercise native textarea sizing and the autosizing
+fallback under a changing header. The field must grow to six lines, shrink
+again and keep the composer on screen. Screen-reader announcements must
+not produce horizontal scroll. Chat dialogs must stay in the application
+container so their controls and update veto remain active.
+
+## Client telemetry
+
+The client reuses the existing event names. Compare like releases. No message
+contents, URLs, filenames, DOM targets or account identifiers belong in these
+measurements.
+
+| Event | Fields |
+| --- | --- |
+| `surface_ready` | `duration_ms` measures time from navigation start to the chat mount effect. |
+| `chat_send_started` | `duration_ms` measures local preparation through the first fetch dispatch. `value` is attachment count. |
+| `chat_first_token` | `duration_ms` measures elapsed time to the first nonblank text callback, including any retry. |
+| `chat_completed` | `duration_ms` records stream completion. When present, `value` is seconds to the first visible streaming frame after React commits the row. It is absent when no intermediate frame was observed. |
+| `layout_shift` | `outcome=window_v1` identifies the maximum [layout shift session](https://web.dev/articles/cls) score in `value`. |
+| `navigation` | `duration_ms` records DOMContentLoaded. `interaction_max_s_v1` marks the slowest observed nonzero-interaction Event Timing duration in seconds in `value`. A restored page uses `restored_interaction_max_s_v1` and omits the old navigation duration. This maximum is not INP. |
+
+Use server-side stage timings to investigate a slow first response. Compare
+turns with similar context recovery, tool use, attachments and model. Some
+guest events may be excluded before approval and some events may be rate
+limited. Compare related stages for the same turn where possible. Subtracting
+percentiles from different populations cannot establish a bottleneck.

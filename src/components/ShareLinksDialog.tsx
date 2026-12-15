@@ -13,7 +13,7 @@ import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
-import Tooltip from '@mui/material/Tooltip';
+import { Tooltip } from './Tooltip';
 import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTheme } from '@mui/material/styles';
@@ -141,6 +141,7 @@ export const ShareLinksDialog = ({
 
   const publishShares = useCallback((next: ManagedConversationShare[]) => {
     sharesRef.current = next;
+    setNow(Date.now());
     setShares(next);
     onSharesChange?.(next);
   }, [onSharesChange]);
@@ -216,7 +217,6 @@ export const ShareLinksDialog = ({
 
   useEffect(() => {
     if (!open) return undefined;
-    setNow(Date.now());
     const refresh = () => setNow(Date.now());
     const interval = window.setInterval(refresh, 30_000);
     window.addEventListener('focus', refresh);
@@ -224,7 +224,7 @@ export const ShareLinksDialog = ({
       window.clearInterval(interval);
       window.removeEventListener('focus', refresh);
     };
-  }, [open ]);
+  }, [open]);
 
   const loadMore = async () => {
     if (!conversationId || !nextCursor || listLoading) return;
@@ -441,7 +441,8 @@ export const ShareLinksDialog = ({
                       </TextField>
                       <Button
                         variant="contained"
-                        startIcon={mutation === 'create' ? <CircularProgress color="inherit" size={16} /> : <AddLinkIcon />}
+                        aria-busy={mutation === 'create'}
+                        startIcon={mutation === 'create' ? <CircularProgress color="inherit" size={16} aria-hidden /> : <AddLinkIcon />}
                         onClick={() => { void createShare(); }}
                         disabled={mutation !== null}
                         sx={{ whiteSpace: 'nowrap', minHeight: 40 }}
@@ -531,7 +532,7 @@ export const ShareLinksDialog = ({
                   <Divider sx={{ my: 1.25 }} />
                   {listLoading && shares.length === 0 ? (
                     <Stack spacing={1} sx={{ py: 4, alignItems: 'center' }} role="status">
-                      <CircularProgress size={26} />
+                      <CircularProgress size={26} aria-hidden />
                       <Typography variant="body2" color="text.secondary">Loading share links…</Typography>
                     </Stack>
                   ) : shares.length === 0 ? (
@@ -626,7 +627,7 @@ export const ShareLinksDialog = ({
               </>
             )}
           </Stack>
-          <Box role="status" aria-live="polite" sx={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
+          <Box role="status" aria-live="polite" className="wf-sr-only">
             {announcement}
           </Box>
         </DialogContent>
@@ -671,7 +672,8 @@ export const ShareLinksDialog = ({
             variant="contained"
             onClick={() => { void revokeShare(); }}
             disabled={mutation !== null}
-            startIcon={mutation === 'revoke' ? <CircularProgress color="inherit" size={16} /> : <BlockOutlinedIcon />}
+            aria-busy={mutation === 'revoke'}
+            startIcon={mutation === 'revoke' ? <CircularProgress color="inherit" size={16} aria-hidden /> : <BlockOutlinedIcon />}
           >
             Revoke link
           </Button>

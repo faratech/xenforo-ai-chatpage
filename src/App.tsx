@@ -5,7 +5,7 @@ import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
 import { APIError, ChatAPI } from './services/api';
 import { installClientTelemetry } from './services/telemetry';
-import { loadLazyModule } from './services/lazyImport';
+import { loadLazyModule, mayReloadChat, reloadDeferred } from './services/lazyImport';
 import { installCompletionAttentionListeners } from './services/completionNotifications';
 import { pwaUpdatePrompt } from './services/pwa';
 import { ENV } from './config/env';
@@ -22,11 +22,12 @@ interface ChatIdentity {
 const ACTIVATION_BURST_MS = 500;
 export const IDENTITY_FRESHNESS_MS = 30_000;
 
-interface AppProps {
+export interface AppProps {
   initialIdentityPromise?: Promise<UserData> | null;
+  initialChatWindow?: typeof import('./components/ChatWindow').ChatWindow;
 }
 
-const ChatWindow = lazy(() => loadLazyModule(async () => {
+const LazyChatWindow = lazy(() => loadLazyModule(async () => {
   const module = await import('./components/ChatWindow');
   return { default: module.ChatWindow };
 }));
@@ -45,7 +46,7 @@ const ChatWindow = lazy(() => loadLazyModule(async () => {
  * established session mounted; only an authoritative signal — a successful
  * response for a different user, or a non-retryable error — tears it down.
  */
-const App: React.FC<AppProps> = ({ initialIdentityPromise = null }) => {
+const App: React.FC<AppProps> = ({ initialIdentityPromise = null, initialChatWindow: ChatWindow = LazyChatWindow }) => {
   const domain = ENV.getCurrentDomain();
   const [identity, setIdentity] = useState<ChatIdentity | null>(null);
   const [identityError, setIdentityError] = useState('');
@@ -54,6 +55,7 @@ const App: React.FC<AppProps> = ({ initialIdentityPromise = null }) => {
   const [identityLocked, setIdentityLocked] = useState(false);
   const [identityVerificationGeneration, setIdentityVerificationGeneration] = useState(0);
   const [updateAvailable, setUpdateAvailable] = useState(pwaUpdatePrompt.available);
+  const [needsReload, setNeedsReload] = useState(reloadDeferred);
   const identityRequestRef = useRef<Promise<void> | null>(null);
   const initialIdentityRequestRef = useRef(initialIdentityPromise);
   const identityRef = useRef<ChatIdentity | null>(null);
@@ -190,13 +192,17 @@ const App: React.FC<AppProps> = ({ initialIdentityPromise = null }) => {
   useEffect(() => installClientTelemetry(), []);
   useEffect(() => installCompletionAttentionListeners(), []);
   useEffect(() => pwaUpdatePrompt.subscribe(setUpdateAvailable), []);
+  useEffect(() => {
+    const notify = () => setNeedsReload(true);
+    window.addEventListener('wf-chat-reload-deferred', notify);
+    return () => window.removeEventListener('wf-chat-reload-deferred', notify);
+  }, []);
 
   const activateUpdate = useCallback(() => {
     if (!('serviceWorker' in navigator)) return;
-    const saveEvent = new Event('wf-chat-save-before-update', { cancelable: true });
     // Active turns veto the reload synchronously. The waiting worker stays
     // available so the user can retry after the response finishes or stops.
-    if (!window.dispatchEvent(saveEvent)) return;
+    if (!mayReloadChat()) return;
     let reloaded = false;
     const reload = () => {
       if (reloaded) return;
@@ -263,19 +269,23 @@ const App: React.FC<AppProps> = ({ initialIdentityPromise = null }) => {
 
   if (!identity) {
     return (
-      <Box className="wf-app-center" sx={{ display: 'grid', placeItems: 'center' }} aria-label="Loading chat identity">
-        <CircularProgress size={28} />
+      <Box className="wf-app-center" sx={{ display: 'grid', placeItems: 'center' }}>
+        <CircularProgress size={28} aria-label="Loading chat identity" />
       </Box>
     );
   }
 
   return (
     <Box className="wf-app" sx={{ position: 'relative' }} aria-busy={revalidating || identityLocked}>
-      {updateAvailable && (
+      {(needsReload || updateAvailable) && (
         <Alert
-          severity="info"
+          severity={needsReload ? 'warning' : 'info'}
           role="status"
-          action={<Button color="inherit" size="small" onClick={activateUpdate}>Reload update</Button>}
+          action={needsReload ? (
+            <Button color="inherit" size="small" onClick={() => { if (mayReloadChat()) window.location.reload(); }}>
+              Reload chat
+            </Button>
+          ) : <Button color="inherit" size="small" onClick={activateUpdate}>Reload update</Button>}
           sx={{
             position: 'absolute',
             zIndex: (t) => t.zIndex.modal + 1,
@@ -287,7 +297,7 @@ const App: React.FC<AppProps> = ({ initialIdentityPromise = null }) => {
             boxShadow: 3,
           }}
         >
-          A new chat version is ready.
+          {needsReload ? 'Some chat controls could not load. Finish your current action, then reload.' : 'A new chat version is ready.'}
         </Alert>
       )}
       {(revalidating || identityLocked) && (
@@ -326,8 +336,8 @@ const App: React.FC<AppProps> = ({ initialIdentityPromise = null }) => {
           shift the XenForo page or kill an in-flight response. */}
       <Box className="wf-app-view" sx={{ visibility: revalidating || identityLocked ? 'hidden' : 'visible' }} aria-hidden={revalidating || identityLocked || undefined}>
         <Suspense fallback={(
-          <Box className="wf-app-center" sx={{ display: 'grid', placeItems: 'center' }} aria-label="Loading chat interface">
-            <CircularProgress size={28} />
+          <Box className="wf-app-center" sx={{ display: 'grid', placeItems: 'center' }}>
+            <CircularProgress size={28} aria-label="Loading chat interface" />
           </Box>
         )}>
           <ChatWindow

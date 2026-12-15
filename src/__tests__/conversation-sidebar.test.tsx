@@ -135,6 +135,39 @@ afterEach(() => {
 });
 
 describe('ConversationSidebar search', () => {
+  it('keeps draft labels, search hits and changed callbacks current across draft-only edits', () => {
+    const row = conversation('one', 'Old title', 'Original body');
+    const actions = {
+      open: false, currentConversationId: row.id, onClose: vi.fn(), onSelectConversation: vi.fn(),
+      onDeleteConversation: vi.fn(), onNewConversation: vi.fn(),
+    };
+    const rail = (chat: Conversation, select = actions.onSelectConversation) => (
+      <ThemeProvider theme={theme}>
+        <ConversationSidebar {...actions} conversations={[chat]} onSelectConversation={select} />
+      </ThemeProvider>
+    );
+    const { container, rerender } = render(rail(row));
+    const desktop = within(container.querySelector<HTMLElement>('.MuiDrawer-docked')!);
+    expect(desktop.queryByText('Draft saved')).not.toBeInTheDocument();
+    rerender(rail({ ...row, draft: 'a' }));
+    rerender(rail({ ...row, draft: 'ab' }));
+    expect(desktop.getByText('Draft saved')).toBeInTheDocument();
+    rerender(rail({ ...row, draft: ' ' }));
+    expect(desktop.queryByText('Draft saved')).not.toBeInTheDocument();
+    fireEvent.change(desktop.getByRole('searchbox'), { target: { value: 'updated' } });
+    const renamed = { ...row, title: 'Updated title' };
+    rerender(rail(renamed));
+    expect(desktop.getByText('1 match')).toBeVisible();
+    const changed = { ...renamed, messages: [{ ...row.messages[0], rawContent: 'Updated body' }] };
+    rerender(rail(changed));
+    expect(desktop.getByText('2 matches')).toBeVisible();
+    const select = vi.fn();
+    rerender(rail(changed, select));
+    fireEvent.click(desktop.getByText('2 matches'));
+    expect(select).toHaveBeenCalledWith('one');
+    expect(actions.onSelectConversation).not.toHaveBeenCalled();
+  });
+
   it('shows a highlighted matching excerpt and occurrence count while preserving drafts normally', () => {
     const { container } = render(<Harness />);
     const desktopDrawer = container.querySelector<HTMLElement>('.MuiDrawer-docked')!;
@@ -220,7 +253,8 @@ describe('ConversationSidebar search', () => {
 
     fireEvent.keyDown(search, { key: 'Escape' });
     expect(search).toHaveValue('');
-    expect(screen.getAllByText('Driver diagnostics')).toHaveLength(2);
+    // Only the active layout owns the result list.
+    expect(screen.getByText('Driver diagnostics')).toBeVisible();
   });
 
   it('expands a collapsed desktop rail before focusing its search field', async () => {

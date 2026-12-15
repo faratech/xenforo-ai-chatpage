@@ -11,7 +11,7 @@ import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
-import Tooltip from '@mui/material/Tooltip';
+import { Tooltip } from './Tooltip';
 import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTheme } from '@mui/material/styles';
@@ -273,8 +273,9 @@ export const AccountDataDialog = ({
                   </Box>
                   <Button
                     variant="outlined"
+                    aria-busy={operation === 'export'}
                     startIcon={operation === 'export'
-                      ? <CircularProgress size={16} />
+                      ? <CircularProgress size={16} aria-hidden />
                       : <DownloadOutlinedIcon />}
                     onClick={() => { void exportData(); }}
                     disabled={operation !== null}
@@ -400,8 +401,9 @@ export const AccountDataDialog = ({
           <Button
             color="error"
             variant="contained"
+            aria-busy={operation === 'delete'}
             startIcon={operation === 'delete'
-              ? <CircularProgress color="inherit" size={16} />
+              ? <CircularProgress color="inherit" size={16} aria-hidden />
               : <DeleteSweepOutlinedIcon />}
             onClick={() => { void deleteAllData(); }}
             disabled={!confirmationMatches || operation !== null || serverDeletionComplete}

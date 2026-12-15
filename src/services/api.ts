@@ -88,9 +88,6 @@ export const UPLOAD_REQUEST_TIMEOUT_MS = 60_000;
 /** Hard transport ceiling; keeps a malformed/unbounded SSE response out of memory. */
 export const CHAT_STREAM_MAX_BYTES = 2 * 1024 * 1024;
 
-/** SSE frame separator. Kept module-level so the stream loop does not recompile it per frame. */
-const SSE_FRAME_SEPARATOR = /(?:\r\n|\r|\n){2}/;
-
 const notifyIdentityChanged = (): void => {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('wf-chat-identity-changed'));
@@ -793,7 +790,6 @@ export class ChatAPI {
   ): Promise<StreamingResponse> {
     const reader = body.getReader();
     const decoder = new TextDecoder();
-    let buffer = '';
     let partialText = '';
     let annotations: Annotation[] = [];
     let responseId: string | undefined;
@@ -865,16 +861,7 @@ export class ChatAPI {
       responseId
     );
 
-    const handleEvent = (rawEvent: string): void => {
-      const dataLines = rawEvent
-        .split(/\r\n|\r|\n/)
-        .filter((line) => line.startsWith('data:'))
-        .map((line) => line.substring(5).trimStart());
-
-      // Comment-only SSE heartbeats and fields other than data are valid.
-      if (dataLines.length === 0) return;
-
-      const json = dataLines.join('\n').trim();
+    const handleEvent = (json: string): void => {
       if (!json) return;
       // The PHP proxy never forwards upstream `[DONE]` (it synthesizes its
       // own `chat.stream.completed`), but a non-conforming intermediary may.
@@ -1103,6 +1090,38 @@ export class ChatAPI {
       }
     };
 
+    // CRLF is one line ending even across reads. Scan only newly decoded
+    // characters so a long, fragmented data line never gets rescanned.
+    let afterCR = false;
+    let pendingLine = '';
+    const dataLines: string[] = [];
+    const consume = (text: string) => {
+      let start = 0;
+      for (let i = 0; i < text.length; i++) {
+        const char = text[i];
+        if (afterCR) {
+          afterCR = false;
+          if (char === '\n') {
+            start = i + 1;
+            continue;
+          }
+        }
+        if (char !== '\r' && char !== '\n') continue;
+        afterCR = char === '\r';
+        const line = pendingLine + text.slice(start, i);
+        pendingLine = '';
+        start = i + 1;
+        if (line.startsWith('data:')) {
+          dataLines.push(line.slice(line[5] === ' ' ? 6 : 5));
+        } else if (!line && dataLines.length) {
+          handleEvent(dataLines.join('\n').trim());
+          dataLines.length = 0;
+          if (terminalReceived) return;
+        }
+      }
+      pendingLine += text.slice(start);
+    };
+
     const readChunk = (): Promise<ReadableStreamReadResult<Uint8Array>> => {
       if (signal?.aborted) return Promise.reject(makeAbortError());
 
@@ -1148,36 +1167,16 @@ export class ChatAPI {
         if (bytesReceived > CHAT_STREAM_MAX_BYTES) {
           throw protocolError('The streaming response exceeded the safe size limit');
         }
-        const decoded = decoder.decode(value, { stream: true });
-        buffer += decoded;
-        // Consume the separator's real length. It is 2, 3 or 4 bytes
-        // (\n\n, \r\n\n, \n\r\n, \r\n\r\n); inferring it from the first
-        // character alone drops a byte off the next frame on a mixed
-        // boundary, and the mangled frame is then silently discarded.
-        let separator = SSE_FRAME_SEPARATOR.exec(buffer);
-        while (separator) {
-          const rawEvent = buffer.slice(0, separator.index);
-          buffer = buffer.slice(separator.index + separator[0].length);
-          handleEvent(rawEvent);
-          // The terminal event resolves the turn immediately; the PHP
-          // proxy may hold the transport open long after it.
-          if (terminalReceived) break;
-          separator = SSE_FRAME_SEPARATOR.exec(buffer);
-        }
+        consume(decoder.decode(value, { stream: true }));
       }
 
       if (!terminalReceived) {
-        buffer += decoder.decode();
-        if (buffer.trim()) {
-          try {
-            handleEvent(buffer);
-          } catch (error) {
-            if (!(error instanceof StreamProtocolError)) throw error;
-            // A transport cut can leave half an SSE frame in the buffer.
-            // That is truncation, not a protocol fault: fall through to the
-            // !terminalReceived handling below, which classifies it with
-            // full diagnostics instead of a misleading protocol error.
-          }
+        // Accept the proxy's complete final JSON even without a trailing
+        // blank line. A cut through the final JSON is transport truncation.
+        try {
+          consume(decoder.decode() + '\n\n');
+        } catch (error) {
+          if (!(error instanceof StreamProtocolError)) throw error;
         }
       }
 

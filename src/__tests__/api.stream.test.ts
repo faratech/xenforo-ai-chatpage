@@ -41,6 +41,45 @@ afterEach(() => {
 });
 
 describe('terminal event handling', () => {
+  it.each(['\r\n', '\n', '\r'])('decodes multiline JSON at every byte split with %j line endings', async eol => {
+    const wire = encoder.encode([
+      ': heartbeat', '', 'event: response',
+      'data: {"type":"response.output_text.delta",', 'data: "delta":"ok🌍"}', '',
+      'data: {"type":"response.completed"}', '',
+      'data: {"type":"chat.stream.completed"}', '', '',
+    ].join(eol));
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const check = async (chunks: Uint8Array[]) => {
+      fetch.mockResolvedValueOnce(streamResponse(new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk);
+          controller.close();
+        },
+      })));
+      const partials: string[] = [];
+      const answer = await ChatAPI.sendMessage('hi', { onChunk: text => partials.push(text) });
+      expect(answer.text).toBe('ok🌍');
+      expect(partials).toEqual(['ok🌍']);
+    };
+    await check([wire]);
+    for (let i = 1; i < wire.length; i++) await check([wire.subarray(0, i), wire.subarray(i)]);
+    await check(Array.from(wire, byte => Uint8Array.of(byte)));
+  });
+
+  it('does not accept a single CRLF as the blank line terminating a frame', async () => {
+    const line = 'data: {"type":"chat.stream.completed"}\r\n';
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(line));
+        controller.enqueue(encoder.encode('data: unexpected\r\n\r\n'));
+        controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse(body)));
+    await expect(ChatAPI.sendMessage('hi')).rejects.toThrow('Malformed JSON');
+  });
+
   it('resolves immediately on chat.stream.completed even when the transport stays open', async () => {
     const body = new ReadableStream<Uint8Array>({
       start(controller) {

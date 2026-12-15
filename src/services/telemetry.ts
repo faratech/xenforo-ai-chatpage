@@ -124,18 +124,32 @@ export const installClientTelemetry = (): (() => void) => {
 
   const observers: PerformanceObserver[] = [];
   let onPageHide: (() => void) | null = null;
+  let onPageShow: ((event: PageTransitionEvent) => void) | null = null;
   let onVisibilityChange: (() => void) | null = null;
   let onFirstInput: (() => void) | null = null;
   if ('PerformanceObserver' in window) {
     try {
       let cls = 0;
+      let windowScore = 0;
+      let windowStart = 0;
+      let lastShift = 0;
+      let maxInteractionMs = 0;
+      let restored = false;
       let latestLcp: number | undefined;
       let lcpReported = false;
       let pageVitalsReported = false;
       const layoutObserver = new PerformanceObserver(list => {
         for (const entry of list.getEntries()) {
           const shift = entry as PerformanceEntry & { value?: number; hadRecentInput?: boolean };
-          if (!shift.hadRecentInput) cls += shift.value ?? 0;
+          if (shift.hadRecentInput) continue;
+          const time = shift.startTime;
+          if (!windowScore || time - lastShift >= 1000 || time - windowStart >= 5000) {
+            windowStart = time;
+            windowScore = 0;
+          }
+          lastShift = time;
+          windowScore += shift.value ?? 0;
+          cls = Math.max(cls, windowScore);
         }
       });
       layoutObserver.observe({ type: 'layout-shift', buffered: true });
@@ -149,6 +163,22 @@ export const installClientTelemetry = (): (() => void) => {
       lcpObserver.observe({ type: 'largest-contentful-paint', buffered: true });
       observers.push(lcpObserver);
 
+      // Keep a maximum only. Never retain a DOM target, key, or interaction ID.
+      try {
+        const interactions = new PerformanceObserver(list => {
+          for (const entry of list.getEntries()) {
+            if ((entry as PerformanceEventTiming).interactionId) {
+              maxInteractionMs = Math.max(maxInteractionMs, entry.duration);
+            }
+          }
+        });
+        const options: PerformanceObserverInit & { durationThreshold: number } = {
+          type: 'event', buffered: true, durationThreshold: 16,
+        };
+        interactions.observe(options);
+        observers.push(interactions);
+      } catch { /* Event Timing is optional. */ }
+
       const reportFinalLcp = () => {
         if (lcpReported) return;
         lcpReported = true;
@@ -161,17 +191,28 @@ export const installClientTelemetry = (): (() => void) => {
         reportFinalLcp();
         if (pageVitalsReported) return;
         pageVitalsReported = true;
-        reportClientEvent('layout_shift', { value: cls });
+        reportClientEvent('layout_shift', { value: cls, outcome: 'window_v1' });
         const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
-        if (navigation) reportClientEvent('navigation', { durationMs: navigation.domContentLoadedEventEnd });
+        if (navigation) reportClientEvent('navigation', {
+          durationMs: restored ? undefined : navigation.domContentLoadedEventEnd,
+          value: maxInteractionMs ? maxInteractionMs / 1000 : undefined,
+          outcome: restored ? 'restored_interaction_max_s_v1' : 'interaction_max_s_v1',
+        });
       };
       onPageHide = reportPageVitals;
+      onPageShow = event => {
+        if (!event.persisted) return;
+        restored = true;
+        cls = windowScore = maxInteractionMs = 0;
+        pageVitalsReported = false;
+      };
       onVisibilityChange = () => {
         if (document.visibilityState === 'hidden') reportPageVitals();
       };
       // LCP is final at the first user input even when the page stays open.
       onFirstInput = reportFinalLcp;
       window.addEventListener('pagehide', onPageHide);
+      window.addEventListener('pageshow', onPageShow);
       document.addEventListener('visibilitychange', onVisibilityChange);
       window.addEventListener('pointerdown', onFirstInput, { once: true, capture: true });
       window.addEventListener('keydown', onFirstInput, { once: true, capture: true });
@@ -184,6 +225,7 @@ export const installClientTelemetry = (): (() => void) => {
     window.removeEventListener('error', onError);
     window.removeEventListener('unhandledrejection', onUnhandledRejection);
     if (onPageHide) window.removeEventListener('pagehide', onPageHide);
+    if (onPageShow) window.removeEventListener('pageshow', onPageShow);
     if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange);
     if (onFirstInput) {
       window.removeEventListener('pointerdown', onFirstInput, true);

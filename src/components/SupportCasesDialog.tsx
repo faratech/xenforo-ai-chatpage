@@ -21,7 +21,7 @@ import ListItemText from '@mui/material/ListItemText';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
-import Tooltip from '@mui/material/Tooltip';
+import { Tooltip } from './Tooltip';
 import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTheme } from '@mui/material/styles';
@@ -273,7 +273,9 @@ export const SupportCasesDialog = ({
     if (!open || !signedIn) return undefined;
     let cancelled = false;
     queueMicrotask(() => {
-      if (!cancelled) void loadFirstPage();
+      if (cancelled) return;
+      if (!mutationControllerRef.current) setBusy(false);
+      void loadFirstPage();
     });
     return () => {
       cancelled = true;
@@ -287,7 +289,6 @@ export const SupportCasesDialog = ({
     if (!open) {
       mutationControllerRef.current?.abort();
       mutationControllerRef.current = null;
-      setBusy(false);
     }
   }, [open]);
 
@@ -887,7 +888,8 @@ export const SupportCasesDialog = ({
                             <Button
                               type="submit"
                               variant="contained"
-                              startIcon={busy ? <CircularProgress size={16} color="inherit" /> : <SaveIcon />}
+                              aria-busy={busy}
+                              startIcon={busy ? <CircularProgress size={16} color="inherit" aria-hidden /> : <SaveIcon />}
                               disabled={busy || conflict || !editor.title.trim() || !editor.description.trim()}
                             >
                               {editor.id ? 'Save changes' : 'Create case'}

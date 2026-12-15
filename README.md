@@ -103,9 +103,9 @@ this tree. Integration is by contract, in three parts:
 
 1. **Serving.** The host serves the production build (see
    [Production build and deployment](#production-build-and-deployment)) and a
-   page containing `<div id="root">`. `src/bootstrap.ts` starts identity
-   bootstrap, registers the PWA/service worker, then mounts the app with
-   `mountApp()` from `src/index.tsx`.
+   page containing `<div id="root">`. `src/bootstrap.ts` starts one identity
+   request and loads the application shell and chat code in parallel. Only
+   a verified identity can mount the private chat and read its history.
 2. **Host shell contract.** When embedded, the app scopes all of its CSS to
    `#react-chat-container` so XenForo styles are unaffected (enforced by
    `scripts/verify-dist.mjs`), reads the color scheme from the host's
@@ -213,6 +213,25 @@ response body, returned as a `Blob`; any other content type is an
 sentence-bounded chunks, at most 3) are defined in
 `src/services/speech.ts`. Voice is gated by `VITE_ENABLE_VOICE`.
 
+### Drafts and history
+
+The per-identity `chat_store:v5:<principal>` envelope contains local messages,
+drafts, trim markers and explicit deletions. Draft edits have an independent
+clock. A pending CAPTCHA can replay only the submitted question. A newer
+follow-up remains in the composer. A local history trim never requests a
+server deletion. The current conversation is protected first, followed by
+unfinished drafts, pinned history and recency. If a peer evicts an active
+chat before its draft is saved, recovery carries over text only. A second
+automatic recovery waits for a local change or page-hide flush so tabs cannot
+repeatedly evict each other's work. A later account detail read can retire an
+older local trim, while an explicit deletion still wins.
+
+On a member refresh the client compares the inventory with the local record,
+including content and metadata revisions, sync clocks, message count and branch
+details. A missing or incomplete record still needs a detail read. A valid
+cache hit preserves any pending server-context reset. If the server has lost
+context it can request history with `history_required` on the same turn.
+
 ### What you must implement on the XenForo side
 
 This repo evidences the client half only. A working integration needs, on
@@ -247,6 +266,10 @@ Build facts from `vite.config.ts`:
   `static/js/main.js` and `static/css/main.css` (served with
   `?v=2` cache-busting); lazy chunks are content-hashed under `static/js/`
   and media under `static/media/`.
+- The standalone page preloads the shell and composer. Both routes start
+  loading code alongside identity verification. Account data and controls
+  remain gated on that verification. Rich messages, menus and dialogs can
+  finish loading after the composer on a new chat.
 - `public/` is copied into `dist/`, including `.htaccess`, `manifest.json`,
   `service-worker.js`, `offline.html`, and the PWA icons.
 - `npm run verify:dist` checks the release contract: required files exist,
@@ -279,13 +302,15 @@ All commands are the `scripts` in `package.json`; there are no others.
 | `npm run typecheck` | `tsc --noEmit` | Type-check without emitting. |
 | `npm run test` | `vitest run` | Unit/component tests in `src/__tests__/` (Vitest + jsdom). |
 | `npm run test:watch` | `vitest` | Same suite in watch mode. |
-| `npm run test:browser` | `node scripts/browser-smoke.mjs` | Browser smoke test against mocked API/SSE responses. |
+| `npm run test:browser` | Browser smoke and chat regressions | Chromium tests with synthetic API/SSE responses, including multi-tab drafts, delayed verification and restored history. |
+| `npm run test:browsers` | Chat regressions across three engines | Run the same recovery cases in Chromium, Firefox and WebKit. Install the matching Playwright browser binaries first. |
+| `npm run measure:chat` | `node scripts/measure-chat.mjs` | [Compare local production builds](docs/chat-performance.md) with synthetic startup, first-action, memory, typing and streaming workloads. |
 | `npm run test:public` | `node --test scripts/__tests__/evaluate-support.node.mjs` | Node tests for the shipped support-evaluation scripts; no private operator files required. |
 | `npm run test:ops` | `node --test scripts/__tests__/*.node.mjs` | Node tests for the ops/eval scripts. |
 | `npm run test:release` | `bash scripts/run-release-tests.sh` | Failure-injection harness for the (private) `deploy.sh`. |
 | `npm run test:support-eval` | `node scripts/evaluate-support.mjs` | Offline validation of the 30-case synthetic support corpus; no model or network calls. |
 | `npm run verify:dist` | `node scripts/verify-dist.mjs` | Verify a built `dist/` against the release contract described above. |
-| `npm run check` | lint + typecheck + test + test:ops + build + verify:dist + test:release + test:browser | Full private operator gate, in that order; requires the intentionally untracked cache script and release-test suite. |
+| `npm run check` | lint + typecheck + test + test:ops + build + verify:dist + test:browser + test:release | Private operator gate. After the build, failures are collected across distribution, browser and release checks. Requires the untracked cache script and release-test suite. |
 | `npm run check:ci` | lint + typecheck + test + test:public + build + verify:dist + test:browser | Public-checkout gate used by CI (`.github/workflows/ci.yml`, Node 24). |
 | `npm run deploy` | `./deploy.sh` | Deploy via the private operator script; not present in a fresh clone (see above). |
 
@@ -311,6 +336,8 @@ All commands are the `scripts` in `package.json`; there are no others.
 |   |   |-- apiContracts.ts     Wire types for saved data, shares, attachments
 |   |   |-- supportContracts.ts Capability/support-card normalization (fail-closed)
 |   |   |-- identityBootstrap.ts  Early getUserData before the app graph loads
+|   |   |-- chatPanels.ts       Deferred formatting and dialog code
+|   |   |-- historyContext.ts   Bounded recovery history for a turn
 |   |   |-- speech.ts           TTS chunking, voices, preferences
 |   |   |-- storage.ts          Principal-scoped local conversation storage
 |   |   |-- diagnosticFiles.ts  Local review/redaction of diagnostic text files

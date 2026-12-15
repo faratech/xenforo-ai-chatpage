@@ -1,9 +1,9 @@
 import React, { memo, useCallback } from 'react';
 import Box from '@mui/material/Box';
-import TextField from '@mui/material/TextField';
+import InputBase from '@mui/material/InputBase';
 import Stack from '@mui/material/Stack';
 import IconButton from '@mui/material/IconButton';
-import Tooltip from '@mui/material/Tooltip';
+import { Tooltip } from './Tooltip';
 import Typography from '@mui/material/Typography';
 import { useTheme } from '@mui/material/styles';
 import MicIcon from '@mui/icons-material/Mic';
@@ -16,15 +16,17 @@ import type { InputAreaProps } from '../types';
 import { ASSISTANT_NAME } from '../config/brand';
 import { CHAT_CONTENT_MAX_WIDTH } from '../config/layout';
 
+// Let layout size the field in a single pass when available. MUI's
+// TextareaAutosize remains the fallback for browsers without field-sizing.
+const nativeSizing = typeof CSS !== 'undefined' && CSS.supports?.('field-sizing', 'content') && CSS.supports('height', '1lh');
+
 /**
  * InputArea Component — WindowsForum "Ask the AI" composer.
  *
  * Memoized deliberately. ChatWindow re-renders once per animation frame for
- * the whole duration of a streaming response, and this subtree contains MUI's
- * TextareaAutosize, whose layout effect has no dependency array: every render
- * runs getComputedStyle plus two scrollHeight reads before paint. Left
- * unmemoized that is a forced synchronous reflow ~60 times a second, on a DOM
- * the stream is simultaneously mutating. Callers must pass stable handlers.
+ * the whole duration of a streaming response. In the fallback path MUI
+ * measures the textarea before paint on every render, so callers must pass
+ * stable handlers.
  */
 export const InputArea = memo<InputAreaProps>(({
   input,
@@ -50,7 +52,7 @@ export const InputArea = memo<InputAreaProps>(({
   const isNearLimit = inputBytes >= Math.floor(maxMessageBytes * 0.8);
   const canSend = !!input.trim() && !isLoading && !isOverLimit && !isOffline;
 
-  const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+  const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       // The composer stays editable while a response streams, so Enter must be
@@ -112,38 +114,33 @@ export const InputArea = memo<InputAreaProps>(({
               </Tooltip>
             )}
 
-            <TextField
-            ref={textFieldRef}
-            sx={{ flex: '1 1 0%', minWidth: 64 }}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Ask about Windows, drivers, updates, or an authorized managed task…"
-            multiline
-            maxRows={6}
-            variant="standard"
-            fullWidth
-            slotProps={{
-              input: {
-                disableUnderline: true,
-                sx: {
-                  px: 1,
-                  py: 0.75,
-                  fontSize: '1rem',
-                  '& textarea': { resize: 'none', overflowY: 'auto' },
+            {/* Keep the real composer mounted while secondary controls load
+                and while a turn streams. Only submission is gated. */}
+            <InputBase
+              ref={textFieldRef}
+              value={input}
+              onChange={event => setInput(event.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="Ask about Windows, drivers, updates, or an authorized managed task…"
+              multiline
+              inputComponent={nativeSizing ? 'textarea' : 'input'}
+              rows={nativeSizing ? 1 : undefined}
+              maxRows={nativeSizing ? undefined : 6}
+              fullWidth
+              sx={{
+                flex: '1 1 0%', minWidth: 64, px: 1, py: 0.75, fontSize: '1rem',
+                '& textarea': {
+                  resize: 'none', overflowY: 'auto',
+                  ...(nativeSizing ? { fieldSizing: 'content', minHeight: '1lh', maxHeight: '6lh' } : {}),
                 },
-              },
-              htmlInput: {
-                'aria-label': 'Type your message',
-                'aria-describedby': 'wf-composer-help wf-composer-count',
-                'aria-invalid': isOverLimit || undefined,
-              },
-            }}
-            // Deliberately not disabled while loading. Disabling the focused
-            // textarea moves focus to <body> on every send, so keyboard and
-            // screen-reader users lose their place each turn and nobody can
-            // draft the next message during a long response. Only the submit
-            // action is gated (canSend / handleKeyDown).
+              }}
+              slotProps={{
+                input: {
+                  'aria-label': 'Type your message',
+                  'aria-describedby': 'wf-composer-help wf-composer-count',
+                  'aria-invalid': isOverLimit || undefined,
+                },
+              }}
             />
 
             {voiceEnabled && (

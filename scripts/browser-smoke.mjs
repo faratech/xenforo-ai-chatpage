@@ -410,22 +410,14 @@ const createPage = async (
     ...(viewport ? { viewport } : {}),
   });
   const page = await context.newPage();
-  if (mode === 'guided-support') {
-    // These scenarios exercise real rendered code with mocked application APIs.
-    // Unexpected external requests must never escape to a live provider/site.
-    await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1'
-      ? route.continue() : route.abort('blockedbyclient'));
-  }
+  // Only explicit fixtures below may override the loopback origin.
+  await page.route('**/*', route => new URL(route.request().url()).origin === origin
+    ? route.continue() : route.abort('blockedbyclient'));
   const routeApi = async route => {
     const request = route.request();
     const headers = { ...request.headers(), 'x-wf-smoke-scenario': name };
     const url = new URL(request.url());
-    if (url.hostname === 'windowsforum.com') {
-      url.protocol = 'https:';
-      url.hostname = '127.0.0.1';
-      url.port = String(address.port);
-    }
-    await route.continue({ headers, url: url.toString() });
+    await route.continue({ headers, url: origin + url.pathname + url.search });
   };
   await page.route('**/chat.php', routeApi);
   await page.route('**/tts.php', routeApi);
@@ -700,6 +692,11 @@ try {
     assert(vitals.fcp > 0 && vitals.fcp < 6_000, `cold mobile FCP was ${vitals.fcp} ms (budget 6000)`);
     assert(vitals.lcp > 0 && vitals.lcp < 8_000, `cold mobile LCP was ${vitals.lcp} ms (budget 8000)`);
     assert(vitals.cls <= 0.05, `cold mobile CLS was ${vitals.cls} (budget 0.05)`);
+    assert.deepEqual(
+      state.telemetry.filter(row => row.event === 'app_error').map(row => row.error_code),
+      [],
+      'cold mobile startup must not report application errors',
+    );
 
     const openHistory = page.getByRole('button', { name: 'Open chat history' });
     await openHistory.click();

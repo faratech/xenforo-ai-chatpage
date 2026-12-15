@@ -3,10 +3,10 @@ import ReactDOM from 'react-dom/client';
 import ScopedCssBaseline from '@mui/material/ScopedCssBaseline';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import './index.css';
-import App from './App';
+import App, { type AppProps } from './App';
+import { TooltipLayer } from './components/Tooltip';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { trackHostShellOffset } from './utils/hostShell';
-import type { UserData } from './types';
 
 type ColorMode = 'light' | 'dark';
 
@@ -64,14 +64,16 @@ export const makeTheme = (mode: ColorMode) => {
         },
       },
       MuiIconButton: { styleOverrides: { root: { borderRadius: 8 } } },
+      // Dialogs must stay inside the scoped styles, delegated tooltips and
+      // save-before-update guard, including dialogs loaded after startup.
+      MuiDialog: { defaultProps: { container: () => document.getElementById('wf-chat-window') } },
       MuiChip: { styleOverrides: { root: { borderRadius: 999, fontWeight: 500 } } },
       MuiDrawer: { styleOverrides: { paper: { backgroundImage: 'none', borderRight: `1px solid ${colors.border}` } } },
-      MuiTooltip: { styleOverrides: { tooltip: { fontSize: 12, backgroundColor: WF.pressed } } },
     },
   });
 };
 
-const ThemedApp = ({ initialIdentityPromise }: { initialIdentityPromise?: Promise<UserData> | null }) => {
+const ThemedApp = (props: AppProps) => {
   const [mode, setMode] = useState<ColorMode>(resolveMode);
   const theme = useMemo(() => makeTheme(mode), [mode]);
 
@@ -102,13 +104,14 @@ const ThemedApp = ({ initialIdentityPromise }: { initialIdentityPromise?: Promis
           color: 'text.primary',
         }}
       >
-        <App initialIdentityPromise={initialIdentityPromise} />
+        <App {...props} />
+        <TooltipLayer />
       </ScopedCssBaseline>
     </ThemeProvider>
   );
 };
 
-export const mountApp = (initialIdentityPromise?: Promise<UserData> | null): void => {
+export const mountApp = (props: AppProps = {}): void => {
   const rootElement = document.getElementById('root');
   if (!rootElement) throw new Error('Root element not found');
 
@@ -119,7 +122,7 @@ export const mountApp = (initialIdentityPromise?: Promise<UserData> | null): voi
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
       <ErrorBoundary>
-        <ThemedApp initialIdentityPromise={initialIdentityPromise} />
+        <ThemedApp {...props} />
       </ErrorBoundary>
     </React.StrictMode>
   );

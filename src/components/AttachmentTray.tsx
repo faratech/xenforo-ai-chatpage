@@ -3,23 +3,16 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
-import LinearProgress from '@mui/material/LinearProgress';
 import Stack from '@mui/material/Stack';
-import Tooltip from '@mui/material/Tooltip';
+import { Tooltip } from './Tooltip';
 import Typography from '@mui/material/Typography';
 import Alert from '@mui/material/Alert';
-import Checkbox from '@mui/material/Checkbox';
-import Dialog from '@mui/material/Dialog';
-import DialogActions from '@mui/material/DialogActions';
-import DialogContent from '@mui/material/DialogContent';
-import DialogTitle from '@mui/material/DialogTitle';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import TextField from '@mui/material/TextField';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
 import { APIError, ChatAPI } from '../services/api';
 import type { ChatAttachment } from '../services/api';
+import { useChatPanels } from '../services/chatPanels';
 import { reportClientEvent } from '../services/telemetry';
 import {
   DIAGNOSTIC_EXTENSIONS,
@@ -195,6 +188,7 @@ export const AttachmentTray = ({
   diagnosticCapability,
   maxMessageBytes,
 }: AttachmentTrayProps) => {
+  const panels = useChatPanels();
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const compactTriggerRef = useRef<HTMLDivElement>(null);
@@ -555,10 +549,17 @@ export const AttachmentTray = ({
     void uploadFiles([new File([pastedDraft.text], 'pasted-diagnostic.txt', { type: 'text/plain' })], pastedDraft);
   };
 
-  const reviewDialog = (
-    <Dialog open={review !== null && signedIn} onClose={cancelReview} fullWidth maxWidth="md" aria-labelledby={`${inputId}-review-title`}>
-      <DialogTitle id={`${inputId}-review-title`}>Review diagnostic files</DialogTitle>
-      <DialogContent dividers>
+  const reviewDialog = !panels ? review && (
+    // Keep the notice off the textarea row. Shrinking the autosizing input
+    // during review can retrigger resize observers in the same frame.
+    <Alert severity="info" role="status" sx={compact ? { order: 1, flex: '1 0 100%' } : undefined}
+      action={<Button onClick={cancelReview}>Cancel review</Button>}>
+      Loading diagnostic review…
+    </Alert>
+  ) : (
+    <panels.Dialog open={review !== null && signedIn} onClose={cancelReview} fullWidth maxWidth="md" aria-labelledby={`${inputId}-review-title`}>
+      <panels.DialogTitle id={`${inputId}-review-title`}>Review diagnostic files</panels.DialogTitle>
+      <panels.DialogContent dividers>
         <Stack spacing={2}>
           <Alert severity="info" role="note">
             Originals stay on your device during review. Only included files and the edited UTF-8 text below will be uploaded after you approve.
@@ -569,8 +570,8 @@ export const AttachmentTray = ({
             const suggestion = text === undefined ? null : suggestDiagnosticRedactions(text);
             return (
               <Box key={index} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 1.5 }}>
-                <FormControlLabel
-                  control={<Checkbox checked={included} onChange={event => setReview(current => current && ({
+                <panels.FormControlLabel
+                  control={<panels.Checkbox checked={included} onChange={event => setReview(current => current && ({
                     ...current,
                     files: current.files.map((item, fileIndex) => fileIndex === index ? { ...item, included: event.target.checked } : item),
                   }))} />}
@@ -582,7 +583,7 @@ export const AttachmentTray = ({
                     <Typography variant="caption">
                       Uploaded name: {file.name}.reviewed.txt · {utf8Size(text).toLocaleString()} UTF-8 bytes · {text.split('\n').length} lines
                     </Typography>
-                    <TextField
+                    <panels.TextField
                       label={`Reviewed text for ${file.name}`}
                       value={text}
                       onChange={event => setReview(current => current && ({
@@ -618,12 +619,12 @@ export const AttachmentTray = ({
           </Typography>
           {reviewErrors.map((reviewError, index) => <Alert key={index} severity="warning" role="alert">{reviewError}</Alert>)}
         </Stack>
-      </DialogContent>
-      <DialogActions>
+      </panels.DialogContent>
+      <panels.DialogActions>
         <Button onClick={cancelReview}>Cancel review</Button>
         <Button onClick={approveReview} disabled={reviewErrors.length > 0 || disabled || !capability} variant="contained">Upload reviewed selection</Button>
-      </DialogActions>
-    </Dialog>
+      </panels.DialogActions>
+    </panels.Dialog>
   );
 
   if (!signedIn) {
@@ -633,6 +634,26 @@ export const AttachmentTray = ({
       </Alert>
     );
   }
+
+  const percent = progress ? Math.round(100 * progress.completed / progress.total) : 0;
+  const uploadProgress = busy && progress && (
+    <Box aria-live="polite" sx={compact ? { order: 1, flex: '1 0 100%' } : undefined}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, mb: 0.5 }}>
+        <Typography variant="caption" noWrap>
+          Uploading {Math.min(progress.completed + 1, progress.total)} of {progress.total}: {progress.fileName}
+        </Typography>
+        {!compact && <Typography variant="caption">{percent}%</Typography>}
+      </Box>
+      <Box
+        component="progress"
+        max={100}
+        value={percent}
+        aria-valuenow={percent}
+        aria-label="Attachment upload progress"
+        sx={{ display: 'block', width: '100%', height: 4, accentColor: theme => theme.palette.primary.main }}
+      />
+    </Box>
+  );
 
   if (compact) {
     return (
@@ -713,18 +734,7 @@ export const AttachmentTray = ({
           </Stack>
         )}
 
-        {busy && progress && (
-          <Box aria-live="polite" sx={{ order: 1, flex: '1 0 100%' }}>
-            <Typography variant="caption" noWrap sx={{ display: 'block', mb: 0.35 }}>
-              Uploading {progress.completed + 1 > progress.total ? progress.total : progress.completed + 1} of {progress.total}: {progress.fileName}
-            </Typography>
-            <LinearProgress
-              variant="determinate"
-              value={(progress.completed / progress.total) * 100}
-              aria-label="Attachment upload progress"
-            />
-          </Box>
-        )}
+        {uploadProgress}
         {preparing && <Typography role="status" variant="caption" sx={{ flex: '1 0 100%' }}>Preparing local diagnostic preview…</Typography>}
 
         {pastedDraft && capability && !busy && (
@@ -825,21 +835,7 @@ export const AttachmentTray = ({
 
       {preparing && <Typography role="status" variant="caption">Preparing local diagnostic preview…</Typography>}
 
-      {busy && progress && (
-        <Box aria-live="polite">
-          <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, mb: 0.5 }}>
-            <Typography variant="caption" noWrap>
-              Uploading {progress.completed + 1 > progress.total ? progress.total : progress.completed + 1} of {progress.total}: {progress.fileName}
-            </Typography>
-            <Typography variant="caption">{Math.round((progress.completed / progress.total) * 100)}%</Typography>
-          </Box>
-          <LinearProgress
-            variant="determinate"
-            value={(progress.completed / progress.total) * 100}
-            aria-label="Attachment upload progress"
-          />
-        </Box>
-      )}
+      {uploadProgress}
 
       {error && (
         <Alert severity="error" onClose={() => setError(null)} role="alert">

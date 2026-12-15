@@ -46,6 +46,44 @@ afterEach(() => {
 });
 
 describe('client telemetry lifecycle', () => {
+  it('separates layout sessions and reports only the slowest measured interaction without its target', async () => {
+    vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{ domContentLoadedEventEnd: 430 } as PerformanceNavigationTiming]);
+    const { installClientTelemetry } = await import('../services/telemetry');
+    const cleanup = installClientTelemetry();
+    const shift = observerRecords.find(record => record.type === 'layout-shift');
+    const interaction = observerRecords.find(record => record.type === 'event');
+    expect(shift).toBeDefined();
+    expect(interaction).toBeDefined();
+    shift!.emit([
+      { startTime: 100, value: 0.09 }, { startTime: 200, value: 0.5, hadRecentInput: true },
+      { startTime: 1100, value: 0.06 }, { startTime: 1700, value: 0.07 },
+    ] as unknown as PerformanceEntry[]);
+    shift!.emit(Array.from({ length: 7 }, (_, i) => ({ startTime: 4500 + i * 900, value: 0.02 })) as unknown as PerformanceEntry[]);
+    interaction!.emit([
+      { interactionId: 0, duration: 500 }, { interactionId: 5, duration: 180, target: 'private draft' },
+      { interactionId: 6, duration: 48 },
+    ] as unknown as PerformanceEntry[]);
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(new Event('pagehide'));
+    const events = vi.mocked(fetch).mock.calls.map(([, options]) => JSON.parse(String(options?.body)));
+    expect(events).toEqual([
+      expect.objectContaining({ event: 'layout_shift', outcome: 'window_v1', value: 0.13 }),
+      expect.objectContaining({ event: 'navigation', outcome: 'interaction_max_s_v1', duration_ms: 430, value: 0.18 }),
+    ]);
+    expect(JSON.stringify(events)).not.toContain('private draft');
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    shift!.emit([{ startTime: 12_000, value: 0.01 }] as unknown as PerformanceEntry[]);
+    window.dispatchEvent(new Event('pagehide'));
+    const restored = vi.mocked(fetch).mock.calls.slice(2).map(([, options]) => JSON.parse(String(options?.body)));
+    expect(restored).toHaveLength(2);
+    expect(restored[0]).toMatchObject({ event: 'layout_shift', value: 0.01 });
+    expect(restored[1]).toMatchObject({ event: 'navigation', outcome: 'restored_interaction_max_s_v1' });
+    expect(restored[1]).not.toHaveProperty('duration_ms');
+    expect(restored[1]).not.toHaveProperty('value');
+    cleanup();
+    expect(interaction!.disconnected).toBe(true);
+  });
+
   it('reports the final LCP once with one stable build and surface, then cleans up listeners', async () => {
     const { installClientTelemetry } = await import('../services/telemetry');
     const cleanup = installClientTelemetry();

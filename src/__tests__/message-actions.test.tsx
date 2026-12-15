@@ -62,6 +62,13 @@ afterEach(() => {
 });
 
 describe('message action menu', () => {
+  it('identifies the selected answer when regenerating an earlier approach', () => {
+    const onRegenerate = vi.fn();
+    renderMessage({ isLastMessage: false, canBranch: true, onRegenerate });
+    fireEvent.click(screen.getByRole('button', { name: 'Regenerate response' }));
+    expect(onRegenerate).toHaveBeenCalledExactlyOnceWith('ai-action-1');
+  });
+
   it('renders validated support checks and evidence controls on an assistant answer', async () => {
     renderMessage({ msg: {
       id: 'support-answer', role: 'ai', rawContent: 'Review the proposed check.', timestamp: 1700000000000,

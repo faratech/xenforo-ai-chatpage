@@ -1,10 +1,9 @@
 import { useState, useCallback, useEffect, useId, useMemo, useRef, memo, lazy, Suspense } from 'react';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
-import Avatar from '@mui/material/Avatar';
 import Typography from '@mui/material/Typography';
 import IconButton from '@mui/material/IconButton';
-import Tooltip from '@mui/material/Tooltip';
+import { Tooltip } from './Tooltip';
 import TextField from '@mui/material/TextField';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
@@ -15,7 +14,7 @@ import ListItemIcon from '@mui/material/ListItemIcon';
 import ListItemText from '@mui/material/ListItemText';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
-import { useTheme } from '@mui/material/styles';
+import { AssistantCard, TypingIndicator, UserCard } from './MessageCards';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DownloadIcon from '@mui/icons-material/Download';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -37,7 +36,7 @@ import {
   sanitizeEnhancedHtml,
   splitStreamingMarkdown,
 } from '../utils/helpers';
-import { ASSISTANT_NAME, BOT_AVATAR } from '../config/brand';
+import { ASSISTANT_NAME } from '../config/brand';
 import { CHAT_CONTENT_MAX_WIDTH } from '../config/layout';
 import { loadLazyModule } from '../services/lazyImport';
 const SupportResponseDetails = lazy(() => loadLazyModule(async () => {
@@ -146,12 +145,6 @@ const INLINE_CITATION_SX = {
 
 const MAX_EDIT_BYTES = 4096;
 const editEncoder = new TextEncoder();
-
-const formatAttachmentSize = (bytes: number): string => {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-};
 
 /**
  * Adds controlled code actions, keyboard-operable answer images, and citation
@@ -463,8 +456,8 @@ const SourcesList = ({
  * User messages are right-aligned brand-blue bubbles; assistant messages are
  * left-aligned cards with the bot avatar, name + AI badge, and hover actions.
  *
- * While a response streams, content renders as escaped plain text; Markdown
- * parsing and sanitization run exactly once, when the message completes.
+ * Completed blocks can render during a stream. The unfinished tail remains
+ * escaped plain text until a block boundary or the final answer.
  */
 export const Message = memo<MessageComponentProps>(({ msg,
   userAvatar,
@@ -487,7 +480,6 @@ export const Message = memo<MessageComponentProps>(({ msg,
   onFeedback,
   onCopyPermalink,
 }) => {
-  const theme = useTheme();
   const isUser = msg.role === 'user';
   const [isEditing, setIsEditing] = useState(false);
   const [editText, setEditText] = useState('');
@@ -745,18 +737,10 @@ export const Message = memo<MessageComponentProps>(({ msg,
     }
   }, [msg.id, onCopyPermalink]);
 
-  const time = msg.timestamp
-    ? new Date(msg.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    : '';
-
   const isThinking = isStreaming && !msg.rawContent.trim();
 
   const contentBlock = isThinking ? (
-    <Box className="wf-typing" aria-label="Assistant is typing">
-      <Box component="span" />
-      <Box component="span" />
-      <Box component="span" />
-    </Box>
+    <TypingIndicator />
   ) : isStreaming ? (
     <Box
       className="message-content"
@@ -811,7 +795,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
 
         {!isUser && (isLastMessage || canBranch) && !isBusy && (
           <Tooltip title="Regenerate">
-            <IconButton size="small" onClick={() => onRegenerate()} aria-label="Regenerate response">
+            <IconButton size="small" onClick={() => onRegenerate(msg.id)} aria-label="Regenerate response">
               <RefreshIcon fontSize="small" />
             </IconButton>
           </Tooltip>
@@ -951,164 +935,27 @@ export const Message = memo<MessageComponentProps>(({ msg,
     >
       <Box sx={{ maxWidth: CHAT_CONTENT_MAX_WIDTH, mx: 'auto' }}>
         {isUser ? (
-          /* ---- User: right-aligned blue bubble + avatar ---- */
-          <Stack direction="row" spacing={1.5} sx={{ justifyContent: 'flex-end', alignItems: 'flex-start' }}>
-            <Stack spacing={0.4} sx={{ alignItems: 'flex-end', minWidth: 0, flex: isEditing ? 1 : 'initial' }}>
-              {isEditing ? (
-                <Box sx={{ width: '100%' }}>{editor}</Box>
-              ) : (
-                <Box
-                  className="wf-user-bubble"
-                  sx={{
-                    bgcolor: 'primary.main',
-                    color: 'primary.contrastText',
-                    borderRadius: '16px 4px 16px 16px',
-                    px: 2,
-                    py: 1.25,
-                    boxShadow: '0 1px 2px rgba(7,66,111,0.25)',
-                    fontSize: 15,
-                    lineHeight: 1.6,
-                  }}
-                >
-                  {contentBlock}
-                  {!!msg.attachments?.length && (
-                    <Box
-                      component="ul"
-                      aria-label="Files attached to this message"
-                      sx={{ listStyle: 'none', m: 0, mt: 1, p: 0, display: 'grid', gap: 0.5 }}
-                    >
-                      {msg.attachments.map(attachment => (
-                        <Box
-                          component="li"
-                          key={attachment.id}
-                          sx={{
-                            display: 'flex',
-                            alignItems: 'baseline',
-                            justifyContent: 'space-between',
-                            gap: 1.5,
-                            minWidth: 0,
-                            px: 1,
-                            py: 0.5,
-                            borderRadius: 1,
-                            bgcolor: 'rgba(255,255,255,0.14)',
-                            border: '1px solid rgba(255,255,255,0.24)',
-                          }}
-                        >
-                          <Typography component="span" sx={{ minWidth: 0, overflowWrap: 'anywhere', fontSize: 12.5 }}>
-                            {attachment.name}
-                          </Typography>
-                          <Typography
-                            component="span"
-                            aria-label={`${attachment.size} bytes`}
-                            sx={{ flexShrink: 0, fontSize: 11, opacity: 0.86 }}
-                          >
-                            {formatAttachmentSize(attachment.size)}
-                          </Typography>
-                        </Box>
-                      ))}
-                    </Box>
-                  )}
-                  {msg.status === 'failed' && (
-                    <Typography component="span" sx={{ display: 'block', mt: 0.75, fontSize: 12, color: 'primary.contrastText' }}>
-                      Not sent — edit or retry
-                    </Typography>
-                  )}
-                </Box>
-              )}
-              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                {time && (
-                  <Typography component="time" dateTime={new Date(msg.timestamp).toISOString()} variant="caption" sx={{ color: 'text.secondary', fontSize: 11 }}>
-                    {time}
-                  </Typography>
-                )}
-                {actions}
-              </Stack>
-            </Stack>
-            <Avatar src={userAvatar} alt={userName} sx={{ width: 32, height: 32, mt: 0.25 }} />
-          </Stack>
+          <UserCard msg={msg} userName={userName} userAvatar={userAvatar} editor={isEditing && editor} actions={actions}>
+            {contentBlock}
+          </UserCard>
         ) : (
-          /* ---- Assistant: avatar + card bubble ---- */
-          <Stack direction="row" spacing={1.5} sx={{ alignItems: 'flex-start' }}>
-            <Avatar
-              src={BOT_AVATAR}
-              alt={ASSISTANT_NAME}
-              sx={{
-                width: 36,
-                height: 36,
-                mt: 0.25,
-                bgcolor: '#0a2c4d',
-                boxShadow: `0 0 0 2px ${theme.palette.background.paper}`,
-              }}
-            />
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 0.5 }}>
-                <Typography component="span" variant="subtitle2" sx={{ fontWeight: 700, color: 'text.primary' }}>
-                  {ASSISTANT_NAME}
-                </Typography>
-                <Box
-                  component="span"
-                  sx={{
-                    fontSize: 9,
-                    fontWeight: 700,
-                    letterSpacing: '0.05em',
-                    textTransform: 'uppercase',
-                    bgcolor: 'secondary.main',
-                    color: '#fff',
-                    px: 0.75,
-                    py: '1px',
-                    borderRadius: 999,
-                    lineHeight: 1.6,
-                  }}
-                >
-                  AI
-                </Box>
-                {time && (
-                  <Typography component="time" dateTime={new Date(msg.timestamp).toISOString()} variant="caption" sx={{ color: 'text.secondary', fontSize: 11 }}>
-                    {time}
-                  </Typography>
-                )}
-              </Stack>
-
-              {isEditing ? (
-                editor
-              ) : (
-                <Box
-                  className="wf-assistant-bubble"
-                  sx={{
-                    display: 'inline-block',
-                    maxWidth: '100%',
-                    bgcolor: theme.palette.mode === 'light' ? '#f8fafb' : '#1f2d46',
-                    border: `1px solid ${theme.palette.mode === 'light' ? theme.palette.divider : '#34445f'}`,
-                    borderLeft: `4px solid ${theme.palette.primary.main}`,
-                    borderRadius: '4px 16px 16px 16px',
-                    px: 2,
-                    py: 1.5,
-                    color: theme.palette.mode === 'light' ? 'inherit' : '#e8edf4',
-                    boxShadow: theme.palette.mode === 'light'
-                      ? '0 1px 2px rgba(0,0,0,0.08)'
-                      : '0 1px 2px rgba(255,255,255,0.06), 0 8px 20px rgba(0,0,0,0.4)',
-                  }}
-                >
-                  {contentBlock}
-                  {!!visibleAnnotations.length && !isStreaming && (
-                    <SourcesList
-                      annotations={visibleAnnotations}
-                      eventId={msg.turnId}
-                      expanded={sourcesExpanded}
-                      highlightedIndex={highlightedSourceIndex}
-                      listId={sourcesListId}
-                      onToggle={() => {
-                        setSourcesExpanded(current => !current);
-                        setHighlightedSourceIndex(null);
-                      }}
-                    />
-                  )}
-                  {showSupportDetails && msg.details && !isStreaming && <Suspense fallback={<Typography role="status" variant="caption">Loading evidence…</Typography>}><SupportResponseDetails details={msg.details} onOutcome={onSupportOutcome} disabled={isBusy} /></Suspense>}
-                </Box>
-              )}
-              {actions}
-            </Box>
-          </Stack>
+          <AssistantCard timestamp={msg.timestamp} editor={isEditing && editor} actions={actions}>
+            {contentBlock}
+            {!!visibleAnnotations.length && !isStreaming && (
+              <SourcesList
+                annotations={visibleAnnotations}
+                eventId={msg.turnId}
+                expanded={sourcesExpanded}
+                highlightedIndex={highlightedSourceIndex}
+                listId={sourcesListId}
+                onToggle={() => {
+                  setSourcesExpanded(current => !current);
+                  setHighlightedSourceIndex(null);
+                }}
+              />
+            )}
+            {showSupportDetails && msg.details && !isStreaming && <Suspense fallback={<Typography role="status" variant="caption">Loading evidence…</Typography>}><SupportResponseDetails details={msg.details} onOutcome={onSupportOutcome} disabled={isBusy} /></Suspense>}
+          </AssistantCard>
         )}
       </Box>
       <Box className="wf-sr-only" role="status" aria-live="polite">{actionAnnouncement}</Box>

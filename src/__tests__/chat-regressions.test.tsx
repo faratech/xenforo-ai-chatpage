@@ -92,11 +92,16 @@ import { ChatWindow } from '../components/ChatWindow';
 import { Message } from '../components/Message';
 
 const theme = createTheme();
-const renderThemed = (node: React.ReactNode) => render(<ThemeProvider theme={theme}>{node}</ThemeProvider>);
+// jsdom evaluates CSS at 1024 px. Match the sidebar tests by raising md for
+// the mobile case so the CSS and mocked media query select the same drawer.
+const mobileTheme = createTheme({ breakpoints: { values: { ...theme.breakpoints.values, md: 1100 } } });
+let mobileViewport = false;
+const renderThemed = (node: React.ReactNode) =>
+  render(<ThemeProvider theme={mobileViewport ? mobileTheme : theme}>{node}</ThemeProvider>);
 
 const readStore = (userId: string): ChatStoreV5 => {
   const raw = window.localStorage.getItem(`chat_store:v5:${userId}`);
-  if (!raw) throw new Error(`no v4 store for user ${userId}`);
+  if (!raw) throw new Error(`no v5 store for user ${userId}`);
   return JSON.parse(raw) as ChatStoreV5;
 };
 
@@ -115,7 +120,7 @@ beforeAll(() => {
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
     value: vi.fn().mockImplementation((query: string) => ({
-      matches: false,
+      matches: mobileViewport && query.includes('max-width'),
       media: query,
       onchange: null,
       addEventListener: vi.fn(),
@@ -142,6 +147,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  mobileViewport = false;
   apiMocks.getChatCapabilities.mockReset().mockResolvedValue({ success: true, version: 1, modes: ['chat'], features: { guided_support: false, diagnostics: false, branches: false, support_cards: false }, limits: { max_attachments: 4, max_image_bytes: 8388608, max_text_file_bytes: 1048576, max_total_text_bytes: 131072, max_total_image_bytes: 10485760 } });
   apiMocks.forkConversation.mockReset();
   apiMocks.updateSupportCaseProgress.mockReset();
@@ -205,6 +211,8 @@ const bootWithExchange = async (userId = '42') => {
   await screen.findByPlaceholderText(/Ask about Windows/);
   sendText('First question');
   await screen.findByText('First answer');
+  // Plain text can arrive before the action controls finish downloading.
+  await screen.findByRole('button', { name: 'Regenerate response' });
   return utils;
 };
 
@@ -326,6 +334,24 @@ describe('transactional branch operations', () => {
     expect(await screen.findByText('Recovered answer', undefined, { timeout: 3000 })).toBeInTheDocument();
     expect(screen.queryByText(/Network error/)).not.toBeInTheDocument();
     expect(apiMocks.sendMessage.mock.calls.length).toBe(callsBefore + 2);
+  });
+
+  it.each([false, true])('honors the service restart window on the same turn (stop=%s)', async stop => {
+    vi.useFakeTimers();
+    apiMocks.sendMessage.mockRejectedValueOnce(new APIError('Unavailable', {
+      code: 'upstream_unavailable', status: 503, retryable: true, retryAfterMs: 8000,
+    })).mockResolvedValueOnce({ text: 'Back online', annotations: [] });
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_restart" />);
+    sendText('Wait for service');
+    await act(async () => { await vi.advanceTimersByTimeAsync(7999); });
+    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+    if (stop) fireEvent.click(screen.getByLabelText('Stop generation'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(apiMocks.sendMessage).toHaveBeenCalledTimes(stop ? 1 : 2);
+    if (!stop) {
+      expect(apiMocks.sendMessage.mock.calls[1][1].turnId).toBe(apiMocks.sendMessage.mock.calls[0][1].turnId);
+      expect(screen.getByText('Back online')).toBeInTheDocument();
+    }
   });
 
   it('does not retry a 429 after the generic short transport backoff', async () => {
@@ -516,7 +542,79 @@ describe('interrupted-turn resynchronization', () => {
   });
 });
 
+describe('composer work', () => {
+  it('does not read scroll history or write the store on each character', async () => {
+    await bootWithExchange('guest_scroll');
+    const read = vi.spyOn(localStorage, 'getItem');
+    const write = vi.spyOn(localStorage, 'setItem');
+    try {
+      for (const value of ['a', 'ab', 'abc']) fireEvent.change(composer(), { target: { value } });
+      expect(read).not.toHaveBeenCalledWith('chat_scroll_positions:v1:guest_scroll');
+      expect(write).not.toHaveBeenCalledWith('chat_store:v5:guest_scroll', expect.anything());
+    } finally {
+      read.mockRestore();
+      write.mockRestore();
+    }
+  });
+});
+
 describe('cross-tab deletion propagation', () => {
+  it('does not resave repeated automatic replacements until a local action or a page-hide flush', async () => {
+    const user = 'guest_repeat';
+    const key = 'chat_store:v5:' + user;
+    await bootWithExchange(user);
+    fireEvent.change(composer(), { target: { value: 'Draft under pressure' } });
+    const trimCurrent = () => {
+      const id = new URL(location.href).searchParams.get('conversation')!;
+      const remote = readStore(user);
+      delete remote.conversations[id];
+      remote.trimmed[id] = Date.now();
+      const newValue = JSON.stringify(remote);
+      localStorage.setItem(key, newValue);
+      act(() => { window.dispatchEvent(new StorageEvent('storage', { key, newValue })); });
+      expect(composer()).toHaveValue('Draft under pressure');
+      return new URL(location.href).searchParams.get('conversation')!;
+    };
+    const first = trimCurrent();
+    expect(readStore(user).conversations[first].draft).toBe('Draft under pressure');
+    const second = trimCurrent();
+    expect(second).not.toBe(first);
+    expect(readStore(user).conversations[second]).toBeUndefined();
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    expect(readStore(user).conversations[second].draft).toBe('Draft under pressure');
+    expect(apiMocks.deleteConversation).not.toHaveBeenCalled();
+  });
+
+  it('keeps unsaved input recoverable when another tab trims the active chat', async () => {
+    const user = 'guest_trim';
+    const { unmount } = await bootWithExchange(user);
+    const oldId = apiMocks.sendMessage.mock.calls[0][1].conversationId as string;
+    fireEvent.change(composer(), { target: { value: 'Follow-up in progress' } });
+    const remote = readStore(user);
+    delete remote.conversations[oldId];
+    remote.trimmed[oldId] = Date.now();
+    const key = 'chat_store:v5:' + user;
+    const newValue = JSON.stringify(remote);
+    window.localStorage.setItem(key, newValue);
+    act(() => window.dispatchEvent(new StorageEvent('storage', { key, newValue })));
+    const next = new URL(location.href).searchParams.get('conversation')!;
+    expect(next).not.toBe(oldId);
+    expect(composer()).toHaveValue('Follow-up in progress');
+    expect(screen.getByRole('alert')).toHaveTextContent(/another tab/i);
+    fireEvent.change(composer(), { target: { value: 'Follow-up after trim' } });
+    unmount();
+    const stored = readStore(user);
+    expect(stored.conversations[next]?.draft).toBe('Follow-up after trim');
+    expect(stored.conversations[oldId]).toBeUndefined();
+    expect(stored.trimmed[oldId]).toBeDefined();
+    expect(stored.pendingServerDeletions).toEqual({});
+    expect(stored.tombstones).toEqual({});
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId={user} />);
+    expect(composer()).toHaveValue('Follow-up after trim');
+    expect(apiMocks.deleteConversation).not.toHaveBeenCalled();
+    expect(apiMocks.deleteSavedConversation).not.toHaveBeenCalled();
+  });
+
   it('applies another tab\'s tombstone and abandons the deleted conversation', async () => {
     await bootWithExchange();
     const conversationId = apiMocks.sendMessage.mock.calls[0][1].conversationId as string;
@@ -590,16 +688,20 @@ describe('cross-tab deletion propagation', () => {
 });
 
 describe('server deletion retries', () => {
-  it('records a failed server deletion and retries it on the next mount', async () => {
+  it.each([false, true])('records a failed server deletion and retries it on the next mount (mobile=%s)', async mobile => {
+    mobileViewport = mobile;
     apiMocks.deleteConversation.mockRejectedValueOnce(new APIError('down', { status: 503, retryable: true }));
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const { unmount } = await bootWithExchange();
     const conversationId = apiMocks.sendMessage.mock.calls[0][1].conversationId as string;
 
-    fireEvent.click(screen.getByLabelText('Open chat history'));
-    expect(document.getElementById('wf-chat-window')).toContainElement(await screen.findByText('Recent chats'));
-    fireEvent.click((await screen.findAllByLabelText(/Actions for /))[0]);
+    if (mobile) {
+      fireEvent.click(await screen.findByRole('button', { name: 'Open chat history' }));
+      expect(document.getElementById('wf-chat-window')).toContainElement(await screen.findByText('Recent chats'));
+    }
+    const history = await screen.findByRole('list', { name: 'Chat history' });
+    fireEvent.click(within(history).getByRole('button', { name: /Actions for / }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
 
@@ -620,6 +722,106 @@ describe('server deletion retries', () => {
 });
 
 describe('Turnstile loading resilience', () => {
+  it('does not replace a newer draft from another tab when a delayed challenge returns', async () => {
+    const user = 'guest_peer_draft';
+    const key = 'chat_store:v5:' + user;
+    let verify!: (token: string) => void;
+    window.turnstile = {
+      render: vi.fn((_selector, config) => { verify = config.callback as (token: string) => void; return 'widget'; }),
+      reset: vi.fn(), remove: vi.fn(),
+    };
+    let challenge!: (reason: unknown) => void;
+    apiMocks.sendMessage.mockReturnValueOnce(new Promise((_resolve, reject) => { challenge = reject; }))
+      .mockResolvedValueOnce({ text: 'Verified reply', annotations: [] });
+    const { unmount } = renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId={user} />);
+    sendText('Original question');
+    const id = apiMocks.sendMessage.mock.calls[0][1].conversationId;
+    const remote = readStore(user);
+    remote.conversations[id].draft = 'Other tab draft';
+    remote.conversations[id].draftUpdatedAt = remote.conversations[id].draftUpdatedAt! + 1;
+    const newValue = JSON.stringify(remote);
+    localStorage.setItem(key, newValue);
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key, newValue })); });
+    await act(async () => { challenge(new CaptchaRequiredError()); });
+    await waitFor(() => expect(window.turnstile?.render).toHaveBeenCalledOnce());
+    await act(async () => { verify('token'); });
+    expect(await screen.findByText('Verified reply')).toBeInTheDocument();
+    expect(apiMocks.sendMessage.mock.calls[1][0]).toBe('Original question');
+    unmount();
+    expect(readStore(user).conversations[id].draft).toBe('Other tab draft');
+  });
+
+  it('can replace a rejected challenge immediately without accepting the previous widget again', async () => {
+    const widgets: Array<Record<string, unknown>> = [];
+    window.turnstile = {
+      render: vi.fn((_selector, config) => { widgets.push(config); return 'widget-' + widgets.length; }),
+      reset: vi.fn(), remove: vi.fn(),
+    };
+    apiMocks.sendMessage.mockRejectedValueOnce(new CaptchaRequiredError())
+      .mockRejectedValueOnce(new CaptchaRequiredError())
+      .mockResolvedValueOnce({ text: 'Verified once', annotations: [] });
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_two_checks" />);
+    sendText('Initial question');
+    await waitFor(() => expect(widgets).toHaveLength(1));
+    const answer = (index: number, token: string) => (widgets[index].callback as (token: string) => void)(token);
+    await act(async () => { answer(0, 'expired'); });
+    await waitFor(() => expect(widgets).toHaveLength(2));
+    await act(async () => { answer(0, 'stale'); });
+    expect(apiMocks.sendMessage).toHaveBeenCalledTimes(2);
+    await act(async () => { answer(1, 'accepted'); });
+    expect(await screen.findByText('Verified once')).toBeInTheDocument();
+    expect(apiMocks.sendMessage.mock.calls.map(([, options]) => options.captchaToken))
+      .toEqual([undefined, 'expired', 'accepted']);
+    expect(messageParagraphs('Initial question')).toHaveLength(1);
+  });
+
+  it.each(['verified', 'cancelled', 'reloaded'])('keeps a newer draft separate from a delayed challenge when %s', async outcome => {
+    const user = 'guest_captcha_draft';
+    let options!: Record<string, unknown>;
+    window.turnstile = {
+      render: vi.fn((_selector, config) => { options = config; return 'widget'; }),
+      reset: vi.fn(), remove: vi.fn(),
+    };
+    let challenge!: (reason: unknown) => void;
+    apiMocks.sendMessage.mockReturnValueOnce(new Promise((_resolve, reject) => { challenge = reject; }))
+      .mockResolvedValueOnce({ text: 'Verified reply', annotations: [] });
+    const { unmount } = renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId={user} />);
+    sendText('Original question');
+    const chatId = apiMocks.sendMessage.mock.calls[0][1].conversationId;
+    fireEvent.change(composer(), { target: { value: 'Separate follow-up' } });
+    await act(async () => { challenge(new CaptchaRequiredError()); });
+    await waitFor(() => expect(window.turnstile?.render).toHaveBeenCalledOnce());
+    expect(composer()).toHaveValue('Separate follow-up');
+    const callback = options.callback as (token: string) => void;
+    if (outcome === 'verified') {
+      await act(async () => {
+        (options['expired-callback'] as () => void)();
+        callback('valid-token');
+        callback('duplicate-token');
+      });
+      expect(apiMocks.sendMessage).toHaveBeenCalledTimes(2);
+      expect(apiMocks.sendMessage).toHaveBeenLastCalledWith('Original question',
+        expect.objectContaining({ captchaToken: 'valid-token', conversationId: chatId }));
+      expect(await screen.findByText('Verified reply')).toBeInTheDocument();
+      expect(messageParagraphs('Original question')).toHaveLength(1);
+    } else if (outcome === 'cancelled') {
+      fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' });
+      await act(async () => { callback('stale'); });
+      expect(apiMocks.sendMessage).toHaveBeenCalledTimes(1);
+      expect(await screen.findByLabelText('Retry message')).toBeInTheDocument();
+    }
+    unmount();
+    await act(async () => { callback('after-unmount'); });
+    expect(apiMocks.sendMessage).toHaveBeenCalledTimes(outcome === 'verified' ? 2 : 1);
+    const saved = readStore(user).conversations[chatId];
+    expect(saved?.draft).toBe('Separate follow-up');
+    const original = saved.messages.filter(row => row.rawContent === 'Original question');
+    expect(original).toHaveLength(1);
+    expect(original[0].status).toBe(outcome === 'verified' ? 'complete' : 'failed');
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId={user} />);
+    expect(composer()).toHaveValue('Separate follow-up');
+  });
+
   it('recreates a timed-out Turnstile script on the next attempt', async () => {
     vi.useFakeTimers();
     apiMocks.sendMessage.mockRejectedValueOnce(new CaptchaRequiredError());

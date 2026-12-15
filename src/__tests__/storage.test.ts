@@ -299,6 +299,22 @@ describe('canonical serialization (cross-tab ping-pong guard)', () => {
 });
 
 describe('tombstones', () => {
+  it('allows an authoritative reread to retire only older trims, never a deletion', () => {
+    const incoming = { ...emptyStore(), trimmed: { conv_1: 3000 } };
+    const local = emptyStore();
+    local.conversations.conv_1 = conversation('conv_1', 8000, {
+      cloudRevision: 5, cloudReadAt: 3000, draft: 'Current', draftUpdatedAt: 9000,
+    });
+    expect(mergeStores(local, incoming).conversations).toEqual({});
+    local.conversations.conv_1.cloudReadAt = 3001;
+    const restored = mergeStores(local, incoming);
+    expect(restored.trimmed).toEqual({});
+    expect(restored.conversations.conv_1.draft).toBe('Current');
+    expect(incoming.trimmed).toEqual({ conv_1: 3000 });
+    expect(mergeStores(restored, { ...incoming, trimmed: { conv_1: 4000 } }).conversations).toEqual({});
+    expect(mergeStores(restored, { ...incoming, tombstones: { conv_1: 2500 } }).conversations).toEqual({});
+  });
+
   it('always removes tombstoned conversations, regardless of timestamps', () => {
     const store: ChatStoreV5 = {
       ...emptyStore(),
@@ -444,6 +460,33 @@ describe('tombstones', () => {
 });
 
 describe('conversation cap', () => {
+  it('keeps an unsent draft before ordinary history at the cap and on quota retry', () => {
+    const conversations: Record<string, Conversation> = {};
+    for (let index = 0; index <= 50; index++) {
+      conversations[`conv_${index}`] = conversation(`conv_${index}`, index + 1);
+    }
+    conversations.conv_0.draft = 'Keep this unfinished answer';
+    const keys = storageKeys('42');
+    storage.failWrites(keys.store, 1);
+    const result = saveStore('42', { ...emptyStore(), conversations }, 'conv_50');
+    expect(result.store.conversations.conv_0?.draft).toBe('Keep this unfinished answer');
+    expect(result.trimmedIds).toEqual(['conv_1']);
+    expect(result.evictedIds).toEqual(['conv_2']);
+    expect(result.store.pendingServerDeletions).toEqual({});
+  });
+
+  it('does not make another tab discard an unsent draft when every other chat is pinned', () => {
+    const chats = Object.fromEntries(Array.from({ length: 49 }, (_, i) => [
+      'conv_' + i, conversation('conv_' + i, 100 + i, { pinnedAt: 100 + i }),
+    ]));
+    chats.conv_draft = conversation('conv_draft', 1, { draft: 'Pending' });
+    chats.conv_new = conversation('conv_new', 300);
+    const capped = enforceConversationCap(chats, 'conv_new');
+    expect(capped.conv_draft.draft).toBe('Pending');
+    expect(capped.conv_new).toBeDefined();
+    expect(capped.conv_0).toBeUndefined();
+  });
+
   it('enforces the configured cap exactly and always keeps the current conversation', () => {
     const map: Record<string, Conversation> = {};
     for (let index = 0; index < 55; index += 1) {
@@ -478,6 +521,23 @@ describe('conversation cap', () => {
 });
 
 describe('quota pressure', () => {
+  it('does not reinsert an evicted cloud record after the wall clock moves backwards', () => {
+    const keys = storageKeys('clock-change');
+    const store = emptyStore();
+    store.conversations.old = conversation('old', 100, {
+      cloudRevision: 2, cloudReadAt: Date.now() + 60_000,
+    });
+    store.conversations.current = conversation('current', 200);
+    storage.setItem(keys.store, serializeStore(store));
+    store.conversations.current.draft = 'More text';
+    store.conversations.current.draftUpdatedAt = 300;
+    storage.failWrites(keys.store, 1);
+    const saved = saveStore('clock-change', store, 'current');
+    expect(saved.evictedIds).toEqual(['old']);
+    expect(saved.store.conversations.old).toBeUndefined();
+    expect(mergeStores(store, saved.store).conversations.old).toBeUndefined();
+  });
+
   it('evicts the oldest non-current conversations until the write fits', () => {
     const keys = storageKeys('42');
     const store: ChatStoreV5 = {

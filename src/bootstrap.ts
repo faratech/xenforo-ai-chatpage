@@ -52,8 +52,10 @@ const renderBootstrapFailure = (): void => {
   root.dataset.chatBootstrapError = 'true';
 };
 
-void import('./index')
-  .then(({ mountApp }) => mountApp(initialIdentityPromise))
+// Start both code downloads alongside identity. App alone decides whether a
+// verified user may mount chat. A failed preload falls back to lazy recovery.
+void Promise.all([import('./index'), import('./components/ChatWindow').catch(() => undefined)])
+  .then(([{ mountApp }, chat]) => mountApp({ initialIdentityPromise, initialChatWindow: chat?.ChatWindow }))
   .catch(() => {
     reportBootstrapFailure();
     renderBootstrapFailure();

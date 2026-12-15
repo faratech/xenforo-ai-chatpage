@@ -233,6 +233,9 @@ const normalizeConversation = (id: string, value: unknown): Conversation | null 
   if (typeof value.cloudUpdatedAt === 'number' && Number.isFinite(value.cloudUpdatedAt)) {
     conversation.cloudUpdatedAt = value.cloudUpdatedAt;
   }
+  if (typeof value.cloudReadAt === 'number' && Number.isSafeInteger(value.cloudReadAt)) {
+    conversation.cloudReadAt = value.cloudReadAt;
+  }
   if (typeof value.cloudSyncedLocalUpdatedAt === 'number' && Number.isFinite(value.cloudSyncedLocalUpdatedAt)) {
     conversation.cloudSyncedLocalUpdatedAt = value.cloudSyncedLocalUpdatedAt;
   }
@@ -370,25 +373,30 @@ export const emptyStore = (): ChatStoreV5 => ({
   trimmed: {},
 });
 
-/**
- * Removes every conversation that has a tombstone or a cap-trim marker. Both
- * always win over an older conversation copy, but only a tombstone means
- * deletion — a trimmed conversation still exists in the account.
- */
+// A fresh server detail can supersede a device-only trim. A stale tab's
+// edits cannot, even if they have a newer updatedAt or draftUpdatedAt.
+export const isLocallyTrimmed = (chat: Conversation | undefined, at: number | undefined): boolean =>
+  at !== undefined && (!chat?.cloudRevision || !chat.cloudReadAt || chat.cloudReadAt <= at);
+
 export const applyTombstones = (store: ChatStoreV5): ChatStoreV5 => {
   const conversations: ConversationMap = {};
+  const trimmed = { ...store.trimmed };
   for (const [id, conversation] of Object.entries(store.conversations)) {
-    if (!(id in store.tombstones) && !(id in store.trimmed)) conversations[id] = conversation;
+    if (id in store.tombstones || isLocallyTrimmed(conversation, trimmed[id])) continue;
+    delete trimmed[id];
+    conversations[id] = conversation;
   }
-  return { ...store, conversations };
+  return { ...store, conversations, trimmed };
 };
 
-/**
- * Enforces the configured cap exactly. The current conversation survives
- * first, followed by pinned conversations, then the most recently updated
- * remaining conversations. Stable id ordering resolves otherwise-equal rows
- * so tabs converge on the same retained set.
- */
+// Unsent work has no cloud copy. Protect it first, then pinned history.
+// Use the same order for cap and quota pressure.
+const retentionOrder = (a: Conversation, b: Conversation): number =>
+  Number(Boolean(b.draft)) - Number(Boolean(a.draft))
+  || Number(Boolean(b.pinnedAt)) - Number(Boolean(a.pinnedAt))
+  || b.updatedAt - a.updatedAt
+  || a.id.localeCompare(b.id);
+
 export const enforceConversationCap = (
   conversations: ConversationMap,
   keepConversationId: string,
@@ -397,17 +405,9 @@ export const enforceConversationCap = (
   const entries = Object.entries(conversations).sort(([idA, a], [idB, b]) => {
     const currentDifference = Number(idB === keepConversationId) - Number(idA === keepConversationId);
     if (currentDifference !== 0) return currentDifference;
-    const pinnedDifference = Number(Boolean(b.pinnedAt)) - Number(Boolean(a.pinnedAt));
-    if (pinnedDifference !== 0) return pinnedDifference;
-    const updatedDifference = b.updatedAt - a.updatedAt;
-    return updatedDifference !== 0 ? updatedDifference : idA.localeCompare(idB);
+    return retentionOrder(a, b);
   });
-  const result: ConversationMap = {};
-  for (const [id, conversation] of entries) {
-    if (Object.keys(result).length >= max) break;
-    result[id] = conversation;
-  }
-  return result;
+  return Object.fromEntries(entries.slice(0, max));
 };
 
 const selectMetadataWinner = (local: Conversation, remote: Conversation): Conversation => {
@@ -449,6 +449,7 @@ export const mergeStores = (local: ChatStoreV5, remote: ChatStoreV5): ChatStoreV
       draftUpdatedAt: draftWinner.draftUpdatedAt,
       cloudRevision: cloudWinner.cloudRevision,
       cloudUpdatedAt: cloudWinner.cloudUpdatedAt,
+      cloudReadAt: Math.max(existing.cloudReadAt ?? 0, conversation.cloudReadAt ?? 0) || undefined,
       cloudSyncedLocalUpdatedAt: cloudWinner.cloudSyncedLocalUpdatedAt,
       pinnedAt: metadataWinner.pinnedAt,
       archivedAt: metadataWinner.archivedAt,
@@ -636,12 +637,9 @@ export interface SaveResult {
 
 /**
  * Persists the store: merges the latest on-disk envelope before every write,
- * enforces the cap exactly (marking what it trims in `trimmed`), and on quota
- * pressure evicts unpinned conversations before pinned ones (oldest first
- * within each group). Deletion markers are not aged out locally: an offline
- * tab can return
- * long after a fixed TTL, and an unconfirmed server deletion must still defeat
- * that stale transcript.
+ * enforces the cap and marks local trims. Quota pressure uses the same
+ * priority order. An offline tab can return long after a fixed TTL, so
+ * deletion markers must still defeat its stale transcript.
  */
 export const saveStore = (
   userId: string,
@@ -660,12 +658,6 @@ export const saveStore = (
   }
   let prepared: ChatStoreV5 = onDisk ? mergeStores(store, onDisk) : applyTombstones(store);
 
-  /** Ids dropped by cap enforcement in the current pass. */
-  const collectTrimmed = (before: ConversationMap): string[] => {
-    const kept = enforceConversationCap(before, currentId);
-    if (Object.keys(kept).length === Object.keys(before).length) return [];
-    return Object.keys(before).filter(id => !(id in kept));
-  };
   /**
    * Folds cap-trim markers into the envelope about to be written. The excess
    * can come from the on-disk merge or from this tab's own stale map, so no
@@ -678,42 +670,31 @@ export const saveStore = (
     if (!ids.length) return target;
     const trimmedAt = Date.now();
     const trimmed = { ...target.trimmed };
-    for (const id of ids) trimmed[id] = trimmedAt;
-    return { ...target, trimmed };
+    const conversations = { ...target.conversations };
+    for (const id of ids) {
+      // A clock correction must not make the old disk copy win on every
+      // quota retry. Only a later authoritative read can retire this trim.
+      trimmed[id] = Math.max(trimmedAt, conversations[id]?.cloudReadAt ?? 0);
+      delete conversations[id];
+    }
+    return { ...target, trimmed, conversations };
   };
-  let trimmedIds = collectTrimmed(prepared.conversations);
-  prepared = markTrimmed({
-    ...prepared,
-    conversations: enforceConversationCap(prepared.conversations, currentId),
-  }, trimmedIds);
-
+  const trimmedIds: string[] = [];
   const evictedIds: string[] = [];
-  // The disk state read before the loop is the one this synchronous save
-  // started from. saveStore never awaits, so no task — including a cross-tab
-  // storage event — can run before the first write; a re-read is only needed
-  // on a retry, after a quota error has yielded to other tasks.
-  let latestDisk: ChatStoreV5 | null = onDisk;
   for (let attempt = 0; ; attempt += 1) {
     try {
-      // A storage event may land while the quota retry sleeps nothing but
-      // still yields; re-read immediately before each retry write and
-      // re-union deletions so a stale tab cannot overwrite a newer tombstone
-      // or retry marker.
+      // The initial pass already merged the disk snapshot. A quota retry
+      // must still pick up newer tombstones or pending deletions from peers.
       if (attempt > 0) {
-        latestDisk = parseStore(localStorage.getItem(keys.store));
+        const latestDisk = parseStore(localStorage.getItem(keys.store));
+        if (latestDisk) prepared = mergeStores(prepared, latestDisk);
       }
-      if (latestDisk) {
-        prepared = mergeStores(prepared, latestDisk);
-        if (evictedIds.length) {
-          const conversations = { ...prepared.conversations };
-          for (const id of evictedIds) delete conversations[id];
-          prepared = { ...prepared, conversations };
-        }
-        trimmedIds = [...new Set([...trimmedIds, ...collectTrimmed(prepared.conversations)])];
-        prepared = markTrimmed({
-          ...prepared,
-          conversations: enforceConversationCap(prepared.conversations, currentId),
-        }, trimmedIds);
+      const ids = Object.keys(prepared.conversations);
+      if (ids.length > maxConversations()) {
+        const conversations = enforceConversationCap(prepared.conversations, currentId);
+        const removed = ids.filter(id => !(id in conversations));
+        trimmedIds.push(...removed);
+        prepared = markTrimmed(prepared, removed);
       }
       const serialized = serializeStore(prepared);
       // No-op guard: skip the write (and the storage event it would fire in
@@ -733,25 +714,17 @@ export const saveStore = (
       }
       const evictable = Object.values(prepared.conversations)
         .filter(conversation => conversation.id !== currentId)
-        .sort((a, b) => {
-          const pinnedDifference = Number(Boolean(a.pinnedAt)) - Number(Boolean(b.pinnedAt));
-          return pinnedDifference !== 0 ? pinnedDifference : a.updatedAt - b.updatedAt;
-        });
+        .sort((a, b) => retentionOrder(b, a));
       if (!evictable.length) {
         return { persisted: false, evictedIds, trimmedIds, store: prepared };
       }
       const oldest = evictable[0];
       evictedIds.push(oldest.id);
-      const conversations = { ...prepared.conversations };
-      delete conversations[oldest.id];
       // Fold the eviction into the envelope's `trimmed` markers (as cap
       // trims do) so no caller can forget: without a marker, absence is not
       // deletion in this store's merge model, and another tab still holding
-      // the evicted conversation would merge it straight back. Callers that
-      // treat quota eviction as deletion (persistStore) additionally
-      // tombstone these ids; the trimmed marker alone already defeats
-      // cross-tab resurrection without requesting any account deletion.
-      prepared = markTrimmed({ ...prepared, conversations }, [oldest.id]);
+      // the evicted conversation would merge it straight back.
+      prepared = markTrimmed(prepared, [oldest.id]);
     }
   }
 };

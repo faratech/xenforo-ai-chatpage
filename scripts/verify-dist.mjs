@@ -171,6 +171,14 @@ const totalJsGzipBytes = [...jsGzipSizes.values()].reduce((total, size) => total
 // The strict 4 KiB bootstrap and 50 KiB ChatWindow caps below still protect
 // startup cost.
 const totalJsGzipBudget = 294 * 1024;
+if (process.env.CI || totalJsGzipBytes > totalJsGzipBudget) {
+  console.log('JavaScript by chunk (gzip bytes)');
+  for (const [file, bytes] of [...jsGzipSizes].sort((a, b) => b[1] - a[1])) {
+    console.log(String(bytes).padStart(7), file);
+  }
+  const initial = [...jsGzipSizes].filter(([file]) => referencedFiles.has('static/js/' + file));
+  console.log('Standalone entry and preloaded scripts (gzip bytes)', initial.reduce((total, [, bytes]) => total + bytes, 0));
+}
 if (totalJsGzipBytes > totalJsGzipBudget) {
   throw new Error(
     `Compressed JavaScript budget exceeded: ${totalJsGzipBytes} bytes gzip > ${totalJsGzipBudget}.`,
@@ -183,7 +191,7 @@ if (mainGzipBytes > 4 * 1024) {
 const chatWindowGzipBytes = jsGzipSizes.get(chatWindowChunks[0]) ?? Number.POSITIVE_INFINITY;
 if (chatWindowGzipBytes > 50 * 1024) {
   throw new Error(
-    `Lazy ChatWindow/Markdown chunk is too large: ${chatWindowGzipBytes} bytes gzip > ${50 * 1024}.`,
+    `ChatWindow chunk is too large: ${chatWindowGzipBytes} bytes gzip > ${50 * 1024}.`,
   );
 }
 

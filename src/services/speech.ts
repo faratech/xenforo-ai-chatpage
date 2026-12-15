@@ -267,14 +267,15 @@ export class AudioService {
   private static generation = 0;
   private static muted = false;
   private static pagehideRegistered = false;
-  private static preferences = loadStoredTTSPreferences();
+  private static preferences?: TTSPreferences;
 
   static configure(preferences: Partial<TTSPreferences>): TTSPreferences {
-    this.preferences = normalizeTTSPreferences({ ...this.preferences, ...preferences });
+    this.preferences = normalizeTTSPreferences({ ...this.getPreferences(), ...preferences });
     return { ...this.preferences };
   }
 
   static getPreferences(): TTSPreferences {
+    this.preferences ??= loadStoredTTSPreferences();
     return { ...this.preferences };
   }
 
@@ -298,7 +299,7 @@ export class AudioService {
     const chunks = splitSpeechChunks(text);
     if (!chunks.length) return;
     const playbackPreferences = normalizeTTSPreferences({
-      ...this.preferences,
+      ...this.getPreferences(),
       ...preferences,
     });
 

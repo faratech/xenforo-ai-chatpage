@@ -5,42 +5,18 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import ButtonBase from '@mui/material/ButtonBase';
 import CircularProgress from '@mui/material/CircularProgress';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import Dialog from '@mui/material/Dialog';
-import DialogActions from '@mui/material/DialogActions';
-import DialogContent from '@mui/material/DialogContent';
-import DialogTitle from '@mui/material/DialogTitle';
-import Divider from '@mui/material/Divider';
-import Fade from '@mui/material/Fade';
 import IconButton from '@mui/material/IconButton';
-import ListSubheader from '@mui/material/ListSubheader';
-import Menu from '@mui/material/Menu';
-import MenuItem from '@mui/material/MenuItem';
-import Popover from '@mui/material/Popover';
-import TextField from '@mui/material/TextField';
-import Tooltip from '@mui/material/Tooltip';
+import { Tooltip } from './Tooltip';
 import Typography from '@mui/material/Typography';
 import { useTheme } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import CheckIcon from '@mui/icons-material/Check';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlineOutlined';
-import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
-import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import LightbulbIcon from '@mui/icons-material/Lightbulb';
 import MenuIcon from '@mui/icons-material/Menu';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
-import PrintOutlinedIcon from '@mui/icons-material/PrintOutlined';
-import RestartAltIcon from '@mui/icons-material/RestartAlt';
-import DataUsageOutlinedIcon from '@mui/icons-material/DataUsageOutlined';
 import CloudDoneOutlinedIcon from '@mui/icons-material/CloudDoneOutlined';
 import CloudOffOutlinedIcon from '@mui/icons-material/CloudOffOutlined';
-import LinkOutlinedIcon from '@mui/icons-material/LinkOutlined';
-import SupportAgentIcon from '@mui/icons-material/SupportAgent';
-import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
-import ManageAccountsOutlinedIcon from '@mui/icons-material/ManageAccountsOutlined';
 import AttachFileOutlinedIcon from '@mui/icons-material/AttachFileOutlined';
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
 import SearchOutlinedIcon from '@mui/icons-material/SearchOutlined';
@@ -48,7 +24,6 @@ import TroubleshootOutlinedIcon from '@mui/icons-material/TroubleshootOutlined';
 
 import type {
   Annotation,
-  ChatMessageHistoryItem,
   ChatWindowProps,
   Conversation,
   ConversationMap,
@@ -58,7 +33,9 @@ import type {
   StreamingResponse,
   UsageData,
 } from '../types';
-import { Message as MessageComponent } from './Message';
+import { serializeConversationHistory } from '../services/historyContext';
+import { useChatPanels, useMessageView, type ChatPanels, type MessageView } from '../services/chatPanels';
+import { PendingMessage } from './PendingMessage';
 import { InputArea } from './InputArea';
 import type { ConversationExportOutcome } from './ExportConversationDialog';
 import { generateConversationId, generateTurnId } from '../utils/ids';
@@ -78,6 +55,7 @@ import { chatErrorText } from '../services/chatErrorPresentation';
 import { AudioService, configureSpeechRecognition } from '../services/speech';
 import {
   enforceConversationCap,
+  isLocallyTrimmed,
   loadStore,
   maxConversations,
   mergeStores,
@@ -86,14 +64,14 @@ import {
   storageKeys,
 } from '../services/storage';
 import { ENV } from '../config/env';
-import { ASSISTANT_NAME, BOT_AVATAR } from '../config/brand';
+import { ASSISTANT_NAME, BOT_AVATAR, GUEST_WELCOME, MEMBER_WELCOME } from '../config/brand';
 import { CHAT_CONTENT_MAX_WIDTH } from '../config/layout';
 import {
   reportChatLifecycle,
   reportClientEvent,
   reportConversationExport,
 } from '../services/telemetry';
-import { loadLazyModule } from '../services/lazyImport';
+import { loadLazyModule, reloadDeferred } from '../services/lazyImport';
 import { announceCompletedConversation } from '../services/completionNotifications';
 import { writeClipboardText } from './managementDialogHelpers';
 import { DEFAULT_CHAT_CAPABILITIES, normalizeResponseDetails, type ChatCapabilities, type ChatResponseDetails, type SupportCard, type SupportOutcome } from '../services/supportContracts';
@@ -138,15 +116,8 @@ const AdSlot = React.lazy(() => loadLazyModule(async () => {
   const module = await import('./AdSlot');
   return { default: module.AdSlot };
 }));
-const ConversationSidebar = React.lazy(() => loadLazyModule(async () => {
-  const module = await import('./ConversationSidebar');
-  return { default: module.ConversationSidebar };
-}));
 
 const MAX_MESSAGE_BYTES = 4096;
-/** Local history items sent with every request as server recovery context. */
-const HISTORY_CONTEXT_ITEMS = 20;
-const HISTORY_CONTEXT_ITEM_BYTES = 4_000;
 const TURNSTILE_LOAD_TIMEOUT_MS = 15_000;
 const PENDING_DELETION_RETRY_MS = 60_000;
 /** One retry for transient failures that consumed no output. */
@@ -286,6 +257,29 @@ const cloudSyncable = (conversation: Conversation): boolean => (
   conversation.messages.some(message => message.role === 'user')
 );
 
+const missingSavedChat = (error: unknown): error is APIError =>
+  error instanceof APIError && (error.code === 'not_found' || error.code === 'conversation_deleted');
+
+// A revision can survive a partial local recovery or an optimistic pin.
+// Check the inventory as well as the independent content and metadata clocks.
+// Reuse leaves needsServerResync intact, including interrupted turns and forks.
+const matchesSavedSummary = (local: Conversation | undefined, saved: SavedConversationSummary): boolean =>
+  !!local
+  && local.cloudRevision === saved.revision
+  && local.cloudUpdatedAt === saved.updated_at
+  && local.cloudSyncedLocalUpdatedAt === local.updatedAt
+  && local.messages.length === saved.message_count
+  && local.title === saved.title
+  && (local.metadataRevision ?? 0) === (saved.metadata_revision ?? 0)
+  && (local.pinnedAt ?? null) === saved.pinned_at
+  && (local.archivedAt ?? null) === saved.archived_at
+  && (local.mode ?? 'chat') === (saved.mode ?? 'chat')
+  && local.supportCaseId === saved.support_case_id
+  && local.supportCaseRevision === saved.support_case_revision
+  && local.lineage?.family_id === saved.lineage?.family_id
+  && local.lineage?.parent_conversation_id === saved.lineage?.parent_conversation_id
+  && local.lineage?.fork_message_id === saved.lineage?.fork_message_id;
+
 const savedConversationToLocal = (
   saved: SavedConversation,
   local?: Conversation,
@@ -361,7 +355,8 @@ const isSafelyRetryable = (error: unknown): boolean => {
  */
 const automaticRetryDelayMs = (error: unknown): number | null => {
   if (!isSafelyRetryable(error)) return null;
-  if (error instanceof APIError && (error.status === 429 || error.code === 'conversation_busy')) {
+  if (error instanceof APIError && (error.status === 429 || error.code === 'conversation_busy'
+    || error.code === 'upstream_unavailable')) {
     return error.retryAfterMs ?? null;
   }
   return RETRY_BACKOFF_MS + Math.random() * RETRY_JITTER_MS;
@@ -443,7 +438,7 @@ const ActivityRow: React.FC<{ label: string; detail?: string; done: boolean }> =
     {done ? (
       <CheckIcon fontSize="small" sx={{ fontSize: 16, color: 'success.main', flexShrink: 0 }} />
     ) : (
-      <CircularProgress size={14} sx={{ flexShrink: 0 }} />
+      <CircularProgress size={14} aria-hidden sx={{ flexShrink: 0 }} />
     )}
     <Box sx={{ minWidth: 0 }}>
       <Typography sx={{ fontSize: 14, color: done ? 'text.secondary' : 'text.primary' }}>
@@ -533,6 +528,8 @@ interface TurnParams {
   conversationId: string;
   content: string;
   kind: TurnKind;
+  /** A challenged send can only consume the draft revision it submitted. */
+  draftRevision?: number;
   /** Messages the new user message appends to. Defaults to the live list. */
   baseMessages?: Message[];
   /** Full original message list restored if a branch operation fails. */
@@ -560,6 +557,8 @@ interface ActiveTurn {
   startedAt: number;
   /** Lifecycle telemetry records the first non-empty text chunk exactly once. */
   firstTokenReported: boolean;
+  /** First frame with a committed, visible streaming row. */
+  firstFrameMs?: number;
   /**
    * For branch operations (edit/regenerate/retry), the pre-turn messages
    * and title, so an abort before any output restores the original branch
@@ -571,47 +570,8 @@ interface ActiveTurn {
 
 interface PendingCaptchaTurn {
   params: TurnParams;
-  userMessage: Message;
+  userMessageId: string;
 }
-
-const getMessageText = (message: Message): string => message.rawContent.trim();
-
-/** Trailing markers appended to stopped/interrupted responses are UI, not context. */
-const INTERRUPTION_MARKER = /(?:^|\n\n)_(?:Generation stopped|Response interrupted)\._$/;
-const HISTORY_TRUNCATION_MARKER = '\n[truncated]';
-
-const truncateHistoryContent = (content: string): string => {
-  if (byteLength(content) <= HISTORY_CONTEXT_ITEM_BYTES) return content;
-
-  const byteBudget = HISTORY_CONTEXT_ITEM_BYTES - byteLength(HISTORY_TRUNCATION_MARKER);
-  let bytes = 0;
-  let end = 0;
-  for (const character of content) {
-    const characterBytes = byteLength(character);
-    if (bytes + characterBytes > byteBudget) break;
-    bytes += characterBytes;
-    end += character.length;
-  }
-  return `${content.slice(0, end)}${HISTORY_TRUNCATION_MARKER}`;
-};
-
-const serializeConversationHistory = (messages: Message[]): ChatMessageHistoryItem[] => messages
-  .map((message, index) => ({ message, index }))
-  .filter(({ message, index }) => {
-    const text = getMessageText(message);
-    return Boolean(text)
-      && message.status !== 'failed'
-      && message.status !== 'sending'
-      && !(index === 0 && message.role === 'ai' && text.startsWith('Welcome to WindowsForum.com'));
-  })
-  .map(({ message }) => {
-    const content = getMessageText(message).replace(INTERRUPTION_MARKER, '').trim();
-    return {
-      role: message.role === 'ai' ? 'assistant' as const : 'user' as const,
-      content: truncateHistoryContent(content),
-    };
-  })
-  .filter(item => item.content !== '');
 
 type TurnstileApi = NonNullable<Window['turnstile']>;
 let turnstileLoader: Promise<TurnstileApi> | null = null;
@@ -671,7 +631,8 @@ const loadTurnstile = (): Promise<TurnstileApi> => {
   return loader;
 };
 
-const SharedChatView: React.FC<{ token: string }> = ({ token }) => {
+const SharedChatView: React.FC<{ token: string; messageView?: MessageView }> = ({ token, messageView }) => {
+  const MessageComponent = messageView ?? PendingMessage;
   const theme = useTheme();
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
@@ -761,7 +722,7 @@ const SharedChatView: React.FC<{ token: string }> = ({ token }) => {
       <Box className="chat-messages-container" role="region" aria-label="Shared chat messages" sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         {!conversation && !error && (
           <Box role="status" sx={{ minHeight: 220, display: 'grid', placeItems: 'center' }}>
-            <Box sx={{ textAlign: 'center' }}><CircularProgress size={24} /><Typography sx={{ mt: 1, color: 'text.secondary' }}>Loading shared chat…</Typography></Box>
+            <Box sx={{ textAlign: 'center' }}><CircularProgress size={24} aria-hidden /><Typography sx={{ mt: 1, color: 'text.secondary' }}>Loading shared chat…</Typography></Box>
           </Box>
         )}
         {error && (
@@ -789,20 +750,8 @@ const SharedChatView: React.FC<{ token: string }> = ({ token }) => {
   );
 };
 
-const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
-  userAvatar,
-  userName,
-  userId,
-  identityVerificationGeneration = 0,
-}) => {
-  const theme = useTheme();
-  const isGuest = userId.startsWith('guest_');
-  const welcomeMessage = useMemo(() => isGuest
-    ? 'Welcome to WindowsForum.com! Ask me anything about Windows or technology. Authorized managed-Windows tasks may be available. For the best results, [register](/register) or [log in](/login).'
-    : 'Welcome to WindowsForum.com! Ask me anything about Windows or technology. Authorized managed-Windows tasks may be available.',
-  [isGuest]);
-
-  const initialChatState = useMemo(() => {
+function useInitialChat(userId: string, welcomeMessage: string) {
+  return useMemo(() => {
     const loaded = loadStore(userId);
     const requestedId = safeConversationQuery();
     const id = requestedId && loaded.store.conversations[requestedId]
@@ -822,9 +771,46 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
       pendingServerDeletions: loaded.store.pendingServerDeletions,
       unavailable: loaded.unavailable,
       requestedId,
+      scrollPositions: loadScrollPositions(userId),
+      messageTarget: safeMessageQuery(),
     };
   }, [userId, welcomeMessage]);
+}
 
+type WindowProps = ChatWindowProps & { panels?: ChatPanels; messageView?: MessageView };
+
+const InteractiveChatWindow = (props: WindowProps) => {
+  // Restored scroll positions and permalinks need the real, measured rows.
+  // Don't snapshot the history until we can also listen for cross-tab edits.
+  const [restoring] = useState(() => {
+    if (props.messageView) return false;
+    const keys = storageKeys(props.userId);
+    try {
+      return [keys.store, keys.legacyStoreV4, keys.legacyStoreV3, keys.legacyConversations]
+        .some(key => key in localStorage);
+    } catch {
+      return true;
+    }
+  });
+  if (restoring && !props.messageView) {
+    return <Box role="status" className="wf-app-center" sx={{ display: 'grid', placeItems: 'center' }}>Loading chat history…</Box>;
+  }
+  return <ChatSession {...props} />;
+};
+
+const ChatSession = ({
+  panels,
+  messageView,
+  userAvatar,
+  userName,
+  userId,
+  identityVerificationGeneration = 0,
+}: WindowProps) => {
+  const theme = useTheme();
+  const MessageComponent = messageView ?? PendingMessage;
+  const isGuest = userId.startsWith('guest_');
+  const welcomeMessage = isGuest ? GUEST_WELCOME : MEMBER_WELCOME;
+  const initialChatState = useInitialChat(userId, welcomeMessage);
   const [conversations, setConversations] = useState(initialChatState.conversations);
   const [currentConversationId, setCurrentConversationId] = useState(initialChatState.currentId);
   const [streamingState, setStreamingState] = useState<{ conversationId: string; message: Message } | null>(null);
@@ -853,7 +839,8 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
   // counts up instead of sitting on a motionless spinner.
   const [turnElapsedMs, setTurnElapsedMs] = useState(0);
   const [completedTrail, setCompletedTrail] = useState<CompletedTrail | null>(null);
-  const [showCaptcha, setShowCaptcha] = useState(false);
+  const [captchaMessageId, setCaptchaMessageId] = useState<string>();
+  const showCaptcha = Boolean(captchaMessageId);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [desktopRailCollapsed, setDesktopRailCollapsed] = useState(() => {
     try { return localStorage.getItem(railStorageKey(userId)) === 'true'; } catch { return false; }
@@ -881,9 +868,13 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
   const [composerAttachments, setComposerAttachments] = useState<Record<string, ChatAttachment[]>>({});
   const [attachmentBusy, setAttachmentBusy] = useState(false);
   const [supportCasesOpen, setSupportCasesOpen] = useState(false);
-  const [capabilities, setCapabilities] = useState<ChatCapabilities>(DEFAULT_CHAT_CAPABILITIES);
+  // Until the server answers, a disabled feature is ambiguous. Falling back
+  // to legacy actions could upload text without review or edit in place.
+  const [checkedCapabilities, setCapabilities] = useState<ChatCapabilities | null>();
+  const capabilities = checkedCapabilities ?? DEFAULT_CHAT_CAPABILITIES;
+  const optionsReady = !!checkedCapabilities;
   const [guidedSupportOpen, setGuidedSupportOpen] = useState(false);
-  const [activeSupportCase, setActiveSupportCase] = useState<SupportCase>();
+  const [loadedSupportCase, setActiveSupportCase] = useState<SupportCase>();
   const forkInProgressRef = useRef(false);
   const [pendingFork, setPendingFork] = useState<{ conversationId: string; messageId: string; kind: 'branch' | 'edit' | 'regenerate'; content?: string; attachments: MessageAttachment[] }>();
   const [selectedForkAttachments, setSelectedForkAttachments] = useState<string[]>([]);
@@ -907,6 +898,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
   const transcriptContentRef = useRef<HTMLDivElement>(null);
   const turnAnchorRef = useRef<HTMLDivElement>(null);
   const tailSpacerRef = useRef<HTMLDivElement>(null);
+  const reserveAnswerSpaceRef = useRef(false);
   /** The user message the transcript is already anchored to; one anchor per turn. */
   const lastAnchoredMessageIdRef = useRef<string | null>(null);
   const anchoredConversationRef = useRef<string | null>(null);
@@ -917,8 +909,8 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
   const scrollPersistTimerRef = useRef<number | null>(null);
   /** Fire-and-forget timers (focus restore, permalink highlight) cleared on unmount. */
   const cosmeticTimersRef = useRef<Set<number>>(new Set());
-  const scrollPositionsRef = useRef(loadScrollPositions(userId));
-  const pendingMessageTargetRef = useRef(safeMessageQuery());
+  const scrollPositionsRef = useRef(initialChatState.scrollPositions);
+  const pendingMessageTargetRef = useRef(initialChatState.messageTarget);
   const pendingApproachFocusRef = useRef<string | null>(null);
   const spacerFrameRef = useRef<number | null>(null);
   const textFieldRef = useRef<HTMLDivElement>(null);
@@ -950,6 +942,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
   const storageLoadUnavailableRef = useRef(initialChatState.unavailable);
   const activeTurnRef = useRef<ActiveTurn | null>(null);
   const pendingCaptchaRef = useRef<PendingCaptchaTurn | null>(null);
+  const draftRevisionRef = useRef(0);
   const turnstileWidgetRef = useRef<string | null>(null);
   const streamingFrameRef = useRef<number | null>(null);
   const inputRef = useRef(input);
@@ -1007,7 +1000,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
   useEffect(() => {
     if (surfaceReadyReportedRef.current) return;
     surfaceReadyReportedRef.current = true;
-    reportClientEvent('surface_ready', { outcome: isGuest ? 'guest' : 'member' });
+    reportClientEvent('surface_ready', { outcome: isGuest ? 'guest' : 'member', durationMs: performance.now() });
   }, [isGuest]);
 
   useEffect(() => {
@@ -1037,7 +1030,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     if (!isLoading) return;
     const tick = () => {
       const startedAt = activeTurnRef.current?.startedAt;
-      setTurnElapsedMs(startedAt ? Date.now() - startedAt : 0);
+      setTurnElapsedMs(startedAt === undefined ? 0 : performance.now() - startedAt);
     };
     tick();
     const timer = window.setInterval(tick, ELAPSED_TICK_MS);
@@ -1051,24 +1044,36 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     createdAt: 0,
     updatedAt: 0,
   }), [currentConversationId]);
-  const currentConversation = conversations[currentConversationId] || defaultConversation;
+  const selectedConversation = conversations[currentConversationId] || defaultConversation;
+  // A pending submission is retryable on disk but shouldn't show Retry or
+  // change the previous answer's controls behind the verification dialog.
+  const currentConversation = useMemo(() => captchaMessageId
+    ? { ...selectedConversation, messages: selectedConversation.messages.filter(m => m.id !== captchaMessageId) }
+    : selectedConversation, [selectedConversation, captchaMessageId]);
+  const activeSupportCase = capabilities.features.guided_support && !isGuest
+    && currentConversation.supportCaseId === loadedSupportCase?.id ? loadedSupportCase : undefined;
 
   useEffect(() => {
+    if (checkedCapabilities !== undefined) return;
     const controller = new AbortController();
     void ChatAPI.getChatCapabilities(controller.signal).then(result => {
-      if (!controller.signal.aborted) setCapabilities(result);
-    }).catch(() => { /* Older deployments keep all new capabilities disabled. */ });
+      // The normalizer returns the shared default for an invalid response.
+      if (!controller.signal.aborted) setCapabilities(result === DEFAULT_CHAT_CAPABILITIES ? null : result);
+    }).catch(() => {
+      if (!controller.signal.aborted) setCapabilities(null);
+    });
     return () => controller.abort();
-  }, [userId]);
+  }, [checkedCapabilities, userId]);
 
   useEffect(() => {
-    setActiveSupportCase(undefined);
     if (!currentConversation.supportCaseId || isGuest || !capabilities.features.guided_support) return;
     const controller = new AbortController();
     void ChatAPI.getSupportCase(currentConversation.supportCaseId, { signal: controller.signal }).then(result => {
       if (!controller.signal.aborted) setActiveSupportCase(result.case);
     }).catch(() => {
-      if (!controller.signal.aborted) setErrorMessage('The selected support case is unavailable. Choose a case before continuing guided troubleshooting.');
+      if (controller.signal.aborted) return;
+      setActiveSupportCase(undefined);
+      setErrorMessage('The selected support case is unavailable. Choose a case before continuing guided troubleshooting.');
     });
     return () => controller.abort();
   }, [capabilities.features.guided_support, currentConversation.supportCaseId, currentConversationId, isGuest]);
@@ -1122,19 +1127,30 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
    */
   const draftEditPendingRef = useRef(false);
   const persistTimerRef = useRef<number | null>(null);
+  const recoveryRef = useRef<{ conversation: Conversation; deferred: boolean } | null>(null);
 
   const flushPersistTimer = useCallback(() => {
-    if (persistTimerRef.current === null) return;
-    window.clearTimeout(persistTimerRef.current);
+    if (persistTimerRef.current === null && !recoveryRef.current?.deferred) return;
+    if (persistTimerRef.current !== null) window.clearTimeout(persistTimerRef.current);
     persistTimerRef.current = null;
+    recoveryRef.current = null;
     persistStore();
   }, [persistStore]);
 
   useEffect(() => {
     conversationsRef.current = conversations;
+    // If two tabs cannot both fit, automatically saving each replacement
+    // would cause an endless eviction loop. A second recovery waits for
+    // a local edit, navigation or the explicit page-hide/unmount flush.
+    const recovery = recoveryRef.current;
+    if (recovery?.deferred && recovery.conversation === conversations[currentConversationId]) return;
+    if (recovery && recovery.conversation !== conversations[currentConversationId]) recoveryRef.current = null;
+    if (persistTimerRef.current !== null) {
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
     if (draftEditPendingRef.current) {
       draftEditPendingRef.current = false;
-      if (persistTimerRef.current !== null) window.clearTimeout(persistTimerRef.current);
       persistTimerRef.current = window.setTimeout(() => {
         persistTimerRef.current = null;
         persistStore();
@@ -1142,8 +1158,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     } else {
       persistStore();
     }
-  }, [conversations, persistStore]);
-  useEffect(() => { persistStore(); }, [currentConversationId, persistStore]);
+  }, [conversations, currentConversationId, persistStore]);
 
   useEffect(() => {
     const flushOnHide = () => {
@@ -1174,7 +1189,9 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
         || Object.values(metadataSyncInFlightRef.current).some(Boolean);
       if (
         activeTurnRef.current
-        || pendingCaptchaRef.current
+        // A failed dialog download can never finish verification. Allow a
+        // manual recovery after the original, retryable row has been saved.
+        || (pendingCaptchaRef.current && (panels || !reloadDeferred))
         || isClearingRef.current
         || attachmentBusyRef.current
         || hasStagedAttachments
@@ -1207,7 +1224,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     };
     window.addEventListener('wf-chat-save-before-update', saveBeforeUpdate);
     return () => window.removeEventListener('wf-chat-save-before-update', saveBeforeUpdate);
-  }, [persistScrollPositions, persistStore]);
+  }, [panels, persistScrollPositions, persistStore]);
 
   const enforceCapWithLocalTrim = useCallback((
     next: ConversationMap,
@@ -1264,6 +1281,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
 
   const setCurrentDraft = useCallback((value: string) => {
     cloudInitialSelectionResolvedRef.current = true;
+    draftRevisionRef.current++;
     inputRef.current = value;
     setInput(value);
     setConversationDraft(currentConversationIdRef.current, value);
@@ -1425,6 +1443,20 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     return { ...saved, ...result.conversation };
   }, []);
 
+  const cleanupTurnstileWidget = useCallback(() => {
+    const widgetId = turnstileWidgetRef.current;
+    if (widgetId && window.turnstile) {
+      try { window.turnstile.remove(widgetId); } catch { /* already removed */ }
+    }
+    turnstileWidgetRef.current = null;
+  }, []);
+
+  const cancelPendingCaptcha = useCallback(() => {
+    pendingCaptchaRef.current = null;
+    cleanupTurnstileWidget();
+    setCaptchaMessageId(undefined);
+  }, [cleanupTurnstileWidget]);
+
   /**
    * A record that once had a cloud revision but is absent from a complete
    * account snapshot was deleted elsewhere. Tombstone it locally so another
@@ -1439,6 +1471,10 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
   ): boolean => {
     const deleted = conversationsRef.current[conversationId];
     if (!deleted || (!authoritative && deleted.cloudRevision === undefined)) return false;
+    if (pendingCaptchaRef.current?.params.conversationId === conversationId) {
+      cancelPendingCaptcha();
+      setErrorMessage('');
+    }
 
     // Stop a turn still streaming into this conversation. Left running, its
     // completion would be silently dropped by updateConversationById (the
@@ -1498,7 +1534,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     });
     if (announce) setAnnouncement('A chat deleted from your account on another device was removed here too.');
     return true;
-  }, [welcomeMessage]);
+  }, [cancelPendingCaptcha, welcomeMessage]);
 
   const syncConversationToCloud = useCallback(async (
     conversationId: string,
@@ -1551,7 +1587,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
           recordCloudSave(saved, latestLocal.updatedAt);
           return true;
         } catch (conflictError) {
-          if (conflictError instanceof APIError && conflictError.code === 'not_found') {
+          if (missingSavedChat(conflictError)) {
             // The conflict proved a cloud record existed; a following 404 is a
             // concurrent deletion, not permission to recreate that record.
             if (removeRemotelyDeletedConversation(conversationId, true, true)) return true;
@@ -1575,7 +1611,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     try {
       await ChatAPI.deleteSavedConversation(conversation.id, conversation.cloudRevision, { signal: controller.signal });
     } catch (error) {
-      if (error instanceof APIError && error.code === 'not_found') return;
+      if (missingSavedChat(error)) return;
       if (error instanceof APIError && error.code === 'revision_conflict') {
         try {
           const { conversation: remote } = await ChatAPI.getSavedConversation(conversation.id, { signal: controller.signal });
@@ -1588,12 +1624,6 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
       setCloudErrorAction('retry');
     }
   }, [isGuest]);
-
-  const addMessage = useCallback((conversationId: string, message: Message) => {
-    updateConversationById(conversationId, conversation => ({
-      messages: [...conversation.messages, message],
-    }));
-  }, [updateConversationById]);
 
   const updateMessage = useCallback((conversationId: string, id: string, update: Partial<Message>) => {
     updateConversationById(conversationId, conversation => ({
@@ -1624,7 +1654,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     if (!turn) return;
     reportChatLifecycle('chat_stopped', {
       eventId: turn.turnId,
-      durationMs: Date.now() - turn.startedAt,
+      durationMs: performance.now() - turn.startedAt,
       outcome: persistPartial ? 'user' : 'discarded',
     });
     activeTurnRef.current = null;
@@ -1670,29 +1700,6 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     setSpeakingMessageId(null);
   }, [cancelStreamingFrame, updateConversationById]);
 
-  const cleanupTurnstileWidget = useCallback(() => {
-    const widgetId = turnstileWidgetRef.current;
-    if (widgetId && window.turnstile) {
-      try { window.turnstile.remove(widgetId); } catch { /* already removed */ }
-    }
-    turnstileWidgetRef.current = null;
-  }, []);
-
-  const cancelPendingCaptcha = useCallback((restoreFailedMessage: boolean) => {
-    const pending = pendingCaptchaRef.current;
-    pendingCaptchaRef.current = null;
-    cleanupTurnstileWidget();
-    setShowCaptcha(false);
-    if (
-      restoreFailedMessage
-      && pending
-      && pending.params.kind === 'send'
-      && conversationsRef.current[pending.params.conversationId]
-    ) {
-      addMessage(pending.params.conversationId, { ...pending.userMessage, status: 'failed' });
-    }
-  }, [addMessage, cleanupTurnstileWidget]);
-
   const stopListening = useCallback(() => {
     keepListeningRef.current = false;
     if (speechRecognition) {
@@ -1701,30 +1708,41 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     setIsListening(false);
   }, [speechRecognition]);
 
-  const createAndSelectConversation = useCallback(() => {
+  const createAndSelectConversation = useCallback((recoveredDraft?: string) => {
     cloudInitialSelectionResolvedRef.current = true;
     const id = generateConversationId();
     const conversation = createNewConversation(id, welcomeMessage);
+    if (recoveredDraft) {
+      conversation.draft = recoveredDraft;
+      conversation.draftUpdatedAt = Date.now();
+      const deferred = recoveryRef.current?.conversation.id === currentConversationIdRef.current;
+      recoveryRef.current = { conversation, deferred };
+      if (persistTimerRef.current !== null) window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+      draftEditPendingRef.current = false;
+    }
     setConversations(previous => {
-      const next = enforceCapWithLocalTrim({ ...previous, [id]: conversation }, id);
+      const cap = recoveredDraft === undefined ? enforceCapWithLocalTrim : enforceConversationCap;
+      const next = cap({ ...previous, [id]: conversation }, id);
       conversationsRef.current = next;
       return next;
     });
     currentConversationIdRef.current = id;
     setCurrentConversationId(id);
-    inputRef.current = '';
-    setInput('');
-    setErrorMessage('');
+    inputRef.current = recoveredDraft ?? '';
+    setInput(inputRef.current);
+    setErrorMessage(recoveredDraft === undefined ? ''
+      : 'Another tab removed this chat from device history. A new chat is open. Check your draft and reattach any files before sending.');
     setSpeakingMessageId(null);
     setShowExamples(true);
     setAutoFollow(true);
-    writeConversationUrl(id, 'push');
+    writeConversationUrl(id, recoveredDraft === undefined ? 'push' : 'replace');
   }, [enforceCapWithLocalTrim, welcomeMessage]);
 
   const handleNewConversation = useCallback(() => {
     stopListening();
     abortActiveTurn(true);
-    cancelPendingCaptcha(true);
+    cancelPendingCaptcha();
     createAndSelectConversation();
     reportClientEvent('conversation_created', { outcome: 'new' });
   }, [abortActiveTurn, cancelPendingCaptcha, createAndSelectConversation, stopListening]);
@@ -1771,7 +1789,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     handleSupportCaseUpdated(result.case);
   }, [activeSupportCase, handleSupportCaseUpdated]);
 
-  const handleSelectConversation = useCallback((conversationId: string, updateUrl = true) => {
+  const handleSelectConversation = useCallback((conversationId: string, updateUrl = true, incoming?: Conversation) => {
     cloudInitialSelectionResolvedRef.current = true;
     if (conversationId === currentConversationIdRef.current) {
       setDrawerOpen(false);
@@ -1780,12 +1798,12 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     }
     stopListening();
     abortActiveTurn(true);
-    cancelPendingCaptcha(true);
+    cancelPendingCaptcha();
     AudioService.stop();
     setSpeakingMessageId(null);
     currentConversationIdRef.current = conversationId;
     setCurrentConversationId(conversationId);
-    const selected = conversationsRef.current[conversationId];
+    const selected = conversationsRef.current[conversationId] ?? incoming;
     setAnnouncement(`${selected?.title ?? 'Conversation'} selected. ${selected?.messages.length ?? 0} messages.`);
     const selectedDraft = selected?.draft ?? '';
     inputRef.current = selectedDraft;
@@ -2071,7 +2089,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
       }
     }
     if (activeTurnRef.current?.conversationId === conversationId) abortActiveTurn(false);
-    if (pendingCaptchaRef.current?.params.conversationId === conversationId) cancelPendingCaptcha(false);
+    if (pendingCaptchaRef.current?.params.conversationId === conversationId) cancelPendingCaptcha();
 
     // Tombstone first: the deletion must win across tabs even if another
     // tab writes this conversation again before seeing our update.
@@ -2202,7 +2220,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
   const handleDeleteAllSavedDataSucceeded = useCallback(async () => {
     stopListening();
     abortActiveTurn(false);
-    cancelPendingCaptcha(false);
+    cancelPendingCaptcha();
     AudioService.stop();
 
     // Defense in depth: the dialog already quiesces before the server request,
@@ -2347,6 +2365,10 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
             includeArchived: true,
             signal: controller.signal,
           });
+          if (!active || controller.signal.aborted) return;
+          if (page.next_cursor && (!page.conversations.length || page.next_cursor === cursor)) {
+            throw new Error('Cloud history pagination did not advance');
+          }
           summaries.push(...page.conversations);
           cursor = page.next_cursor ?? undefined;
         } while (cursor && summaries.length < MAX_CLOUD_CONVERSATIONS);
@@ -2367,73 +2389,55 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
           try {
             await ChatAPI.deleteSavedConversation(summary.id, summary.revision, { signal: controller.signal });
           } catch (error) {
-            if (error instanceof APIError && error.code === 'not_found') return;
+            if (missingSavedChat(error)) return;
             if (!(error instanceof APIError) || error.code !== 'revision_conflict') throw error;
             try {
               const latest = await ChatAPI.getSavedConversation(summary.id, { signal: controller.signal });
               await ChatAPI.deleteSavedConversation(summary.id, latest.conversation.revision, { signal: controller.signal });
             } catch (conflictError) {
-              if (conflictError instanceof APIError && conflictError.code === 'not_found') return;
+              if (missingSavedChat(conflictError)) return;
               throw conflictError;
             }
           }
         }));
         const tombstoneDeleteFailed = tombstoneResults.some(result => result.status === 'rejected');
 
-        const visibleSummaries = summaries.filter(summary => (
-          tombstonesRef.current[summary.id] === undefined
-          && (initialHydration
-            || conversationsRef.current[summary.id]?.cloudRevision !== summary.revision
-            || (conversationsRef.current[summary.id]?.metadataRevision ?? 0) !== (summary.metadata_revision ?? 0)
-            // Optimistic metadata is persisted so the UI remains stable while
-            // a request settles. After a reload there is no in-flight marker;
-            // an equal-revision mismatch means the request never committed,
-            // so hydrate the authoritative server state instead of retaining
-            // a phantom local pin/archive indefinitely.
-            || (!metadataDesiredStateRef.current[summary.id] && (
-              Boolean(conversationsRef.current[summary.id]?.pinnedAt) !== Boolean(summary.pinned_at)
-              || Boolean(conversationsRef.current[summary.id]?.archivedAt) !== Boolean(summary.archived_at)
-            )))
-        ));
-        const settled = await settleInBatches(
-          visibleSummaries.map(summary => () => ChatAPI.getSavedConversation(summary.id, { signal: controller.signal }))
-        );
-        settled.forEach((result, index) => {
-          if (
-            result.status === 'rejected'
-            && result.reason instanceof APIError
-            && result.reason.code === 'not_found'
-          ) {
-            removeRemotelyDeletedConversation(visibleSummaries[index]!.id, false);
-          }
-        });
-        const detailReadFailed = settled.some(result => result.status === 'rejected'
-          && (!(result.reason instanceof APIError) || result.reason.code !== 'not_found'));
-        const saved = settled.flatMap(result => result.status === 'fulfilled' ? [result.value.conversation] : []);
-        const requestedId = initialHydration ? requestedConversationIdRef.current : null;
-        if (
-          requestedId
-          && tombstonesRef.current[requestedId] === undefined
-          && !summaries.some(summary => summary.id === requestedId)
-        ) {
-          try {
-            const requested = await ChatAPI.getSavedConversation(requestedId, { signal: controller.signal });
-            saved.push(requested.conversation);
-          } catch (error) {
-            if (!(error instanceof APIError) || error.code !== 'not_found') throw error;
-          }
-        }
         if (!active || controller.signal.aborted) return;
+        const requestedId = initialHydration ? requestedConversationIdRef.current : null;
+        const priorityId = requestedId ?? currentConversationIdRef.current;
+        const cached: SavedConversationSummary[] = [];
+        const detailIds: string[] = [];
+        for (const summary of summaries) {
+          const id = summary.id;
+          if (tombstonesRef.current[id] !== undefined) continue;
+          if (!metadataDesiredStateRef.current[id] && matchesSavedSummary(conversationsRef.current[id], summary)) {
+            cached.push(summary);
+          } else if (id === priorityId) detailIds.unshift(id);
+          else detailIds.push(id);
+        }
+        if (requestedId && tombstonesRef.current[requestedId] === undefined
+          && !summaries.some(summary => summary.id === requestedId)) {
+          detailIds.unshift(requestedId);
+        }
+        const readAt = Date.now();
+        const settled = await settleInBatches(
+          detailIds.map(id => () => ChatAPI.getSavedConversation(id, { signal: controller.signal }))
+        );
+        if (!active || controller.signal.aborted) return;
+        let detailReadFailed = false;
+        settled.forEach((result, index) => {
+          if (result.status !== 'rejected') return;
+          if (missingSavedChat(result.reason)) {
+            removeRemotelyDeletedConversation(detailIds[index], false, result.reason.code === 'conversation_deleted');
+          } else detailReadFailed = true;
+        });
+        const saved = settled.flatMap(result => result.status === 'fulfilled' ? [result.value.conversation] : []);
 
         // The request may have started as initial hydration, but user intent
         // always wins if they typed, attached a file, opened another chat, or
         // created a new one while cloud details were in flight.
         const applyInitialSelection = initialHydration && !cloudInitialSelectionResolvedRef.current;
         let merged = { ...conversationsRef.current };
-        const hasActiveCloudChat = saved.some(conversation => !conversation.archived_at);
-        if (applyInitialSelection && initialChatState.createdFallback && hasActiveCloudChat && !cloudSyncable(merged[initialChatState.currentId])) {
-          delete merged[initialChatState.currentId];
-        }
         for (const remote of saved) {
           if (tombstonesRef.current[remote.id] !== undefined) continue;
           const local = merged[remote.id];
@@ -2442,7 +2446,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
             || (local.metadataRevision ?? 0) > remote.metadata_revision
           );
           merged[remote.id] = !local || remote.updated_at >= local.updatedAt
-            ? savedConversationToLocal(remote, local, preserveLocalMetadata)
+            ? { ...savedConversationToLocal(remote, local, preserveLocalMetadata), cloudReadAt: readAt }
             : {
               ...local,
               cloudRevision: remote.revision,
@@ -2451,10 +2455,14 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
             };
         }
 
-        const newestCloudId = saved
-          .filter(conversation => !conversation.archived_at)
-          .slice()
+        const newestCloudId = [...cached, ...saved]
+          .filter(({ id }) => merged[id] && !merged[id].archivedAt)
           .sort((left, right) => right.updated_at - left.updated_at)[0]?.id;
+        const fallback = merged[initialChatState.currentId];
+        if (applyInitialSelection && initialChatState.createdFallback && newestCloudId && fallback
+          && !cloudSyncable(fallback) && !fallback.draft) {
+          delete merged[initialChatState.currentId];
+        }
         const selectedBeforeRefresh = currentConversationIdRef.current;
         const selectedId = applyInitialSelection
           ? requestedId && merged[requestedId]
@@ -2540,7 +2548,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     .join('|'), [conversations, isGuest]);
 
   useEffect(() => {
-    if (isGuest || cloudSyncPausedRef.current || !cloudReady || !isOnline || isLoading || !cloudDirtySignature || cloudSyncLoopRef.current) return;
+    if (isGuest || cloudSyncPausedRef.current || !cloudReady || !isOnline || isLoading || showCaptcha || !cloudDirtySignature || cloudSyncLoopRef.current) return;
     if (cloudSyncTimerRef.current !== null) window.clearTimeout(cloudSyncTimerRef.current);
     cloudSyncTimerRef.current = window.setTimeout(() => {
       cloudSyncTimerRef.current = null;
@@ -2575,7 +2583,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
         cloudSyncTimerRef.current = null;
       }
     };
-  }, [cloudDirtySignature, cloudReady, cloudSyncGeneration, cloudSyncPaused, isGuest, isLoading, isOnline, reportCloudRecovery, syncConversationToCloud]);
+  }, [cloudDirtySignature, cloudReady, cloudSyncGeneration, cloudSyncPaused, isGuest, isLoading, isOnline, reportCloudRecovery, showCaptcha, syncConversationToCloud]);
 
   useEffect(() => () => {
     if (cloudSyncTimerRef.current !== null) window.clearTimeout(cloudSyncTimerRef.current);
@@ -2624,8 +2632,16 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
       if ((event.key !== keys.store && event.key !== keys.legacyStoreV4) || !event.newValue) return;
       const remote = parseStore(event.newValue);
       if (!remote) return;
-      const currentTombstoned = remote.tombstones[currentConversationIdRef.current] !== undefined
-        || (tombstonesRef.current[currentConversationIdRef.current] !== undefined);
+      const current = currentConversationIdRef.current;
+      // Another tab can advance the independent draft clock without changing
+      // this textarea. A delayed verification must not clear that edit.
+      if ((remote.conversations[current]?.draftUpdatedAt ?? 0)
+        > (conversationsRef.current[current]?.draftUpdatedAt ?? 0)) {
+        draftRevisionRef.current++;
+      }
+      const deleted = (id: string) => remote.tombstones[id] !== undefined
+        || tombstonesRef.current[id] !== undefined;
+      const trimmed = (id: string) => isLocallyTrimmed(conversationsRef.current[id], remote.trimmed[id]);
       // Merge against the LATEST state, not the passive ref, so a just-enqueued
       // in-flight update (e.g. a completed AI reply) is not clobbered. The
       // canonical no-op write guard lets this merged state be persisted safely
@@ -2644,27 +2660,40 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
         pendingDeletionsRef.current = merged.pendingServerDeletions;
         return enforceCapWithLocalTrim(merged.conversations, currentConversationIdRef.current);
       });
-      // Mirror the same-tab delete path: a tombstoned conversation's parked
-      // CAPTCHA turn must be cancelled, or completing the check would replay
-      // runTurn for a chat the user deliberately deleted.
-      const pendingCaptchaConversationId = pendingCaptchaRef.current?.params.conversationId;
-      if (
-        pendingCaptchaConversationId
-        && (remote.tombstones[pendingCaptchaConversationId] !== undefined
-          || tombstonesRef.current[pendingCaptchaConversationId] !== undefined)
-      ) {
-        cancelPendingCaptcha(false);
+      const parked = pendingCaptchaRef.current?.params.conversationId;
+      if (parked && (deleted(parked) || trimmed(parked))) {
+        cancelPendingCaptcha();
       }
-      if (currentTombstoned) {
-        if (activeTurnRef.current?.conversationId === currentConversationIdRef.current) {
-          abortActiveTurn(false);
+      if (deleted(current) || trimmed(current)) {
+        stopListening();
+        abortActiveTurn(false);
+        // Never bring back an evicted record or let stale callbacks send its
+        // attachments under another ID. Only a local trim can rescue text.
+        if (composerAttachmentsRef.current[current]) {
+          const next = { ...composerAttachmentsRef.current };
+          delete next[current];
+          composerAttachmentsRef.current = next;
+          setComposerAttachments(next);
         }
-        createAndSelectConversation();
+        // At capacity a replacement can evict the other tab's selection,
+        // causing the two tabs to create new chats indefinitely. With no
+        // unsaved text, select an existing surviving chat instead.
+        const survivor = !deleted(current) && !inputRef.current && Object.values(remote.conversations)
+          .filter(chat => !deleted(chat.id) && !trimmed(chat.id))
+          .sort((a, b) => Number(Boolean(a.archivedAt)) - Number(Boolean(b.archivedAt))
+            || b.updatedAt - a.updatedAt)[0];
+        if (survivor) {
+          handleSelectConversation(survivor.id, false, survivor);
+          writeConversationUrl(survivor.id, 'replace');
+          setErrorMessage('Another tab removed the previous chat from device history. The most recent chat is open.');
+        } else {
+          createAndSelectConversation(deleted(current) ? undefined : inputRef.current);
+        }
       }
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, [abortActiveTurn, cancelPendingCaptcha, createAndSelectConversation, enforceCapWithLocalTrim, userId]);
+  }, [abortActiveTurn, cancelPendingCaptcha, createAndSelectConversation, enforceCapWithLocalTrim, handleSelectConversation, stopListening, userId]);
 
   useEffect(() => {
     if (isGuest) return;
@@ -2807,6 +2836,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
    * original messages when the turn fails without a usable result.
    */
   const runTurn = useCallback(async (params: TurnParams) => {
+    const startedAt = performance.now();
     const content = params.content.trim();
     if (!content || activeTurnRef.current || isClearingRef.current || usageInFlightRef.current) return;
     if (!isOnlineRef.current) {
@@ -2824,23 +2854,18 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     }
 
     const conversationId = params.conversationId;
-    // Defense in depth: never resurrect a tombstoned conversation via the
-    // create-new fallback below (e.g. a CAPTCHA replay racing a cross-tab
-    // delete that already cancelled the parked turn).
-    if (tombstonesRef.current[conversationId] !== undefined) return;
-    const existingConversation = conversationsRef.current[conversationId]
-      || createNewConversation(conversationId, welcomeMessage);
+    // Never submit against a missing transcript after a trim, delete or switch.
+    const existingConversation = conversationsRef.current[conversationId];
+    if (!existingConversation || conversationId !== currentConversationIdRef.current
+      || tombstonesRef.current[conversationId] !== undefined) return;
+    const draftRevision = params.draftRevision ?? draftRevisionRef.current;
+    const consumeDraft = params.kind === 'send' && draftRevision === draftRevisionRef.current;
     const baseMessages = params.baseMessages ?? existingConversation.messages;
     const turnAttachments = params.attachments ?? [];
     const resetConversation = Boolean(params.forceReset || existingConversation.needsServerResync);
-    // NOTE: history is uploaded on every turn but chat.php only consumes it
-    // when it has no conversation record yet (chat.php:1242). Gating it on
-    // `resetConversation` alone is NOT safe: when the server has silently lost
-    // its record, that is exactly the turn that must re-seed, and the client
-    // cannot tell. Skipping it needs a server-side `history_required` signal.
-    const history = baseMessages.some(message => message.role === 'user')
-      ? serializeConversationHistory(baseMessages).slice(-HISTORY_CONTEXT_ITEMS)
-      : [];
+    // ChatAPI sends only the availability flag on resume. Keep the same
+    // bounded snapshot for resets and a history_required retry of this turn.
+    const history = serializeConversationHistory(baseMessages);
 
     stopListening();
     AudioService.stop();
@@ -2889,12 +2914,12 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
           messages: [...baseMessages, userMessage],
           // Only a send consumes the composer; edit/regenerate/retry must
           // keep whatever draft is still sitting in the input box.
-          ...(params.kind === 'send' ? { draft: '', draftUpdatedAt: Date.now() } : {}),
+          ...(consumeDraft ? { draft: '', draftUpdatedAt: Date.now() } : {}),
           updatedAt: Date.now(),
         },
       }, conversationId);
     });
-    if (params.kind === 'send') {
+    if (consumeDraft) {
       inputRef.current = '';
       setInput('');
     }
@@ -2910,17 +2935,12 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
       partialText: '',
       annotations: [],
       activities: [],
-      startedAt: Date.now(),
+      startedAt,
       firstTokenReported: false,
       rollbackMessages: params.rollbackMessages,
       rollbackTitle: params.rollbackTitle,
     };
     activeTurnRef.current = turn;
-    reportChatLifecycle('chat_send_started', {
-      eventId: turn.turnId,
-      outcome: params.kind,
-      value: turnAttachments.length,
-    });
     setActiveRequestId(requestId);
     // The previous turn's trail belongs to the previous answer.
     setCompletedTrail(null);
@@ -2983,11 +3003,11 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
         onChunk: (partialText, annotations) => {
           const active = activeTurnRef.current;
           if (!active || active.requestId !== requestId) return;
-          if (!active.firstTokenReported && partialText.length > 0) {
+          if (!active.firstTokenReported && partialText.trim()) {
             active.firstTokenReported = true;
             reportChatLifecycle('chat_first_token', {
               eventId: active.turnId,
-              durationMs: Date.now() - active.startedAt,
+              durationMs: performance.now() - active.startedAt,
               outcome: params.kind,
             });
           }
@@ -3001,7 +3021,16 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
 
       let result: StreamingResponse;
       try {
-        result = await send(turn.turnId);
+        // Start the actual request before telemetry can compete for a
+        // connection. Count one dispatch per turn, including retries.
+        const firstAttempt = send(turn.turnId);
+        reportChatLifecycle('chat_send_started', {
+          eventId: turn.turnId,
+          durationMs: performance.now() - startedAt,
+          outcome: params.kind,
+          value: turnAttachments.length,
+        });
+        result = await firstAttempt;
       } catch (error) {
         // No answer text does not imply that server work never started.
         // Reuse this turn id so the backend can replay its completed answer
@@ -3033,7 +3062,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
         turn.firstTokenReported = true;
         reportChatLifecycle('chat_first_token', {
           eventId: turn.turnId,
-          durationMs: Date.now() - turn.startedAt,
+          durationMs: performance.now() - turn.startedAt,
           outcome: params.kind,
         });
       }
@@ -3060,11 +3089,14 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
       // Hand the steps to the answer before clearActiveTurn drops them, so the
       // trail does not blink out at the moment the answer lands.
       setCompletedTrail(steps.length
-        ? { messageId: answerId, activities: steps, durationMs: Date.now() - turn.startedAt }
+        ? { messageId: answerId, activities: steps, durationMs: performance.now() - turn.startedAt }
         : null);
       reportChatLifecycle('chat_completed', {
         eventId: turn.turnId,
-        durationMs: Date.now() - turn.startedAt,
+        durationMs: performance.now() - turn.startedAt,
+        // Reuse the existing bounded metric column (seconds). A turn that
+        // finishes before a streaming frame has no such measurement.
+        value: turn.firstFrameMs === undefined ? undefined : turn.firstFrameMs / 1000,
         outcome: params.kind,
       });
       clearActiveTurn(requestId);
@@ -3080,23 +3112,21 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
       if (!active || active.requestId !== requestId) return;
 
       if (error instanceof CaptchaRequiredError) {
-        // Restore the pre-turn state entirely; the parked turn re-runs
-        // with the token after verification.
+        // Keep a retryable row through cancel, navigation and reload, even
+        // when the composer is already holding a different question.
         if (params.rollbackMessages) {
           restoreBranch();
         } else {
-          updateConversationById(conversationId, conversation => ({
-            messages: conversation.messages.filter(message => message.id !== userMessage.id),
-          }));
+          updateMessage(conversationId, userMessage.id, { status: 'failed' });
         }
-        pendingCaptchaRef.current = { params, userMessage };
+        pendingCaptchaRef.current = { params: { ...params, draftRevision }, userMessageId: userMessage.id };
         clearActiveTurn(requestId);
-        if (params.kind === 'send') {
+        if (consumeDraft && draftRevision === draftRevisionRef.current) {
           inputRef.current = content;
           setInput(content);
           setConversationDraft(conversationId, content);
         }
-        setShowCaptcha(true);
+        setCaptchaMessageId(userMessage.id);
         setErrorMessage('Complete the security check to send your message.');
         return;
       }
@@ -3129,7 +3159,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
         }
         reportChatLifecycle('chat_stopped', {
           eventId: turn.turnId,
-          durationMs: Date.now() - turn.startedAt,
+          durationMs: performance.now() - turn.startedAt,
           outcome: 'transport',
         });
         clearActiveTurn(requestId);
@@ -3165,7 +3195,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
       }
       reportChatLifecycle('chat_failed', {
         eventId: turn.turnId,
-        durationMs: Date.now() - turn.startedAt,
+        durationMs: performance.now() - turn.startedAt,
         errorCode: telemetryErrorCode(error),
         outcome: params.kind,
       });
@@ -3185,10 +3215,20 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     stopListening,
     updateConversationById,
     updateMessage,
-    welcomeMessage,
   ]);
 
   useEffect(() => { runTurnRef.current = runTurn; }, [runTurn]);
+
+  useLayoutEffect(() => {
+    const turn = activeTurnRef.current;
+    if (!turn?.firstTokenReported || turn.firstFrameMs !== undefined
+      || streamingState?.conversationId !== currentConversationId
+      || document.visibilityState !== 'visible') return;
+    const frame = requestAnimationFrame(() => {
+      if (document.visibilityState === 'visible') turn.firstFrameMs = performance.now() - turn.startedAt;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [currentConversationId, streamingState]);
 
   const handleSendMessage = useCallback(async (messageContent: string | null = null) => {
     if (attachmentBusyRef.current) {
@@ -3208,32 +3248,41 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
   }, [runTurn]);
 
   useEffect(() => {
-    if (!showCaptcha) return;
+    // A second challenge can arrive in the same batch that closes the old
+    // one. Key setup by the submission, even if the dialog stayed open.
+    if (!captchaMessageId || !panels) return;
     let cancelled = false;
     void loadTurnstile().then(api => {
-      if (cancelled || !pendingCaptchaRef.current) return;
+      const pending = pendingCaptchaRef.current;
+      if (cancelled || !pending || pending.userMessageId !== captchaMessageId) return;
+      const isCurrent = () => !cancelled && pendingCaptchaRef.current === pending
+        && currentConversationIdRef.current === pending.params.conversationId;
       cleanupTurnstileWidget();
       turnstileWidgetRef.current = api.render('#turnstile-container', {
         sitekey: ENV.TURNSTILE_SITE_KEY,
         callback: (token: string) => {
-          const pending = pendingCaptchaRef.current;
-          if (!pending) return;
-          pendingCaptchaRef.current = null;
-          cleanupTurnstileWidget();
-          setShowCaptcha(false);
+          if (!isCurrent()) return;
+          cancelPendingCaptcha();
+          const { params, userMessageId } = pending;
+          let baseMessages = params.baseMessages;
+          if (!params.rollbackMessages) {
+            const messages = conversationsRef.current[params.conversationId]?.messages;
+            if (!messages || messages[messages.length - 1]?.id !== userMessageId) {
+              setErrorMessage('This chat changed during verification. Review it before retrying.');
+              return;
+            }
+            baseMessages = messages.slice(0, -1);
+          }
           setErrorMessage('');
-          // A plain send may have been edited in the composer while the
-          // check was showing; branch operations replay verbatim.
-          const content = pending.params.kind === 'send'
-            ? (inputRef.current.trim() || pending.params.content)
-            : pending.params.content;
-          void runTurnRef.current({ ...pending.params, content, captchaToken: token });
+          void runTurnRef.current({ ...params, baseMessages, captchaToken: token });
         },
         'expired-callback': () => {
+          if (!isCurrent()) return;
           setErrorMessage('The security check expired. Please complete it again.');
           if (turnstileWidgetRef.current && window.turnstile) window.turnstile.reset(turnstileWidgetRef.current);
         },
         'error-callback': () => {
+          if (!isCurrent()) return;
           setErrorMessage('The security check failed to load. Please try again.');
           if (turnstileWidgetRef.current && window.turnstile) window.turnstile.reset(turnstileWidgetRef.current);
         },
@@ -3242,14 +3291,14 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
       console.error('Turnstile load failed:', error);
       if (!cancelled) {
         setErrorMessage('The security check could not load. Please retry.');
-        cancelPendingCaptcha(true);
+        cancelPendingCaptcha();
       }
     });
     return () => { cancelled = true; };
-  }, [cancelPendingCaptcha, cleanupTurnstileWidget, showCaptcha]);
+  }, [cancelPendingCaptcha, captchaMessageId, cleanupTurnstileWidget, panels]);
 
   const branchGuard = useCallback((): Conversation | null => {
-    if (activeTurnRef.current || isClearingRef.current || forkInProgressRef.current) return null;
+    if (!optionsReady || activeTurnRef.current || isClearingRef.current || forkInProgressRef.current) return null;
     if (attachmentBusyRef.current) {
       setErrorMessage('Wait for the current file upload to finish before changing this branch.');
       return null;
@@ -3259,7 +3308,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
       return null;
     }
     return conversationsRef.current[currentConversationIdRef.current] ?? null;
-  }, []);
+  }, [optionsReady]);
 
   useEffect(() => () => { forkControllerRef.current?.abort(); }, []);
 
@@ -3448,12 +3497,11 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     return true;
   }, [branchGuard, capabilities.features.branches, requestPreservedFork, runTurn]);
 
-  const handleRegenerateMessage = useCallback((messageId?: string) => {
+  const handleRegenerateMessage = useCallback((messageId: string) => {
     const conversation = branchGuard();
     if (!conversation) return;
     if (capabilities.features.branches) {
-      const selected = messageId ?? conversation.messages[conversation.messages.length - 1]?.id;
-      if (selected) requestPreservedFork(selected, 'regenerate');
+      requestPreservedFork(messageId, 'regenerate');
       return;
     }
     const lastUserIndex = conversation.messages.map(message => message.role).lastIndexOf('user');
@@ -3682,6 +3730,28 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
   const handleHistoryResultOpened = useCallback(() => {
     reportClientEvent('history_result_opened', { outcome: 'conversation' });
   }, []);
+  // A request made before the controls arrive must still be dismissible.
+  // Otherwise a late modal can steal focus from an already edited draft.
+  const waitingForPanel = !panels && Boolean(drawerOpen || chatMenuAnchor || syncStatusAnchor);
+  useEffect(() => {
+    if (!waitingForPanel) return;
+    const controller = new AbortController();
+    const options = { capture: true, signal: controller.signal };
+    const dismiss = () => {
+      setDrawerOpen(false);
+      setChatMenuAnchor(null);
+      setSyncStatusAnchor(null);
+    };
+    window.addEventListener('keydown', event => {
+      if (event.key === 'Escape' || event.key === 'Tab') dismiss();
+    }, options);
+    window.addEventListener('pointerdown', dismiss, options);
+    window.addEventListener('focusin', event => {
+      if (event.target instanceof HTMLTextAreaElement) dismiss();
+    }, options);
+    return () => controller.abort();
+  }, [waitingForPanel]);
+
   const openDrawer = useCallback(() => setDrawerOpen(true), []);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
 
@@ -3780,7 +3850,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
   const measureTailSpacer = useCallback(() => {
     const pane = messagesContainerRef.current;
     const spacer = tailSpacerRef.current;
-    if (!pane || !spacer) return;
+    if (!pane || !spacer || !reserveAnswerSpaceRef.current) return;
     const anchor = turnAnchorRef.current;
     if (!anchor) {
       spacer.style.height = '0px';
@@ -3838,6 +3908,9 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     if (anchoredConversationRef.current !== currentConversationId) {
       anchoredConversationRef.current = currentConversationId;
       lastAnchoredMessageIdRef.current = lastUserMessageId ?? null;
+      // A resize after restoring a finished transcript must not reserve
+      // another viewport for the answer that is already on screen.
+      reserveAnswerSpaceRef.current = false;
       if (tailSpacerRef.current) tailSpacerRef.current.style.height = '0px';
       const focusApproach = pendingApproachFocusRef.current === currentConversationId;
       pendingApproachFocusRef.current = null;
@@ -3907,6 +3980,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     if (!anchor) return;
     // The spacer has to be in place before the scroll, or there is nothing to
     // scroll into and the browser clamps the target back to the bottom.
+    reserveAnswerSpaceRef.current = true;
     measureTailSpacer();
     const top = pane.scrollTop + (anchor.getBoundingClientRect().top - pane.getBoundingClientRect().top);
     // Tail-follow has to stand down for the anchor to survive: it re-runs on
@@ -4079,9 +4153,13 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
   );
   const attachmentControls = useMemo(() => isGuest ? undefined : (
     <React.Suspense fallback={(
-      <Typography role="status" variant="caption" color="text.secondary" sx={{ display: 'block', py: 0.75 }}>
-        Loading attachment tools…
-      </Typography>
+      // Reserve the compact button footprint. A text placeholder here can
+      // force the mobile composer to six lines until the tray is ready.
+      <Box role="status" aria-label="Loading attachment tools" sx={{
+        display: 'flex', alignItems: 'center', justifyContent: 'center', width: 32, height: 34,
+      }}>
+        <CircularProgress size={16} aria-hidden />
+      </Box>
     )}>
       <AttachmentTray
         key={currentConversationId}
@@ -4093,7 +4171,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
         onBusyChange={handleAttachmentBusyChange}
         onRemoveAttachment={handleRemoveComposerAttachment}
         maxMessageBytes={MAX_MESSAGE_BYTES}
-        disabled={isLoading || showCaptcha || !isOnline}
+        disabled={!optionsReady || isLoading || showCaptcha || !isOnline}
         diagnosticCapability={{
           enabled: capabilities.features.diagnostics,
           maxAttachments: capabilities.limits.max_attachments,
@@ -4113,6 +4191,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
     isGuest,
     isLoading,
     isOnline,
+    optionsReady,
     showCaptcha,
     capabilities,
   ]);
@@ -4157,7 +4236,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
       // be expressed here. See the `.wf-chat-window` block there.
       sx={{ display: 'flex', backgroundColor: containerBg }}
     >
-      <React.Suspense fallback={(
+      {!panels ? (
         <Box
           aria-hidden
           sx={{
@@ -4168,8 +4247,8 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
             bgcolor: 'background.paper',
           }}
         />
-      )}>
-        <ConversationSidebar
+      ) : (
+        <panels.ConversationSidebar
           open={drawerOpen}
           onOpen={openDrawer}
           onClose={closeDrawer}
@@ -4190,13 +4269,17 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
           desktopCollapsed={desktopRailCollapsed}
           onToggleDesktopCollapsed={toggleDesktopRail}
         />
-      </React.Suspense>
+      )}
 
       <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         {/* Just the first row of a fixed-height column — no stickiness needed.
             It was sticky only while the document was the scroller. */}
         <Box className="wf-chat-header" sx={{ borderBottom: `1px solid ${borderColor}`, px: { xs: 0.75, sm: 2 }, py: { xs: 0.75, sm: 1.25 }, minHeight: { xs: 52, sm: 62 }, display: 'flex', alignItems: 'center', gap: { xs: 0.5, sm: 1.5 }, backgroundColor: 'background.paper', flexShrink: 0 }}>
-          <IconButton sx={{ display: { xs: 'inline-flex', md: 'none' } }} onClick={openDrawer} aria-label="Open chat history"><MenuIcon /></IconButton>
+          <IconButton sx={{ display: { xs: 'inline-flex', md: 'none' } }} onClick={openDrawer}
+            aria-label="Open chat history" aria-haspopup="dialog" aria-expanded={drawerOpen}
+            aria-busy={waitingForPanel && drawerOpen}>
+            {waitingForPanel && drawerOpen ? <CircularProgress size="1em" color="inherit" aria-hidden /> : <MenuIcon />}
+          </IconButton>
           <Avatar src={BOT_AVATAR} alt={ASSISTANT_NAME} sx={{ display: { xs: 'none', sm: 'flex' }, width: 36, height: 36, bgcolor: '#0a2c4d' }} />
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Typography component={isStandalone ? 'h1' : 'h2'} variant="h6" sx={{ lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -4218,13 +4301,14 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
               className="wf-sync-status"
               aria-label={`History status: ${cloudStatusLabel}`}
               aria-haspopup="dialog"
-              aria-controls={syncStatusAnchor ? 'wf-sync-status-popover' : undefined}
+              aria-controls={panels && syncStatusAnchor ? 'wf-sync-status-popover' : undefined}
               aria-expanded={Boolean(syncStatusAnchor)}
+              aria-busy={waitingForPanel && Boolean(syncStatusAnchor)}
               onClick={(event) => setSyncStatusAnchor(event.currentTarget)}
               sx={{ px: { xs: 0.6, sm: 1 }, py: 0.35, borderRadius: 999, border: `1px solid ${borderColor}`, display: 'flex', alignItems: 'center', gap: 0.6, flexShrink: 0 }}
             >
-              {visibleCloudStatus === 'loading' || visibleCloudStatus === 'saving'
-                ? <CircularProgress size={12} />
+              {visibleCloudStatus === 'loading' || visibleCloudStatus === 'saving' || (waitingForPanel && syncStatusAnchor)
+                ? <CircularProgress size={12} aria-hidden />
                 : visibleCloudStatus === 'synced'
                   ? <CloudDoneOutlinedIcon sx={{ fontSize: 15 }} />
                   : <CloudOffOutlinedIcon sx={{ fontSize: 15 }} />}
@@ -4240,12 +4324,13 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
           <Tooltip title="Chat actions">
             <IconButton
               aria-label="Chat actions"
-              aria-controls={chatMenuAnchor ? 'wf-chat-actions-menu' : undefined}
+              aria-busy={waitingForPanel && Boolean(chatMenuAnchor)}
+              aria-controls={panels && chatMenuAnchor ? 'wf-chat-actions-menu' : undefined}
               aria-haspopup="menu"
               aria-expanded={chatMenuAnchor ? 'true' : undefined}
               onClick={(event) => setChatMenuAnchor(event.currentTarget)}
             >
-              <MoreVertIcon />
+              {waitingForPanel && chatMenuAnchor ? <CircularProgress size="1em" color="inherit" aria-hidden /> : <MoreVertIcon />}
             </IconButton>
           </Tooltip>
         </Box>
@@ -4255,145 +4340,149 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
           aria-live="polite"
           aria-atomic="true"
           aria-label="Chat history status updates"
-          sx={{ position: 'absolute', width: 1, height: 1, p: 0, m: -1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 }}
+          className="wf-sr-only"
         >
           Chat history: {cloudStatusLabel}
         </Box>
 
-        <Popover
-          id="wf-sync-status-popover"
-          open={Boolean(syncStatusAnchor)}
-          anchorEl={syncStatusAnchor}
-          onClose={() => setSyncStatusAnchor(null)}
-          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-          transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-          container={() => document.getElementById('wf-chat-window')}
-          slotProps={{
-            paper: {
-              role: 'dialog',
-              'aria-labelledby': 'wf-sync-status-title',
-              tabIndex: -1,
-              sx: { width: 300, maxWidth: 'calc(100vw - 24px)', p: 2 },
-            },
-          }}
-        >
-          <Typography id="wf-sync-status-title" component="h2" variant="subtitle2" sx={{ fontWeight: 700 }}>Chat history</Typography>
-          <Typography variant="body2" sx={{ mt: 0.5, color: 'text.secondary' }}>
-            {cloudStatusTooltip}
-          </Typography>
-          <Box sx={{ mt: 1.5, display: 'grid', gap: 0.5 }}>
-            <Typography variant="caption" color="text.secondary">
-              {isGuest
-                ? 'Guest chats are stored only in this browser.'
-                : cloudLastSuccessfulAt
-                  ? `Last successful sync: ${formatSyncTime(cloudLastSuccessfulAt)}`
-                  : 'No successful account sync in this session yet.'}
-            </Typography>
-            {!isGuest && (
-              <Typography variant="caption" color="text.secondary">
-                {pendingCloudChanges === 0 ? 'No unsaved chat edits on this device.' : `${pendingCloudChanges} chat edit${pendingCloudChanges === 1 ? '' : 's'} waiting to sync.`}
+        {panels && (
+          <>
+            <panels.Popover
+              id="wf-sync-status-popover"
+              open={Boolean(syncStatusAnchor)}
+              anchorEl={syncStatusAnchor}
+              onClose={() => setSyncStatusAnchor(null)}
+              anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+              transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+              container={() => document.getElementById('wf-chat-window')}
+              slotProps={{
+                paper: {
+                  role: 'dialog',
+                  'aria-labelledby': 'wf-sync-status-title',
+                  tabIndex: -1,
+                  sx: { width: 300, maxWidth: 'calc(100vw - 24px)', p: 2 },
+                },
+              }}
+            >
+              <Typography id="wf-sync-status-title" component="h2" variant="subtitle2" sx={{ fontWeight: 700 }}>Chat history</Typography>
+              <Typography variant="body2" sx={{ mt: 0.5, color: 'text.secondary' }}>
+                {cloudStatusTooltip}
               </Typography>
-            )}
-            {storageUnavailable && (
-              <Alert severity="warning" sx={{ mt: 0.5 }}>
-                Browser storage is unavailable. Keep this tab open until your work is saved elsewhere.
-              </Alert>
-            )}
-          </Box>
-          {!isGuest && cloudErrorAction === 'reload' ? (
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={() => window.location.reload()}
-              sx={{ mt: 1.5 }}
-            >
-              Reload chat
-            </Button>
-          ) : !isGuest && (
-            <Button
-              size="small"
-              variant="outlined"
-              disabled={!isOnline || visibleCloudStatus === 'loading' || visibleCloudStatus === 'saving' || cloudSyncPaused}
-              onClick={handleRetryCloudHistory}
-              sx={{ mt: 1.5 }}
-            >
-              Retry sync now
-            </Button>
-          )}
-        </Popover>
+              <Box sx={{ mt: 1.5, display: 'grid', gap: 0.5 }}>
+                <Typography variant="caption" color="text.secondary">
+                  {isGuest
+                    ? 'Guest chats are stored only in this browser.'
+                    : cloudLastSuccessfulAt
+                      ? `Last successful sync: ${formatSyncTime(cloudLastSuccessfulAt)}`
+                      : 'No successful account sync in this session yet.'}
+                </Typography>
+                {!isGuest && (
+                  <Typography variant="caption" color="text.secondary">
+                    {pendingCloudChanges === 0 ? 'No unsaved chat edits on this device.' : `${pendingCloudChanges} chat edit${pendingCloudChanges === 1 ? '' : 's'} waiting to sync.`}
+                  </Typography>
+                )}
+                {storageUnavailable && (
+                  <Alert severity="warning" sx={{ mt: 0.5 }}>
+                    Browser storage is unavailable. Keep this tab open until your work is saved elsewhere.
+                  </Alert>
+                )}
+              </Box>
+              {!isGuest && cloudErrorAction === 'reload' ? (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => window.location.reload()}
+                  sx={{ mt: 1.5 }}
+                >
+                  Reload chat
+                </Button>
+              ) : !isGuest && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={!isOnline || visibleCloudStatus === 'loading' || visibleCloudStatus === 'saving' || cloudSyncPaused}
+                  onClick={handleRetryCloudHistory}
+                  sx={{ mt: 1.5 }}
+                >
+                  Retry sync now
+                </Button>
+              )}
+            </panels.Popover>
 
-        <Menu
-          id="wf-chat-actions-menu"
-          anchorEl={chatMenuAnchor}
-          open={Boolean(chatMenuAnchor)}
-          onClose={() => setChatMenuAnchor(null)}
-          container={() => document.getElementById('wf-chat-window')}
-          slotProps={{ list: { 'aria-label': 'Chat actions' } }}
-        >
-          <ListSubheader disableSticky component="div">Conversation</ListSubheader>
-          <MenuItem disabled={isLoading} onClick={() => {
-            setChatMenuAnchor(null);
-            requestRenameConversation(currentConversationIdRef.current);
-          }}><EditOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Rename</MenuItem>
-          <MenuItem disabled={isLoading || (capabilities.features.branches && !lastUserMessageId)} onClick={handleBranchConversation}>
-            <AccountTreeOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Branch to new chat
-          </MenuItem>
-          {!isGuest && (
-            <MenuItem disabled={!currentConversation.cloudRevision} onClick={() => {
-              setChatMenuAnchor(null);
-              setShareLinksOpen(true);
-            }}>
-              <LinkOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Share links
-            </MenuItem>
-          )}
-          <Divider />
-          <ListSubheader disableSticky component="div">Tools</ListSubheader>
-          {!isGuest && capabilities.features.guided_support && (
-            <MenuItem onClick={() => { setChatMenuAnchor(null); setGuidedSupportOpen(true); }}>
-              <TroubleshootOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Troubleshoot Windows
-            </MenuItem>
-          )}
-          {!isGuest && capabilities.features.guided_support && (
-            <MenuItem onClick={() => {
-              setChatMenuAnchor(null);
-              setSupportCasesOpen(true);
-            }}>
-              <SupportAgentIcon fontSize="small" sx={{ mr: 1.25 }} />Support cases
-            </MenuItem>
-          )}
-          <MenuItem onClick={handleExportConversation}>
-            <DownloadOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Export conversation
-          </MenuItem>
-          <MenuItem onClick={handlePrintConversation}>
-            <PrintOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Print
-          </MenuItem>
-          <MenuItem disabled={isLoading || !isOnline} onClick={handleMenuUsage}>
-            <DataUsageOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Usage
-          </MenuItem>
-          <MenuItem onClick={() => {
-            setChatMenuAnchor(null);
-            setPreferencesOpen(true);
-          }}>
-            <SettingsOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Chat settings
-          </MenuItem>
-          {!isGuest && (
-            <MenuItem disabled={isLoading || attachmentBusy} onClick={() => {
-              setChatMenuAnchor(null);
-              setAccountDataOpen(true);
-            }}>
-              <ManageAccountsOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Account data
-            </MenuItem>
-          )}
-          <Divider />
-          <ListSubheader disableSticky component="div">Manage</ListSubheader>
-          <MenuItem disabled={isLoading || !isOnline} onClick={handleMenuClear}>
-            <RestartAltIcon fontSize="small" sx={{ mr: 1.25 }} />Clear messages
-          </MenuItem>
-          <MenuItem disabled={isLoading} sx={{ color: 'error.main' }} onClick={() => {
-            setChatMenuAnchor(null);
-            requestDeleteConversation(currentConversationIdRef.current);
-          }}><DeleteOutlineIcon fontSize="small" sx={{ mr: 1.25 }} />Delete chat</MenuItem>
-        </Menu>
+            <panels.Menu
+              id="wf-chat-actions-menu"
+              anchorEl={chatMenuAnchor}
+              open={Boolean(chatMenuAnchor)}
+              onClose={() => setChatMenuAnchor(null)}
+              container={() => document.getElementById('wf-chat-window')}
+              slotProps={{ list: { 'aria-label': 'Chat actions' } }}
+            >
+              <panels.ListSubheader disableSticky component="div">Conversation</panels.ListSubheader>
+              <panels.MenuItem disabled={isLoading} onClick={() => {
+                setChatMenuAnchor(null);
+                requestRenameConversation(currentConversationIdRef.current);
+              }}><panels.EditOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Rename</panels.MenuItem>
+              <panels.MenuItem disabled={isLoading || (capabilities.features.branches && !lastUserMessageId)} onClick={handleBranchConversation}>
+                <panels.AccountTreeOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Branch to new chat
+              </panels.MenuItem>
+              {!isGuest && (
+                <panels.MenuItem disabled={!currentConversation.cloudRevision} onClick={() => {
+                  setChatMenuAnchor(null);
+                  setShareLinksOpen(true);
+                }}>
+                  <panels.LinkOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Share links
+                </panels.MenuItem>
+              )}
+              <panels.Divider />
+              <panels.ListSubheader disableSticky component="div">Tools</panels.ListSubheader>
+              {!isGuest && capabilities.features.guided_support && (
+                <panels.MenuItem onClick={() => { setChatMenuAnchor(null); setGuidedSupportOpen(true); }}>
+                  <TroubleshootOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Troubleshoot Windows
+                </panels.MenuItem>
+              )}
+              {!isGuest && capabilities.features.guided_support && (
+                <panels.MenuItem onClick={() => {
+                  setChatMenuAnchor(null);
+                  setSupportCasesOpen(true);
+                }}>
+                  <panels.SupportAgentIcon fontSize="small" sx={{ mr: 1.25 }} />Support cases
+                </panels.MenuItem>
+              )}
+              <panels.MenuItem onClick={handleExportConversation}>
+                <panels.DownloadOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Export conversation
+              </panels.MenuItem>
+              <panels.MenuItem onClick={handlePrintConversation}>
+                <panels.PrintOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Print
+              </panels.MenuItem>
+              <panels.MenuItem disabled={isLoading || !isOnline} onClick={handleMenuUsage}>
+                <panels.DataUsageOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Usage
+              </panels.MenuItem>
+              <panels.MenuItem onClick={() => {
+                setChatMenuAnchor(null);
+                setPreferencesOpen(true);
+              }}>
+                <panels.SettingsOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Chat settings
+              </panels.MenuItem>
+              {!isGuest && (
+                <panels.MenuItem disabled={isLoading || attachmentBusy} onClick={() => {
+                  setChatMenuAnchor(null);
+                  setAccountDataOpen(true);
+                }}>
+                  <panels.ManageAccountsOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Account data
+                </panels.MenuItem>
+              )}
+              <panels.Divider />
+              <panels.ListSubheader disableSticky component="div">Manage</panels.ListSubheader>
+              <panels.MenuItem disabled={isLoading || !isOnline} onClick={handleMenuClear}>
+                <panels.RestartAltIcon fontSize="small" sx={{ mr: 1.25 }} />Clear messages
+              </panels.MenuItem>
+              <panels.MenuItem disabled={isLoading} sx={{ color: 'error.main' }} onClick={() => {
+                setChatMenuAnchor(null);
+                requestDeleteConversation(currentConversationIdRef.current);
+              }}><panels.DeleteOutlineIcon fontSize="small" sx={{ mr: 1.25 }} />Delete chat</panels.MenuItem>
+            </panels.Menu>
+          </>
+        )}
 
         <Box
           ref={messagesContainerRef}
@@ -4446,7 +4535,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
                       userAvatar={userAvatar}
                       userName={userName}
                       onEdit={handleEditMessage}
-                      onRegenerate={() => handleRegenerateMessage(message.id)}
+                      onRegenerate={handleRegenerateMessage}
                       canBranch={capabilities.features.branches && index > 0}
                       showSupportDetails={capabilities.features.guided_support}
                       onSupportOutcome={capabilities.features.support_cards && activeSupportCase ? handleSupportOutcome : undefined}
@@ -4456,7 +4545,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
                       isStreaming={false}
                       // Only the rows that actually render busy-gated actions see
                       // this flip, so the rest keep their memo across a turn.
-                      isBusy={isLoading && (isLast || isLastUser || capabilities.features.branches)}
+                      isBusy={!optionsReady || (isLoading && (isLast || isLastUser || capabilities.features.branches))}
                       isSpeaking={speakingMessageId === message.id}
                       onSpeak={ENV.ENABLE_VOICE ? handleSpeakMessage : undefined}
                       onStopSpeaking={handleStopSpeaking}
@@ -4525,7 +4614,7 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
                       flight always has exactly one live row. */}
                   {!hasActiveStep ? (
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, py: 0.4 }}>
-                      <CircularProgress size={activities.length ? 14 : 16} sx={{ flexShrink: 0 }} />
+                      <CircularProgress size={activities.length ? 14 : 16} aria-hidden sx={{ flexShrink: 0 }} />
                       <Typography sx={{ fontSize: 14, color: 'text.secondary' }}>
                         {activities.length ? 'Preparing the answer…' : 'Thinking…'}
                       </Typography>
@@ -4545,44 +4634,28 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
             )}
 
             {showExamples && currentConversation.messages.length === 1 && !isLoading && (
-              <Fade in timeout={reduceMotion ? 0 : undefined}>
-                <Box sx={{ maxWidth: CHAT_CONTENT_MAX_WIDTH, mx: 'auto', px: { xs: 1.25, sm: 2.5, md: 4 }, pb: { xs: 1.5, sm: 3 } }}>
-                  <Typography sx={{ display: 'flex', alignItems: 'center', gap: 0.75, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'text.secondary', mb: 1.5 }}>
-                    <LightbulbIcon sx={{ fontSize: 16 }} /> Start with a task
-                  </Typography>
-                  <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: { xs: 0.75, sm: 1.25 } }}>
-                    {STARTER_ACTIONS.map(starter => (
-                      <Box
-                        key={starter.id}
-                        component="button"
-                        onClick={() => {
-                          setCurrentDraft(starter.prompt);
-                          reportClientEvent('starter_selected', { outcome: starter.id });
-                          requestAnimationFrame(() => textFieldRef.current?.querySelector('textarea')?.focus());
-                        }}
-                        sx={{
-                          textAlign: 'left', cursor: 'pointer', font: 'inherit', minWidth: 0,
-                          display: 'flex', alignItems: 'center', gap: { xs: 0.75, sm: 1.1 },
-                          p: { xs: 1, sm: 1.35 }, border: t => `1px solid ${t.palette.divider}`,
-                          borderRadius: 2.5, bgcolor: 'background.paper', color: 'text.primary',
-                          transition: 'border-color 0.12s, box-shadow 0.12s, transform 0.12s',
-                          '&:hover, &:focus-visible': { borderColor: 'primary.main', boxShadow: 'var(--wf-shadow-block)', transform: 'translateY(-1px)' },
-                        }}
-                      >
-                        <Box sx={{ width: { xs: 28, sm: 34 }, height: { xs: 28, sm: 34 }, borderRadius: 2, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'rgba(15,108,189,0.1)', color: 'primary.main' }}>
-                          {starterIcon(starter.id)}
-                        </Box>
-                        <Box sx={{ minWidth: 0 }}>
-                          <Typography sx={{ fontSize: { xs: 12.5, sm: 14 }, lineHeight: 1.25, fontWeight: 650 }}>{starter.title}</Typography>
-                          <Typography sx={{ display: { xs: 'none', sm: 'block' }, mt: 0.35, fontSize: 11.5, lineHeight: 1.35, color: 'text.secondary' }}>
-                            {starter.description}
-                          </Typography>
-                        </Box>
-                      </Box>
-                    ))}
-                  </Box>
-                </Box>
-              </Fade>
+              <div className="wf-starters" style={{ maxWidth: CHAT_CONTENT_MAX_WIDTH }}>
+                <p><LightbulbIcon sx={{ fontSize: 16 }} /> Start with a task</p>
+                <div className="wf-starter-grid">
+                  {STARTER_ACTIONS.map(starter => (
+                    <button
+                      key={starter.id}
+                      type="button"
+                      onClick={() => {
+                        setCurrentDraft(starter.prompt);
+                        reportClientEvent('starter_selected', { outcome: starter.id });
+                        requestAnimationFrame(() => textFieldRef.current?.querySelector('textarea')?.focus());
+                      }}
+                    >
+                      <span className="wf-starter-icon">{starterIcon(starter.id)}</span>
+                      <span className="wf-starter-copy">
+                        {starter.title}
+                        <span>{starter.description}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
           </Box>
 
@@ -4599,11 +4672,18 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
         <Box
           role="status"
           aria-live="polite"
-          sx={{ position: 'absolute', width: 1, height: 1, p: 0, m: -1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 }}
+          className="wf-sr-only"
         >
           {announcement}
         </Box>
 
+        {isOnline && checkedCapabilities === null && (
+          <Alert severity="warning" sx={{ mx: 2 }} action={
+            <Button color="inherit" size="small" onClick={() => setCapabilities(undefined)}>Retry options</Button>
+          }>
+            Some chat options could not load. You can still send text.
+          </Alert>
+        )}
         {(!isOnline || errorMessage) && (
           <Alert
             severity={isOnline ? 'error' : 'warning'}
@@ -4681,104 +4761,108 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
           error line appeared, and then the iframe arrived asynchronously and
           grew ~65px — and every one of those shifts moved the reader.
           `keepMounted` so #turnstile-container exists for api.render(). */}
-      <Dialog
-        open={showCaptcha}
-        onClose={() => cancelPendingCaptcha(true)}
-        keepMounted
-        aria-labelledby="wf-captcha-title"
-        // Portalled inside the scoped wrapper, like the history drawer, so no
-        // chat DOM or styling reaches the surrounding XenForo page.
-        container={() => document.getElementById('wf-chat-window')}
-      >
-        <DialogTitle id="wf-captcha-title" sx={{ fontSize: 16 }}>Quick security check</DialogTitle>
-        <DialogContent sx={{ display: 'flex', justifyContent: 'center', pb: 3 }}>
-          <div id="turnstile-container" aria-label="Security check" />
-        </DialogContent>
-      </Dialog>
+      {panels && (
+        <>
+          <panels.Dialog
+            open={showCaptcha}
+            onClose={cancelPendingCaptcha}
+            keepMounted
+            aria-labelledby="wf-captcha-title"
+            // Portalled inside the scoped wrapper, like the history drawer, so no
+            // chat DOM or styling reaches the surrounding XenForo page.
+            container={() => document.getElementById('wf-chat-window')}
+          >
+            <panels.DialogTitle id="wf-captcha-title" sx={{ fontSize: 16 }}>Quick security check</panels.DialogTitle>
+            <panels.DialogContent sx={{ display: 'flex', justifyContent: 'center', pb: 3 }}>
+              <div id="turnstile-container" aria-label="Security check" />
+            </panels.DialogContent>
+          </panels.Dialog>
 
-      <Dialog
-        open={Boolean(renameConversationId)}
-        onClose={() => setRenameConversationId(null)}
-        aria-labelledby="wf-rename-chat-title"
-        fullWidth
-        maxWidth="xs"
-        container={() => document.getElementById('wf-chat-window')}
-      >
-        <DialogTitle id="wf-rename-chat-title">Rename chat</DialogTitle>
-        <DialogContent>
-          <TextField
-            autoFocus
+          <panels.Dialog
+            open={Boolean(renameConversationId)}
+            onClose={() => setRenameConversationId(null)}
+            aria-labelledby="wf-rename-chat-title"
             fullWidth
-            label="Chat name"
-            value={renameTitle}
-            onChange={(event) => setRenameTitle(event.target.value.slice(0, 80))}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && renameTitle.trim()) confirmRenameConversation();
-            }}
-            slotProps={{ htmlInput: { maxLength: 80 } }}
-            helperText={`${renameTitle.length} / 80`}
-            sx={{ mt: 1 }}
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setRenameConversationId(null)}>Cancel</Button>
-          <Button variant="contained" disabled={!renameTitle.trim()} onClick={confirmRenameConversation}>Save</Button>
-        </DialogActions>
-      </Dialog>
+            maxWidth="xs"
+            container={() => document.getElementById('wf-chat-window')}
+          >
+            <panels.DialogTitle id="wf-rename-chat-title">Rename chat</panels.DialogTitle>
+            <panels.DialogContent>
+              <panels.TextField
+                autoFocus
+                fullWidth
+                label="Chat name"
+                value={renameTitle}
+                onChange={(event) => setRenameTitle(event.target.value.slice(0, 80))}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && renameTitle.trim()) confirmRenameConversation();
+                }}
+                slotProps={{ htmlInput: { maxLength: 80 } }}
+                helperText={`${renameTitle.length} / 80`}
+                sx={{ mt: 1 }}
+              />
+            </panels.DialogContent>
+            <panels.DialogActions>
+              <Button onClick={() => setRenameConversationId(null)}>Cancel</Button>
+              <Button variant="contained" disabled={!renameTitle.trim()} onClick={confirmRenameConversation}>Save</Button>
+            </panels.DialogActions>
+          </panels.Dialog>
 
-      <Dialog
-        open={Boolean(deleteConversationId)}
-        onClose={() => setDeleteConversationId(null)}
-        aria-labelledby="wf-delete-chat-title"
-        container={() => document.getElementById('wf-chat-window')}
-      >
-        <DialogTitle id="wf-delete-chat-title">Delete chat?</DialogTitle>
-        <DialogContent>
-          <Typography>
-            “{deleteConversation?.title ?? 'This chat'}” will be removed from this device and queued for secure server deletion. This cannot be undone.
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDeleteConversationId(null)}>Cancel</Button>
-          <Button color="error" variant="contained" onClick={confirmDeleteConversation}>Delete</Button>
-        </DialogActions>
-      </Dialog>
+          <panels.Dialog
+            open={Boolean(deleteConversationId)}
+            onClose={() => setDeleteConversationId(null)}
+            aria-labelledby="wf-delete-chat-title"
+            container={() => document.getElementById('wf-chat-window')}
+          >
+            <panels.DialogTitle id="wf-delete-chat-title">Delete chat?</panels.DialogTitle>
+            <panels.DialogContent>
+              <Typography>
+                “{deleteConversation?.title ?? 'This chat'}” will be removed from this device and queued for secure server deletion. This cannot be undone.
+              </Typography>
+            </panels.DialogContent>
+            <panels.DialogActions>
+              <Button onClick={() => setDeleteConversationId(null)}>Cancel</Button>
+              <Button color="error" variant="contained" onClick={confirmDeleteConversation}>Delete</Button>
+            </panels.DialogActions>
+          </panels.Dialog>
 
-      <Dialog
-        open={Boolean(clearConversationId)}
-        onClose={() => setClearConversationId(null)}
-        aria-labelledby="wf-clear-chat-title"
-        container={() => document.getElementById('wf-chat-window')}
-      >
-        <DialogTitle id="wf-clear-chat-title">Clear messages?</DialogTitle>
-        <DialogContent>
-          <Typography>
-            All messages in “{clearConversation?.title ?? 'this chat'}” will be removed. The chat and its title will remain in history. This cannot be undone.
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setClearConversationId(null)}>Cancel</Button>
-          <Button color="error" variant="contained" onClick={confirmClearConversation}>Clear messages</Button>
-        </DialogActions>
-      </Dialog>
+          <panels.Dialog
+            open={Boolean(clearConversationId)}
+            onClose={() => setClearConversationId(null)}
+            aria-labelledby="wf-clear-chat-title"
+            container={() => document.getElementById('wf-chat-window')}
+          >
+            <panels.DialogTitle id="wf-clear-chat-title">Clear messages?</panels.DialogTitle>
+            <panels.DialogContent>
+              <Typography>
+                All messages in “{clearConversation?.title ?? 'this chat'}” will be removed. The chat and its title will remain in history. This cannot be undone.
+              </Typography>
+            </panels.DialogContent>
+            <panels.DialogActions>
+              <Button onClick={() => setClearConversationId(null)}>Cancel</Button>
+              <Button color="error" variant="contained" onClick={confirmClearConversation}>Clear messages</Button>
+            </panels.DialogActions>
+          </panels.Dialog>
 
-      <Dialog
-        open={bulkDeleteConversationIds.length > 0}
-        onClose={() => setBulkDeleteConversationIds([])}
-        aria-labelledby="wf-bulk-delete-chat-title"
-        container={() => document.getElementById('wf-chat-window')}
-      >
-        <DialogTitle id="wf-bulk-delete-chat-title">Delete selected chats?</DialogTitle>
-        <DialogContent>
-          <Typography>
-            {bulkDeleteConversationIds.length} selected {bulkDeleteConversationIds.length === 1 ? 'chat' : 'chats'} will be removed from this device and queued for secure server deletion. This cannot be undone.
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setBulkDeleteConversationIds([])}>Cancel</Button>
-          <Button color="error" variant="contained" onClick={confirmBulkDelete}>Delete selected</Button>
-        </DialogActions>
-      </Dialog>
+          <panels.Dialog
+            open={bulkDeleteConversationIds.length > 0}
+            onClose={() => setBulkDeleteConversationIds([])}
+            aria-labelledby="wf-bulk-delete-chat-title"
+            container={() => document.getElementById('wf-chat-window')}
+          >
+            <panels.DialogTitle id="wf-bulk-delete-chat-title">Delete selected chats?</panels.DialogTitle>
+            <panels.DialogContent>
+              <Typography>
+                {bulkDeleteConversationIds.length} selected {bulkDeleteConversationIds.length === 1 ? 'chat' : 'chats'} will be removed from this device and queued for secure server deletion. This cannot be undone.
+              </Typography>
+            </panels.DialogContent>
+            <panels.DialogActions>
+              <Button onClick={() => setBulkDeleteConversationIds([])}>Cancel</Button>
+              <Button color="error" variant="contained" onClick={confirmBulkDelete}>Delete selected</Button>
+            </panels.DialogActions>
+          </panels.Dialog>
+        </>
+      )}
 
       {!isGuest && shareLinksOpen && (
         <React.Suspense fallback={null}>
@@ -4811,20 +4895,24 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
         </React.Suspense>
       )}
 
-      <Dialog open={Boolean(pendingFork)} onClose={() => { if (!isClearing) setPendingFork(undefined); }} aria-labelledby="wf-fork-files-title" fullWidth maxWidth="sm">
-        <DialogTitle id="wf-fork-files-title">Choose evidence for the alternate approach</DialogTitle>
-        <DialogContent>
-          <Typography variant="body2" sx={{ mb: 1 }}>The original chat stays saved. Only the files you select will be copied to the new branch.</Typography>
-          {pendingFork?.attachments.map(attachment => <FormControlLabel key={attachment.id} sx={{ display: 'flex' }}
-            control={<Checkbox checked={selectedForkAttachments.includes(attachment.id)} disabled={isClearing} onChange={event => setSelectedForkAttachments(previous => event.target.checked ? [...previous, attachment.id] : previous.filter(id => id !== attachment.id))} />}
-            label={`${attachment.name} (${attachment.size.toLocaleString()} bytes)`} />)}
-          {selectedForkAttachments.length > capabilities.limits.max_attachments && <Alert severity="warning">Choose at most {capabilities.limits.max_attachments} files.</Alert>}
-        </DialogContent>
-        <DialogActions>
-          <Button disabled={isClearing} onClick={() => setPendingFork(undefined)}>Cancel</Button>
-          <Button disabled={isClearing || selectedForkAttachments.length > capabilities.limits.max_attachments} onClick={() => { if (pendingFork) void createPreservedFork(pendingFork, selectedForkAttachments); }}>Create alternate approach</Button>
-        </DialogActions>
-      </Dialog>
+      {panels && (
+        <>
+          <panels.Dialog open={Boolean(pendingFork)} onClose={() => { if (!isClearing) setPendingFork(undefined); }} aria-labelledby="wf-fork-files-title" fullWidth maxWidth="sm">
+            <panels.DialogTitle id="wf-fork-files-title">Choose evidence for the alternate approach</panels.DialogTitle>
+            <panels.DialogContent>
+              <Typography variant="body2" sx={{ mb: 1 }}>The original chat stays saved. Only the files you select will be copied to the new branch.</Typography>
+              {pendingFork?.attachments.map(attachment => <panels.FormControlLabel key={attachment.id} sx={{ display: 'flex' }}
+                control={<panels.Checkbox checked={selectedForkAttachments.includes(attachment.id)} disabled={isClearing} onChange={event => setSelectedForkAttachments(previous => event.target.checked ? [...previous, attachment.id] : previous.filter(id => id !== attachment.id))} />}
+                label={`${attachment.name} (${attachment.size.toLocaleString()} bytes)`} />)}
+              {selectedForkAttachments.length > capabilities.limits.max_attachments && <Alert severity="warning">Choose at most {capabilities.limits.max_attachments} files.</Alert>}
+            </panels.DialogContent>
+            <panels.DialogActions>
+              <Button disabled={isClearing} onClick={() => setPendingFork(undefined)}>Cancel</Button>
+              <Button disabled={isClearing || selectedForkAttachments.length > capabilities.limits.max_attachments} onClick={() => { if (pendingFork) void createPreservedFork(pendingFork, selectedForkAttachments); }}>Create alternate approach</Button>
+            </panels.DialogActions>
+          </panels.Dialog>
+        </>
+      )}
 
       {!isGuest && accountDataOpen && (
         <React.Suspense fallback={null}>
@@ -4881,6 +4969,8 @@ const InteractiveChatWindow: React.FC<ChatWindowProps> = ({
 };
 
 export const ChatWindow: React.FC<ChatWindowProps> = (props) => {
+  const panels = useChatPanels();
+  const messageView = useMessageView();
   const [shareToken, setShareToken] = useState(safeShareToken);
   useEffect(() => {
     const handleNavigation = () => {
@@ -4895,5 +4985,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = (props) => {
       window.removeEventListener('hashchange', handleNavigation);
     };
   }, []);
-  return shareToken ? <SharedChatView key={shareToken} token={shareToken} /> : <InteractiveChatWindow {...props} />;
+  return shareToken ? <SharedChatView key={shareToken} token={shareToken} messageView={messageView} />
+    : <InteractiveChatWindow {...props} panels={panels} messageView={messageView} />;
 };

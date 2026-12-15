@@ -74,7 +74,7 @@ const versionStableEntries = (): Plugin => ({
   apply: 'build',
   transformIndexHtml: {
     order: 'post',
-    handler(html) {
+    handler(html, { bundle }) {
       let transformed = html
         .replace(
           /\/chatpage\/static\/js\/main\.js(?=["'])/g,
@@ -93,7 +93,28 @@ const versionStableEntries = (): Plugin => ({
           return tag;
         },
       );
-      return transformed;
+      // Standalone HTML can discover the two always-requested JS graphs as
+      // soon as the parser sees the head. Walk only static dependencies of
+      // these roots, leaving optional dialogs and tools lazy.
+      const entry = bundle?.['static/js/main.js'];
+      if (entry?.type !== 'chunk') return transformed;
+      const preload = new Set(entry.dynamicImports);
+      for (const file of preload) {
+        const chunk = bundle?.[file];
+        if (chunk?.type === 'chunk') {
+          for (const dependency of chunk.imports) preload.add(dependency);
+        }
+      }
+      return {
+        html: transformed,
+        tags: Array.from(preload)
+          .filter(file => file.endsWith('.chunk.js') && !transformed.includes(`/chatpage/${file}`))
+          .map(file => ({
+            tag: 'link',
+            attrs: { rel: 'modulepreload', crossorigin: true, href: `/chatpage/${file}` },
+            injectTo: 'head' as const,
+          })),
+      };
     },
   },
 });
@@ -153,26 +174,38 @@ export default defineConfig(({ command, mode }) => {
             groups: [
               // Keep shared bootstrap imports hashed. Lazy routes must never
               // import the stable main.js entry, even for the PWA singleton.
-              { name: 'pwa', test: /\/src\/services\/pwa\.ts$/ },
-              { name: 'preload-runtime', test: id => id === '\0vite/preload-helper.js' },
+              { name: 'pwa', priority: 40, test: /\/src\/services\/pwa\.ts$/ },
+              { name: 'preload-runtime', priority: 40, test: id => id === '\0vite/preload-helper.js' },
+              { name: 'vendor', priority: 50, test: /node_modules\/(react|react-dom)\// },
+              // Follow only static imports from each startup root. Give the
+              // shell first choice of shared code, then the composer. Menus,
+              // rich text and the rest of MUI can arrive independently.
+              { name: 'app', priority: 10, test: /\/src\/index\.tsx$/ },
+              { name: 'ChatWindow', priority: 5, test: /\/src\/components\/ChatWindow\.tsx$/ },
               { name: 'helpers', test: /\/src\/utils\/helpers\.ts$/ },
-              { name: 'vendor', test: /node_modules\/(react|react-dom)\// },
+              {
+                name: 'panels',
+                test: /\/src\/components\/(chatPanels\.ts|ConversationSidebar\.tsx)$/,
+                includeDependenciesRecursively: false,
+              },
+              // The file picker and upload cancellation work before dialogs arrive.
+              { name: 'AttachmentTray', priority: 4, test: /\/src\/components\/AttachmentTray\.tsx$/ },
               { name: 'mui', test: /node_modules\/(@mui|@emotion)\// },
               // Compress related dialogs together. Keep their dependencies in
               // shared chunks so these optional routes stay off the startup path.
               {
                 name: 'SupportCasesDialog',
-                test: /\/src\/components\/(SupportCasesDialog|GuidedSupportPanel|SupportResponseDetails)\.tsx$/,
-                includeDependenciesRecursively: false,
-              },
-              {
-                name: 'ExportConversationDialog',
-                test: /\/src\/(components\/ExportConversation(Collection)?Dialog\.tsx|services\/conversationExport\.ts)$/,
+                test: /\/src\/components\/((SupportCasesDialog|GuidedSupportPanel|SupportResponseDetails)\.tsx|supportCaseFormat\.ts)$/,
                 includeDependenciesRecursively: false,
               },
               {
                 name: 'PreferencesDialog',
                 test: /\/src\/components\/(AccountDataDialog|ShareLinksDialog|PreferencesDialog)\.tsx$/,
+                includeDependenciesRecursively: false,
+              },
+              {
+                name: 'ExportConversationDialog',
+                test: /\/src\/(components\/ExportConversation(Collection)?Dialog\.tsx|services\/conversationExport\.ts)$/,
                 includeDependenciesRecursively: false,
               },
             ],

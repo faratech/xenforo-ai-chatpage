@@ -249,8 +249,9 @@ describe('ChatWindow state ownership', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     await screen.findByText('Editor-safe answer');
 
-    const userMessage = screen.getByRole('article', { name: 'Guest message' });
-    fireEvent.click(within(userMessage).getByRole('button', { name: 'Message actions' }));
+    const actions = await waitFor(() => within(screen.getByRole('article', { name: 'Guest message' }))
+      .getByRole('button', { name: 'Message actions' }));
+    fireEvent.click(actions);
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit message' }));
     expect(screen.getByLabelText('Edit message')).toHaveValue('Keep this inline edit');
 
@@ -1338,6 +1339,13 @@ describe('ChatWindow state ownership', () => {
 });
 
 describe('authenticated history, feedback, and sharing', () => {
+  it('announces the pending history state once without an unnamed progress indicator', async () => {
+    apiMocks.listSavedConversations.mockReturnValueOnce(new Promise(() => {}));
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    const status = await screen.findByRole('button', { name: /History status: Loading history/ });
+    expect(within(status).queryByRole('progressbar')).not.toBeInTheDocument();
+  });
+
   const savedConversation = (overrides: Record<string, unknown> = {}) => ({
     id: 'conv_cloud',
     title: 'Cloud chat',
@@ -1379,10 +1387,51 @@ describe('authenticated history, feedback, and sharing', () => {
       version: 5, conversations: {}, tombstones: { conv_cloud: 1000 },
       pendingServerDeletions: { conv_cloud: 1000 }, trimmed: { conv_cloud: 999 },
     }));
-    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    const { unmount } = renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
     expect(await screen.findByText('Cloud answer')).toBeInTheDocument();
     expect(apiMocks.deleteConversation).not.toHaveBeenCalled();
     expect(apiMocks.deleteSavedConversation).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Type your message'), { target: { value: 'Keep this recovered draft' } });
+    unmount();
+    const restored = JSON.parse(window.localStorage.getItem('chat_store:v5:42')!);
+    expect(restored.conversations.conv_cloud?.draft).toBe('Keep this recovered draft');
+    expect(restored.trimmed.conv_cloud).toBeUndefined();
+  });
+
+  it.each(['inventory', 'conversation_deleted'])('closes a pending challenge if %s confirms removal of the chat', async source => {
+    mockCloudList();
+    let verify!: (token: string) => void;
+    window.turnstile = {
+      render: vi.fn((_selector, config) => {
+        verify = config.callback as (token: string) => void;
+        return 'removed-widget';
+      }),
+      remove: vi.fn(), reset: vi.fn(),
+    };
+    const app = (generation: number) => <ThemeProvider theme={theme}>
+      <ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42"
+        identityVerificationGeneration={generation} />
+    </ThemeProvider>;
+    const { rerender } = render(app(1));
+    await screen.findByText('Cloud answer');
+    apiMocks.sendMessage.mockRejectedValueOnce(new CaptchaRequiredError());
+    fireEvent.change(screen.getByLabelText('Type your message'), { target: { value: 'Verify' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await waitFor(() => expect(window.turnstile?.render).toHaveBeenCalledOnce());
+    if (source === 'inventory') {
+      apiMocks.listSavedConversations.mockResolvedValueOnce({ success: true, conversations: [], next_cursor: null });
+    } else {
+      apiMocks.getSavedConversation.mockRejectedValueOnce(new APIError('gone', {
+        status: 409, code: 'conversation_deleted',
+      }));
+    }
+    rerender(app(2));
+    await waitFor(() => expect(screen.queryByText('Cloud answer')).not.toBeInTheDocument());
+    expect(window.turnstile?.remove).toHaveBeenCalledWith('removed-widget');
+    await act(async () => { verify('stale'); });
+    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText('Type your message')).toHaveValue('');
+    expect(screen.queryByText('Complete the security check to send your message.')).not.toBeInTheDocument();
   });
 
   it.each([false, true])('keeps browser quota eviction local (permanent failure %s)', async permanent => {
@@ -1407,7 +1456,7 @@ describe('authenticated history, feedback, and sharing', () => {
 
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_quota" />);
     await screen.findByText(/Browser storage is full/);
-    fireEvent.click(screen.getByLabelText('Open chat history'));
+    await screen.findByRole('searchbox', { name: 'Search chat history' });
     if (permanent) {
       expect((await screen.findAllByText('oldest')).length).toBeGreaterThan(0);
     } else {
@@ -1651,6 +1700,59 @@ describe('authenticated history, feedback, and sharing', () => {
     expect(telemetryMocks.reportClientEvent).toHaveBeenCalledWith('sync_recovered', expect.objectContaining({
       outcome: 'synced',
     }));
+  });
+
+  it.each([false, true])('reopens nine matching chats without detail reads and preserves resync=%s', async needsServerResync => {
+    const conversations = Array.from({ length: 9 }, (_, i) => savedConversation({
+      id: 'conv_match_' + i, title: 'Saved ' + i, updated_at: 3000 + i,
+    }));
+    const summaries = conversations.map(({ messages, ...row }) => ({ ...row, message_count: messages.length }));
+    apiMocks.listSavedConversations.mockResolvedValue({ success: true, conversations: summaries, next_cursor: null });
+    apiMocks.getSavedConversation.mockImplementation(async id => ({
+      success: true, conversation: conversations.find(c => c.id === id),
+    }));
+    window.localStorage.setItem('chat_store:v5:42', JSON.stringify({
+      version: 5,
+      conversations: Object.fromEntries(conversations.map(row => [row.id, {
+        id: row.id, title: row.title, messages: row.messages,
+        createdAt: row.created_at, updatedAt: row.updated_at,
+        cloudRevision: row.revision, metadataRevision: row.metadata_revision,
+        cloudUpdatedAt: row.updated_at, cloudSyncedLocalUpdatedAt: row.updated_at,
+        needsServerResync, draft: 'Continue here', draftUpdatedAt: 4000,
+      }])),
+      tombstones: {}, pendingServerDeletions: {}, trimmed: {},
+    }));
+    // No stored selection. The newest eligible chat can be a cache hit.
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    await screen.findByLabelText('History status: Synced');
+    expect(apiMocks.listSavedConversations).toHaveBeenCalledOnce();
+    expect(apiMocks.getSavedConversation).not.toHaveBeenCalled();
+    expect(apiMocks.upsertSavedConversation).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Type your message')).toHaveValue('Continue here');
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Continued', annotations: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByText('Continued');
+    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+    expect(apiMocks.sendMessage.mock.calls[0][1]).toMatchObject({
+      conversationId: 'conv_match_8',
+      resetConversation: needsServerResync || undefined,
+      history: [{ role: 'user', content: 'Cloud question' }, { role: 'assistant', content: 'Cloud answer' }],
+    });
+  });
+
+  it('fetches a partial local transcript even with identical content and metadata revisions', async () => {
+    const remote = savedConversation();
+    mockCloudList(remote);
+    window.localStorage.setItem('chat_store:v5:42', JSON.stringify({
+      version: 5, conversations: { conv_cloud: {
+        id: 'conv_cloud', title: 'Cloud chat', createdAt: 1000, updatedAt: 3000,
+        messages: remote.messages.slice(0, 1), cloudRevision: 3, metadataRevision: 7,
+        cloudUpdatedAt: 3000, cloudSyncedLocalUpdatedAt: 3000,
+      } }, tombstones: {}, pendingServerDeletions: {}, trimmed: {},
+    }));
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    expect(await screen.findByText('Cloud answer')).toBeInTheDocument();
+    expect(apiMocks.getSavedConversation).toHaveBeenCalledOnce();
   });
 
   it('skips unchanged cloud detail reads during manual revalidation', async () => {
@@ -2111,7 +2213,8 @@ describe('authenticated history, feedback, and sharing', () => {
   });
 
   it('does not let a deferred stale bootstrap detail overwrite a successful local pin', async () => {
-    const remote = savedConversation({ metadata_revision: 7, pinned_at: null });
+    // A newer content revision forces a read while the pin is still in flight.
+    const remote = savedConversation({ revision: 4, updated_at: 3_500, metadata_revision: 7, pinned_at: null });
     window.localStorage.setItem('chat_store:v5:42', JSON.stringify({
       version: 5,
       conversations: {
@@ -2855,7 +2958,7 @@ describe('authenticated history, feedback, and sharing', () => {
   });
 
   it('does not resurrect or upload a locally deleted chat when its stale bootstrap detail resolves', async () => {
-    const remote = savedConversation();
+    const remote = savedConversation({ revision: 4, updated_at: 3_500 });
     window.localStorage.setItem('chat_store:v5:42', JSON.stringify({
       version: 5,
       conversations: {

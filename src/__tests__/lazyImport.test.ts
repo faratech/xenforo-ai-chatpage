@@ -62,6 +62,20 @@ describe('lazy release import recovery', () => {
     ])).toBe('pending');
   });
 
+  it('keeps the current session mounted without spending the reload attempt when saving is vetoed', async () => {
+    const { runtime, reload, storedValue } = createRuntime();
+    const prepare = vi.fn(() => false);
+    const pending = loadLazyModule(
+      () => Promise.reject(new TypeError('error loading dynamically imported module: stale chunk')),
+      { ...runtime, prepare },
+    );
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+    expect(storedValue()).toBeNull();
+    expect(reload).not.toHaveBeenCalled();
+    expect(await Promise.race([pending.then(() => 'settled', () => 'settled'), Promise.resolve('pending')]))
+      .toBe('pending');
+  });
+
   it('preserves the original failure while the session cooldown is active', async () => {
     const now = 80_000;
     const { runtime, reload } = createRuntime({

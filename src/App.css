@@ -134,6 +134,12 @@
   contain-intrinsic-size: auto 240px;
 }
 
+/* A single row is already on screen. Using the estimate while the greeting
+   loads moves the starter buttons once on mount and again on formatting. */
+#react-chat-container .chat-messages-container [role='log'] > article:only-of-type {
+  content-visibility: visible;
+}
+
 /* The relocated forum ad, as the last row of the shell. extra.less reserves
    280px for every .adsense-wrapper on the site; inside a viewport-height app
    that is a quarter of the conversation, so the band is pinned to a fixed
@@ -546,4 +552,88 @@
   max-width: 100%;
   min-height: 65px;
   overflow: hidden;
+}
+
+#react-chat-container .wf-tip {
+  position: fixed;
+  z-index: 1600;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: #07426f;
+  color: #fff;
+  font: 500 12px/1.45 var(--wf-font);
+  overflow-wrap: anywhere;
+}
+
+/* The first four prompts share a fixed layout without a JS transition
+   measuring the whole pane on first paint. */
+#react-chat-container .wf-starters { margin: 0 auto; padding: 0 10px 12px; }
+#react-chat-container .wf-starters p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  font: 700 12px/1.5 var(--wf-font);
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  color: var(--wf-muted);
+}
+#react-chat-container .wf-starter-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+#react-chat-container .wf-starter-grid button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--wf-border);
+  border-radius: 10px;
+  background: var(--wf-paper);
+  color: var(--wf-text);
+  font: inherit;
+  text-align: left;
+  min-width: 0;
+  cursor: pointer;
+}
+#react-chat-container .wf-starter-grid button:is(:hover, :focus-visible) {
+  border-color: var(--wf-primary);
+  box-shadow: var(--wf-shadow-block);
+}
+#react-chat-container .wf-starter-grid button:focus-visible {
+  outline: 3px solid var(--wf-focus-ring);
+  outline-offset: 2px;
+}
+#react-chat-container .wf-starter-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(15,108,189,.1);
+  color: var(--wf-primary);
+}
+#react-chat-container .wf-starter-copy { min-width: 0; font-size: 12.5px; font-weight: 650; line-height: 1.25; }
+#react-chat-container .wf-starter-copy span { display: none; }
+@media (min-width: 600px) {
+  #react-chat-container .wf-starters { padding: 0 20px 24px; }
+  #react-chat-container .wf-starter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  #react-chat-container .wf-starter-grid button { gap: 8.8px; padding: 10.8px; }
+  #react-chat-container .wf-starter-icon { width: 34px; height: 34px; }
+  #react-chat-container .wf-starter-copy { font-size: 14px; }
+  #react-chat-container .wf-starter-copy span {
+    display: block;
+    color: var(--wf-muted);
+    font-size: 11.5px;
+    line-height: 1.35;
+    font-weight: 400;
+    margin-top: 2.8px;
+  }
+}
+@media (min-width: 900px) {
+  #react-chat-container .wf-starters { padding-inline: 32px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #react-chat-container .wf-starter-grid button { transition: border-color .12s, box-shadow .12s, transform .12s; }
+  #react-chat-container .wf-starter-grid button:is(:hover, :focus-visible) { transform: translateY(-1px); }
 }

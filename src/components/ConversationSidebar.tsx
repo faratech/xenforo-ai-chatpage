@@ -3,6 +3,8 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
 import Drawer from '@mui/material/Drawer';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import { useTheme } from '@mui/material/styles';
 import SwipeableDrawer from '@mui/material/SwipeableDrawer';
 import List from '@mui/material/List';
 import ListItemButton from '@mui/material/ListItemButton';
@@ -14,7 +16,7 @@ import InputAdornment from '@mui/material/InputAdornment';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
-import Tooltip from '@mui/material/Tooltip';
+import { Tooltip } from './Tooltip';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlineOutlined';
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
@@ -74,7 +76,13 @@ interface ConversationSearchIndex {
   compactSegments: string[];
 }
 
-const buildSearchIndex = (conversation: LibraryConversation): ConversationSearchIndex => {
+// Drafts and library state can change without replacing the message array.
+// Index on the first search, and let discarded transcripts be collected.
+const indexes = new WeakMap<Conversation['messages'], { title: string; index: ConversationSearchIndex }>();
+
+const searchIndexFor = (conversation: LibraryConversation): ConversationSearchIndex => {
+  const cached = indexes.get(conversation.messages);
+  if (cached?.title === conversation.title) return cached.index;
   let lower = '';
   const segmentStarts: number[] = [];
   const compactSegments: string[] = [];
@@ -87,7 +95,9 @@ const buildSearchIndex = (conversation: LibraryConversation): ConversationSearch
     lower += compact.toLocaleLowerCase();
   }
 
-  return { lower, segmentStarts, compactSegments };
+  const index = { lower, segmentStarts, compactSegments };
+  indexes.set(conversation.messages, { title: conversation.title, index });
+  return index;
 };
 
 const segmentAt = (index: ConversationSearchIndex, offset: number): number => {
@@ -175,6 +185,24 @@ const groupForDate = (timestamp: number): DateGroup => {
 
 const GROUP_ORDER: DateGroup[] = ['Today', 'Yesterday', 'Previous 7 days', 'Older'];
 
+// A draft edit clones one record and the array. The rail only shows whether
+// that draft exists. Compare every other prop (especially event handlers)
+// and every displayed field so typing doesn't rebuild two lists of MUI rows.
+function sameSidebar(previous: ConversationSidebarProps, next: ConversationSidebarProps): boolean {
+  const keys = Object.keys(previous) as (keyof ConversationSidebarProps)[];
+  if (keys.length !== Object.keys(next).length
+    || keys.some(key => key !== 'conversations' && previous[key] !== next[key])) return false;
+  const before = previous.conversations;
+  const after = next.conversations;
+  return before === after || (before.length === after.length && before.every((a, i) => {
+    const b = after[i];
+    return a === b || (a.id === b.id && a.title === b.title && a.updatedAt === b.updatedAt
+      && a.messages === b.messages && a.lineage === b.lineage
+      && a.pinnedAt === b.pinnedAt && a.archivedAt === b.archivedAt
+      && Boolean(a.draft?.trim()) === Boolean(b.draft?.trim()));
+  }));
+}
+
 /**
  * Conversation navigation uses a compact permanent support rail on desktop and
  * the same searchable history as a modal drawer on smaller screens.
@@ -200,6 +228,11 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
   desktopCollapsed = false,
   onToggleDesktopCollapsed,
 }) => {
+  const theme = useTheme();
+  const mobileLayout = useMediaQuery(theme.breakpoints.down('md'), { noSsr: true });
+  // Keep the swipe target mounted. Populate the hidden drawer only when a
+  // gesture or keyboard/button open begins, then preserve its scroll state.
+  const [drawerVisited, setDrawerVisited] = useState(false);
   const [query, setQuery] = useState('');
   const [libraryView, setLibraryView] = useState<LibraryView>('all');
   const [selectionMode, setSelectionMode] = useState(false);
@@ -216,7 +249,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
   const desktopSelectRef = useRef<HTMLButtonElement | null>(null);
   const mobileSelectRef = useRef<HTMLButtonElement | null>(null);
   const mobileDrawerOpenRef = useRef(open);
-  const previousMobileOpenRef = useRef(open);
+  const previousMobileOpenRef = useRef(false);
   const mobileReturnFocusRef = useRef<HTMLElement | null>(null);
   const shortcutFocusPendingRef = useRef(false);
   const searchSessionReportedRef = useRef(false);
@@ -246,22 +279,19 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
     previousMobileOpenRef.current = open;
   }, [open]);
 
-  const normalizedQuery = normalizeSearchText(query).toLocaleLowerCase();
+  // A breakpoint change can unmount the menu anchor or an open drawer.
+  useLayoutEffect(() => {
+    if (!mobileLayout && open) onClose();
+    if (menuState && !menuState.anchor.isConnected) setMenuState(null);
+  }, [mobileLayout, menuState, onClose, open]);
 
-  // Derived from conversations alone, so a keystroke scans cached text instead
-  // of re-normalizing the corpus.
-  const searchIndex = useMemo(() => new Map(conversations.map(conversationValue => {
-    const conversation = conversationValue as LibraryConversation;
-    return [conversation.id, buildSearchIndex(conversation)];
-  })), [conversations]);
+  const normalizedQuery = normalizeSearchText(query).toLocaleLowerCase();
 
   const matchingResults = useMemo<ConversationSearchResult[]>(() => conversations.flatMap(conversationValue => {
     const conversation = conversationValue as LibraryConversation;
     if (!normalizedQuery) return [{ conversation, matchCount: 0 }];
 
-    const index = searchIndex.get(conversation.id);
-    if (!index) return [];
-
+    const index = searchIndexFor(conversation);
     const matchCount = countMatches(index, normalizedQuery);
     if (!matchCount) return [];
 
@@ -277,7 +307,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
       excerpt: excerptAroundMatch(excerptSegment, normalizedQuery),
       matchCount,
     }];
-  }), [conversations, normalizedQuery, searchIndex]);
+  }), [conversations, normalizedQuery]);
 
   const visibleResults = useMemo(() => matchingResults.filter(({ conversation }) => {
     const isArchived = Boolean(conversation.archivedAt);
@@ -411,14 +441,13 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
 
   useEffect(() => {
     if (!shortcutFocusPendingRef.current) return;
-    const mobile = window.matchMedia?.('(max-width: 899.95px)').matches ?? window.innerWidth < 900;
     // The temporary Drawer's focus trap runs as it mounts. Mobile focus is
     // intentionally deferred to the transition's onEntered callback so it
     // cannot be replaced by the drawer paper's initial focus.
-    if (mobile || desktopCollapsed) return;
+    if (mobileLayout || desktopCollapsed) return;
     shortcutFocusPendingRef.current = false;
     focusSearch(false);
-  }, [desktopCollapsed, focusSearch, open]);
+  }, [desktopCollapsed, focusSearch, mobileLayout, open]);
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -439,25 +468,24 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
           .find(isOpenBlockingSurface);
       if (activeBlockingSurface) return;
 
-      const mobile = window.matchMedia?.('(max-width: 899.95px)').matches ?? window.innerWidth < 900;
-      if (mobile && !open && !onOpen) return;
-      if (!mobile && desktopCollapsed && !onToggleDesktopCollapsed) return;
+      if (mobileLayout && !open && !onOpen) return;
+      if (!mobileLayout && desktopCollapsed && !onToggleDesktopCollapsed) return;
 
       event.preventDefault();
       shortcutFocusPendingRef.current = true;
-      if (mobile && !open) {
+      if (mobileLayout && !open) {
         onOpen?.();
-      } else if (!mobile && desktopCollapsed) {
+      } else if (!mobileLayout && desktopCollapsed) {
         onToggleDesktopCollapsed?.();
       } else {
         shortcutFocusPendingRef.current = false;
-        focusSearch(mobile);
+        focusSearch(mobileLayout);
       }
     };
 
     window.addEventListener('keydown', handleShortcut);
     return () => window.removeEventListener('keydown', handleShortcut);
-  }, [desktopCollapsed, focusSearch, onOpen, onToggleDesktopCollapsed, open]);
+  }, [desktopCollapsed, focusSearch, mobileLayout, onOpen, onToggleDesktopCollapsed, open]);
 
   const chooseConversation = (conversationId: string, closeAfter: boolean) => {
     if (selectionMode) {
@@ -655,7 +683,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
             role="status"
             aria-live="polite"
             aria-atomic="true"
-            sx={{ position: 'absolute', width: 1, height: 1, p: 0, m: -1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 }}
+            className="wf-sr-only"
           >
             {searchAnnouncement}
           </Typography>
@@ -962,52 +990,58 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
 
   return (
     <>
-      <Drawer
-        variant="permanent"
-        open
-        sx={{
-          display: { xs: 'none', md: 'block' },
-          width: desktopCollapsed ? 64 : 288,
-          flexShrink: 0,
-          transition: 'width 160ms ease',
-          '& .MuiDrawer-paper': {
-            position: 'relative',
+      {mobileLayout ? (
+        <SwipeableDrawer
+          anchor="left"
+          open={open}
+          onOpen={handleMobileOpen}
+          onClose={onClose}
+          ModalProps={{ keepMounted: true, container: () => document.getElementById('wf-chat-window') }}
+          slotProps={{
+            // Keep the browser's back gesture from taking over a horizontal
+            // drawer drag. Only the existing edge target claims the swipe.
+            swipeArea: { style: { touchAction: 'pan-y pinch-zoom' } },
+            paper: { className: 'wf-history-mobile-drawer', 'aria-label': 'Chat history' },
+            transition: {
+              onEnter: () => setDrawerVisited(true),
+              onEntered: () => {
+                if (!shortcutFocusPendingRef.current) return;
+                shortcutFocusPendingRef.current = false;
+                focusSearch(true);
+              },
+              onExited: () => {
+                const returnFocus = mobileReturnFocusRef.current;
+                mobileReturnFocusRef.current = null;
+                if (returnFocus?.isConnected) returnFocus.focus();
+              },
+            },
+          }}
+          sx={{ display: { xs: 'block', md: 'none' }, '& .MuiDrawer-paper': { width: '92vw', maxWidth: '360px', bgcolor: 'background.paper' } }}
+        >
+          {(open || drawerVisited) && renderContent(false, true)}
+        </SwipeableDrawer>
+      ) : (
+        <Drawer
+          variant="permanent"
+          open
+          sx={{
+            display: { xs: 'none', md: 'block' },
             width: desktopCollapsed ? 64 : 288,
-            height: '100%',
-            overflow: 'hidden',
-            bgcolor: 'background.paper',
+            flexShrink: 0,
             transition: 'width 160ms ease',
-          },
-        }}
-      >
-        {renderContent(desktopCollapsed, false)}
-      </Drawer>
-
-      <SwipeableDrawer
-        anchor="left"
-        open={open}
-        onOpen={handleMobileOpen}
-        onClose={onClose}
-        ModalProps={{ keepMounted: true, container: () => document.getElementById('wf-chat-window') }}
-        slotProps={{
-          paper: { className: 'wf-history-mobile-drawer', 'aria-label': 'Chat history' },
-          transition: {
-            onEntered: () => {
-              if (!shortcutFocusPendingRef.current) return;
-              shortcutFocusPendingRef.current = false;
-              focusSearch(true);
+            '& .MuiDrawer-paper': {
+              position: 'relative',
+              width: desktopCollapsed ? 64 : 288,
+              height: '100%',
+              overflow: 'hidden',
+              bgcolor: 'background.paper',
+              transition: 'width 160ms ease',
             },
-            onExited: () => {
-              const returnFocus = mobileReturnFocusRef.current;
-              mobileReturnFocusRef.current = null;
-              if (returnFocus?.isConnected) returnFocus.focus();
-            },
-          },
-        }}
-        sx={{ display: { xs: 'block', md: 'none' }, '& .MuiDrawer-paper': { width: '92vw', maxWidth: '360px', bgcolor: 'background.paper' } }}
-      >
-        {renderContent(false, true)}
-      </SwipeableDrawer>
+          }}
+        >
+          {renderContent(desktopCollapsed, false)}
+        </Drawer>
+      )}
 
       <Menu
         id={conversationMenuId}
@@ -1081,6 +1115,6 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
       </Menu>
     </>
   );
-});
+}, sameSidebar);
 
 ConversationSidebar.displayName = 'ConversationSidebar';

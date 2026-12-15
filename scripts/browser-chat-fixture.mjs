@@ -1,0 +1,192 @@
+// A loopback-only production build with synthetic chat state. Serve real files
+// over HTTP so Chromium's network throttling and warm cache both take effect.
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { extname, resolve, sep } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { chromium, firefox, webkit } from 'playwright-core';
+
+export const composer = 'textarea[aria-label="Type your message"]';
+export const fixtureId = number => 'conv_fixture_' + String(number).padStart(2, '0');
+export const launch = name => {
+  if (name === 'firefox' || name === 'webkit') return ({ firefox, webkit })[name].launch();
+  assert.equal(name, 'chromium');
+  const executablePath = [process.env.WF_CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chromium']
+    .find(candidate => candidate && existsSync(candidate));
+  return chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-background-networking'] });
+};
+
+export async function serve(dist, { compress = true } = {}) {
+  const root = resolve(dist);
+  const files = new Map();
+  const mime = {
+    '.css': 'text/css', '.js': 'text/javascript', '.html': 'text/html',
+    '.json': 'application/json', '.webp': 'image/webp', '.png': 'image/png',
+  };
+  const server = createServer((req, res) => {
+    const path = new URL(req.url, 'http://127.0.0.1').pathname;
+    const embedded = path === '/pages/ai/';
+    const file = embedded ? 'index.html' : path.slice('/chatpage/'.length) || 'index.html';
+    const target = resolve(root, file);
+    const ext = extname(target);
+    if (req.method !== 'GET' || (!embedded && !path.startsWith('/chatpage/'))
+      || !target.startsWith(root + sep) || !mime[ext] || !existsSync(target)) {
+      res.writeHead(404).end();
+      return;
+    }
+    const encoded = compress && !['.webp', '.png'].includes(ext);
+    if (!files.has(path)) {
+      let body = readFileSync(target);
+      if (embedded) {
+        // Mirror the forum's fixed root AND the flex chain below it. A
+        // viewport-height app would put the composer below the screen.
+        body = Buffer.from(body.toString().replace(/<link\s+rel="modulepreload"[^>]*>/g, '')
+          .replace('</head>', '<style>'
+            + 'html,body{height:100%;margin:0;overflow:hidden}'
+            + '#root,#react-chat-container,#react-chat-container .wf-app{display:flex;flex-direction:column;min-height:0;flex:1 1 auto}'
+            + '#root{position:fixed;inset:var(--wf-shell-top,57px) 0 0;height:auto;min-height:0!important}'
+            + '#react-chat-container .wf-app{height:auto}'
+            + '</style></head>')
+          .replace('<body>', '<body><header class="p-header" style="height:70px"></header>')
+        );
+      }
+      files.set(path, encoded ? gzipSync(body, { level: 9 }) : body);
+    }
+    const body = files.get(path);
+    res.writeHead(200, {
+      'Content-Type': mime[ext] + (encoded || ext === '.html' ? '; charset=utf-8' : ''),
+      'Content-Length': body.length,
+      'Content-Security-Policy': "default-src 'self'; connect-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; worker-src 'none'",
+      'Cache-Control': file.endsWith('.chunk.js') ? 'public, max-age=31536000, immutable' : 'no-cache',
+      ...(encoded ? { 'Content-Encoding': 'gzip' } : {}),
+    });
+    res.end(body);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return { origin: 'http://127.0.0.1:' + server.address().port, close: () => server.close() };
+}
+
+export function histories(messages, count = 1) {
+  const now = Date.now() - 1_000_000;
+  return Object.fromEntries(Array.from({ length: count }, (_, j) => {
+    const id = fixtureId(j);
+    const createdAt = now + 1_000 * j;
+    const rows = Array.from({ length: j === 0 ? messages : 3 }, (_, i) => ({
+      id: 'msg_' + j + '_' + i,
+      role: i % 2 ? 'user' : 'ai',
+      rawContent: i === 0 ? 'Hello in conversation ' + j
+        : i % 2 ? 'How can I check Windows Update in step ' + i + '?'
+          : '**Step ' + i + '** Find the update in Settings.\n\n1. Open **Settings**.\n2. Select Windows Update and view update history.\n\nSee [Microsoft help](https://support.microsoft.com/) for details. Check the version using winver.',
+      timestamp: createdAt + i, status: 'complete',
+    }));
+    return [id, { id, title: 'Chat history ' + j, createdAt, updatedAt: createdAt + 200, messages: rows }];
+  }));
+}
+
+export async function prepare(browser, {
+  conversations, mobile = false, member = false, streaming = false, holdCapabilities = false, saved = [],
+} = {}) {
+  const context = await browser.newContext({
+    viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+    serviceWorkers: 'block', ...(mobile ? { isMobile: true, hasTouch: true } : {}),
+  });
+  const errors = [];
+  context.on('page', page => page.on('pageerror', e => errors.push(e.message)));
+  await context.addInitScript(({ conversations, member, streaming, holdCapabilities, saved }) => {
+    if (globalThis.location.hostname !== '127.0.0.1') return;
+    const user = member ? '42' : 'guest_lab';
+    const key = 'chat_store:v5:' + user;
+    const storage = globalThis.localStorage;
+    if (conversations && !storage.getItem(key)) {
+      storage.setItem(key, JSON.stringify({
+        version: 5, conversations, tombstones: {}, explicitDeletions: {}, pendingServerDeletions: {}, trimmed: {},
+      }));
+      storage.setItem('current_conversation_id:v5:' + user, Object.keys(conversations)[0]);
+    }
+    const lab = globalThis.chatLab = { key, requests: [], tokens: [], events: [], attempts: [] };
+    globalThis.turnstile = {
+      render(_element, config) { lab.challenge = config; return 'local-widget'; },
+      reset() {}, remove() {},
+    };
+    globalThis.fetch = async (url, options) => {
+      if (!String(url).endsWith('/chat.php')) throw new Error('Unexpected fixture request');
+      if (options.body instanceof FormData) {
+        lab.requests.push('upload');
+        throw new Error('No upload expected in this fixture');
+      }
+      const request = JSON.parse(options.body);
+      const { action, message } = request;
+      lab.requests.push(action === 'clientTelemetry' ? 'telemetry:' + request.event : action ?? 'send');
+      const reply = (data, status = 200) => new Response(JSON.stringify(data), {
+        status, headers: { 'content-type': 'application/json' },
+      });
+      if (action === 'getUserData') return reply({
+        user_id: user, identity_id: '1'.repeat(64), name: 'Fixture', avatar: '/chatpage/bot-avatar.webp', csrf_token: 'synthetic',
+      });
+      if (action === 'getChatCapabilities' && holdCapabilities) {
+        const fail = await new Promise(resolve => { lab.releaseCapabilities = resolve; });
+        if (fail) return reply({ code: 'unavailable' }, 503);
+      }
+      if (action === 'getChatCapabilities') return reply({
+        success: true, version: 1, modes: ['chat'],
+        features: { branches: true, diagnostics: true, guided_support: false, support_cards: false },
+        limits: { max_attachments: 4, max_image_bytes: 8388608, max_text_file_bytes: 1048576, max_total_text_bytes: 131072, max_total_image_bytes: 10485760 },
+      });
+      if (action === 'getUsage') return reply({ logged_in: member, limit: 10, used: 0 });
+      if (action === 'listSavedConversations') return reply({
+        success: true, conversations: saved.map(({ messages, ...row }) => ({ ...row, message_count: messages.length })),
+        next_cursor: null,
+      });
+      if (action === 'getSavedConversation') {
+        const conversation = saved.find(row => row.id === request.client_conversation_id);
+        return conversation ? reply({ success: true, conversation }) : reply({ code: 'not_found' }, 404);
+      }
+      if (action === 'clientTelemetry') { lab.events.push(request); return reply({ success: true }); }
+      if (!message) throw new Error('Unexpected chat action ' + action);
+      if (lab.restoreProvider) {
+        lab.attempts.push({ turn: options.headers['X-WF-Turn-Id'], history: request.history,
+          local: request.has_local_history, reset: !!request.reset_conversation, id: request.client_conversation_id });
+        if (!request.history) return reply({ code: 'history_required' }, 409);
+      }
+      lab.tokens.push({ message, token: request.captcha_token });
+      if (lab.delayChallenge) {
+        await new Promise(resolve => { lab.release = resolve; });
+        lab.delayChallenge = false;
+        return reply({ captcha_required: true }, 403);
+      }
+      const headers = { 'content-type': 'text/event-stream' };
+      if (!streaming) {
+        const frame = 'data: {"type":"response.output_text.delta",\r\ndata: "delta":"Success 🌍"}\r\n\r\ndata: {"type":"chat.stream.completed"}\r\n\r\n';
+        const bytes = new TextEncoder().encode(frame);
+        return new Response(new ReadableStream({ start(controller) {
+          for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+          controller.close();
+        } }), { headers });
+      }
+      lab.started = performance.now();
+      const encoder = new TextEncoder();
+      return new Response(new ReadableStream({
+        start(controller) {
+          const emit = event => controller.enqueue(encoder.encode('data: ' + JSON.stringify(event) + '\n\n'));
+          let i = 0;
+          const next = () => {
+            if (options.signal.aborted) return;
+            if (i === 32) {
+              emit({ type: 'chat.stream.completed' });
+              controller.close();
+              return;
+            }
+            emit({ type: 'response.output_text.delta', delta: i === 31 ? 'FINALTEST' : ' text answer ' + i });
+            i++;
+            setTimeout(next, 40);
+          };
+          setTimeout(next, 40);
+        },
+      }), { headers });
+    };
+  }, { conversations, member, streaming, holdCapabilities, saved });
+  return { context, errors };
+}

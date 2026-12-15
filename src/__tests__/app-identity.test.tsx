@@ -120,6 +120,11 @@ const dispatchPageShow = (persisted: boolean) => {
 };
 
 describe('identity lifecycle', () => {
+  it('names the initial progress indicator while identity is pending', () => {
+    render(<App initialIdentityPromise={new Promise(() => {})} />);
+    expect(screen.getByRole('progressbar', { name: 'Loading chat identity' })).toBeInTheDocument();
+  });
+
   it('leaves a waiting PWA update untouched when the chat vetoes the pre-reload save event', async () => {
     pwaMocks.available = true;
     identityMocks.getUserData.mockResolvedValue(user(42));

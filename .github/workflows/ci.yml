@@ -40,3 +40,20 @@ jobs:
       - run: npm ls
       # Public checkout only: private cache/deployment tests remain in npm run check.
       - run: npm run check:ci
+
+  browser-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VITE_DOMAIN: https://windowsforum.com
+      VITE_TEST_DOMAIN: https://test.windowsforum.com
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node_modules/.bin/playwright-core install --with-deps firefox webkit
+      - run: node scripts/browser-chat-regressions.mjs firefox webkit
