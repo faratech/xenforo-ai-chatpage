@@ -3,6 +3,9 @@ import { loadLazyModule } from './lazyImport';
 
 export type ChatPanels = typeof import('../components/chatPanels');
 export type MessageView = typeof import('../components/Message').Message;
+export interface MessageModule {
+  Message: MessageView;
+}
 
 // Cache only code. A verified session owns all account-specific state.
 // Prefetch controls first. Message formatting starts independently on mount.
@@ -38,8 +41,29 @@ function useModule<T>(source: ReturnType<typeof deferredModule<T>>) {
   return code;
 }
 
+const hasSavedHistory = (): boolean => {
+  try {
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (
+        key?.startsWith('chat_store:v5:')
+        || key?.startsWith('chat_store:v4:')
+        || key?.startsWith('chat_store:v3:')
+        || key?.startsWith('chat_conversations:v2:')
+      ) {
+        return true;
+      }
+    }
+  } catch { /* ignore storage access errors */ }
+  return false;
+};
+
 const controls = deferredModule(() => import('../components/chatPanels'), import.meta.env.PROD);
-const messages = deferredModule(() => import('../components/Message'));
+// Returning users block on Message before restoring saved scroll positions, so
+// start fetching the formatter as soon as ChatWindow evaluates instead of
+// waiting for getUserData + React mount. New visitors keep it deferred.
+const messages = deferredModule<MessageModule>(() => import('../components/Message'), import.meta.env.PROD && hasSavedHistory());
 
 export const useChatPanels = () => useModule(controls);
+export const useMessageModule = () => useModule(messages);
 export const useMessageView = () => useModule(messages)?.Message;

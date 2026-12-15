@@ -1,49 +1,51 @@
-import { useState, useCallback, useEffect, useId, useMemo, useRef, memo, lazy, Suspense } from 'react';
-import Box from '@mui/material/Box';
-import Stack from '@mui/material/Stack';
-import Typography from '@mui/material/Typography';
-import IconButton from '@mui/material/IconButton';
+import { use, useState, useCallback, useEffect, useId, useMemo, useRef, memo, lazy, Suspense } from 'react';
 import { Tooltip } from './Tooltip';
-import TextField from '@mui/material/TextField';
-import Button from '@mui/material/Button';
-import Dialog from '@mui/material/Dialog';
-import DialogActions from '@mui/material/DialogActions';
-import DialogContent from '@mui/material/DialogContent';
-import DialogTitle from '@mui/material/DialogTitle';
-import ListItemIcon from '@mui/material/ListItemIcon';
-import ListItemText from '@mui/material/ListItemText';
-import Menu from '@mui/material/Menu';
-import MenuItem from '@mui/material/MenuItem';
 import { AssistantCard, TypingIndicator, UserCard } from './MessageCards';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
-import DownloadIcon from '@mui/icons-material/Download';
-import RefreshIcon from '@mui/icons-material/Refresh';
-import EditIcon from '@mui/icons-material/Edit';
-import CheckIcon from '@mui/icons-material/Check';
-import CloseIcon from '@mui/icons-material/Close';
-import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import StopCircleOutlinedIcon from '@mui/icons-material/StopCircleOutlined';
-import VolumeUpOutlinedIcon from '@mui/icons-material/VolumeUpOutlined';
-import ThumbDownOutlinedIcon from '@mui/icons-material/ThumbDownOutlined';
-import ThumbUpOutlinedIcon from '@mui/icons-material/ThumbUpOutlined';
-import LinkOutlinedIcon from '@mui/icons-material/LinkOutlined';
-import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
+import { TurnInProgress } from './turnState';
+import { CheckIcon } from './StartupPrimitives';
 import type { Annotation, MessageProps } from '../types';
 import {
   canonicalHttpUrlKey,
   parseHttpUrl,
-  sanitizeAndParse,
+  sanitizeAndParseToFragment,
   sanitizeEnhancedHtml,
   splitStreamingMarkdown,
 } from '../utils/helpers';
 import { ASSISTANT_NAME } from '../config/brand';
-import { CHAT_CONTENT_MAX_WIDTH } from '../config/layout';
 import { loadLazyModule } from '../services/lazyImport';
 const SupportResponseDetails = lazy(() => loadLazyModule(async () => {
-  const module = await import('./SupportResponseDetails');
-  return { default: module.SupportResponseDetails };
+  const [module, { MuiThemeBridge }] = await Promise.all([
+    import('./SupportResponseDetails'),
+    import('./MuiThemeBridge'),
+  ]);
+  const Wrapped = (props: React.ComponentProps<typeof module.SupportResponseDetails>) => (
+    <MuiThemeBridge>
+      <module.SupportResponseDetails {...props} />
+    </MuiThemeBridge>
+  );
+  return { default: Wrapped };
+}));
+const MessageOverlays = lazy(() => loadLazyModule(async () => {
+  const module = await import('./MessageOverlays');
+  return { default: module.MessageOverlays };
 }));
 import { reportClientEvent, reportSourceOpened, type SourceKind } from '../services/telemetry';
+
+const MsgIcon = ({ path, testId }: { path: string; testId: string }) => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" data-testid={testId}>
+    <path d={path} />
+  </svg>
+);
+const COPY_PATH = 'M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2m0 16H8V7h11z';
+const REFRESH_PATH = 'M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z';
+const MORE_HORIZ_PATH = 'M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2';
+const CLOSE_PATH = 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z';
+const LINK_PATH = 'M17 7h-4v2h4c1.65 0 3 1.35 3 3s-1.35 3-3 3h-4v2h4c2.76 0 5-2.24 5-5s-2.24-5-5-5m-6 8H7c-1.65 0-3-1.35-3-3s1.35-3 3-3h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4zm-3-4h8v2H8z';
+const EDIT_PATH = 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34a.9959.9959 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z';
+const STOP_CIRCLE_PATH = 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2m0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8m4-4H8V8h8z';
+const VOLUME_UP_PATH = 'M3 9v6h4l5 5V4L7 9zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02M14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77';
+const THUMB_UP_PATH = 'M9 21h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.58 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2M9 9l4.34-4.34L12 10h9v2l-3 7H9zM1 9h4v12H1z';
+const THUMB_DOWN_PATH = 'M15 3H6c-.83 0-1.54.5-1.84 1.22l-3.02 7.05c-.09.23-.14.47-.14.73v2c0 1.1.9 2 2 2h6.31l-.95 4.57-.03.32c0 .41.17.79.44 1.06L9.83 23l6.59-6.59c.36-.36.58-.86.58-1.41V5c0-1.1-.9-2-2-2m0 12-4.34 4.34L12 14H3v-2l3-7h9zm4-12h4v12h-4z';
 
 const citationLabel = (annotation: Annotation): string => {
   switch (annotation.type) {
@@ -116,55 +118,38 @@ type MessageComponentProps = MessageProps & {
   onCopyPermalink?: (messageId: string) => Promise<void> | void;
 };
 
-const INLINE_CITATION_SX = {
-  '& .wf-inline-citation': {
-    appearance: 'none',
-    border: 0,
-    borderRadius: '999px',
-    m: '0 1px',
-    px: '4px',
-    py: '1px',
-    minWidth: '1.65em',
-    font: 'inherit',
-    fontSize: '1em',
-    fontWeight: 700,
-    lineHeight: 1.35,
-    verticalAlign: 'baseline',
-    color: 'primary.main',
-    bgcolor: 'action.hover',
-    cursor: 'pointer',
-    transition: 'background-color 120ms ease, box-shadow 120ms ease',
-    '&:hover': { bgcolor: 'action.selected' },
-    '&:focus-visible': {
-      outline: '2px solid',
-      outlineColor: 'primary.main',
-      outlineOffset: '2px',
-    },
-  },
-} as const;
-
 const MAX_EDIT_BYTES = 4096;
 const editEncoder = new TextEncoder();
+
+// Only the individual action needs to disappear during a turn. Leave the
+// formatted answer, sources, focus state and other controls mounted.
+function IdleAction({ children }: { children: React.ReactElement }) {
+  return use(TurnInProgress) ? null : children;
+}
 
 /**
  * Adds controlled code actions, keyboard-operable answer images, and citation
  * navigation after sanitization. The assistant cannot forge these controls:
- * sanitizeAndParse removes buttons and data attributes before this runs.
+ * sanitizeAndParseToFragment removes buttons and data attributes before this runs.
  *
- * Returns the parsed template itself, not a string: prepareAnswerContent lifts
- * the Sources footer out of that same parse, so the pipeline serializes once at
- * its end instead of once per stage. Empty input (or no DOM) returns the string
- * untouched, and prepareAnswerContent passes a string through unmodified.
+ * Operates directly on the sanitized DocumentFragment so the pipeline never
+ * serializes and re-parses an intermediate HTML string before prepareAnswerContent.
  */
-const enhanceRichContent = (
-  html: string,
-  interactiveCitations = true,
-): HTMLTemplateElement | string => {
-  if (!html || typeof document === 'undefined') return html;
-  const template = document.createElement('template');
-  template.innerHTML = html;
+interface EnhancedRichContent {
+  content: DocumentFragment | string;
+  /** True when app-generated controls (code toolbar, image button, citation button) were injected. */
+  mutated: boolean;
+}
 
-  for (const pre of template.content.querySelectorAll('pre')) {
+const enhanceRichContent = (
+  sanitized: DocumentFragment | string,
+  interactiveCitations = true,
+): EnhancedRichContent => {
+  if (typeof sanitized === 'string') return { content: sanitized, mutated: false };
+  let mutated = false;
+
+  for (const pre of sanitized.querySelectorAll('pre')) {
+    mutated = true;
     const wrapper = document.createElement('div');
     wrapper.className = 'wf-code-block';
     const toolbar = document.createElement('div');
@@ -194,7 +179,8 @@ const enhanceRichContent = (
     wrapper.append(toolbar, pre);
   }
 
-  for (const image of template.content.querySelectorAll('img')) {
+  for (const image of sanitized.querySelectorAll('img')) {
+    mutated = true;
     image.classList.add('wf-answer-image');
     image.tabIndex = 0;
     image.setAttribute('role', 'button');
@@ -202,9 +188,10 @@ const enhanceRichContent = (
   }
 
   if (interactiveCitations) {
-    for (const marker of template.content.querySelectorAll('sup')) {
+    for (const marker of sanitized.querySelectorAll('sup')) {
       const match = /^\[(\d+)\]$/.exec(marker.textContent?.trim() ?? '');
       if (!match) continue;
+      mutated = true;
       const index = Number(match[1]);
       const button = document.createElement('button');
       button.type = 'button';
@@ -217,13 +204,33 @@ const enhanceRichContent = (
     }
   }
 
-  return template;
+  return { content: sanitized, mutated };
 };
 
 interface RenderedAnswerContent {
   html: string;
   citations: Annotation[];
 }
+
+const MAX_RENDER_CACHE_ENTRIES = 200;
+const renderedAnswerCache = new Map<string, RenderedAnswerContent>();
+
+const getCachedRenderedAnswer = (key: string): RenderedAnswerContent | undefined => {
+  const cached = renderedAnswerCache.get(key);
+  if (!cached) return undefined;
+  renderedAnswerCache.delete(key);
+  renderedAnswerCache.set(key, cached);
+  return cached;
+};
+
+const setCachedRenderedAnswer = (key: string, value: RenderedAnswerContent): void => {
+  if (renderedAnswerCache.has(key)) renderedAnswerCache.delete(key);
+  else if (renderedAnswerCache.size >= MAX_RENDER_CACHE_ENTRIES) {
+    const oldest = renderedAnswerCache.keys().next().value;
+    if (oldest !== undefined) renderedAnswerCache.delete(oldest);
+  }
+  renderedAnswerCache.set(key, value);
+};
 
 const isAuthoredSourcesLabel = (element: Element): boolean => {
   if (!/^(?:H[1-6]|P)$/.test(element.tagName)) return false;
@@ -250,16 +257,16 @@ const appendSafeLinkCitations = (root: ParentNode, citations: Annotation[]): voi
  * section. When structured citations exist, fold that trailing section into
  * the same panel instead of displaying two source lists.
  *
- * Takes the enhanced <template> from enhanceRichContent and serializes it once,
- * at the return. A string input is an unenhanced pass-through (empty content,
- * or no DOM to parse into) and carries no citations.
+ * Takes the enhanced DocumentFragment from enhanceRichContent and serializes it
+ * once at the return. A string input is an unenhanced pass-through (empty
+ * content, or no DOM to parse into) and carries no citations.
  */
 const prepareAnswerContent = (
-  enhanced: HTMLTemplateElement | string,
-  structuredAnnotations: readonly Annotation[] = [],
+  enhanced: DocumentFragment | string,
+  hasStructuredAnnotations = false,
 ): RenderedAnswerContent => {
   if (typeof enhanced === 'string') return { html: enhanced, citations: [] };
-  const footer = enhanced.content.lastElementChild;
+  const footer = enhanced.lastElementChild;
   const label = footer?.querySelector(':scope > small:first-child')?.textContent?.trim().toLowerCase();
   const citations: Annotation[] = [];
 
@@ -270,7 +277,7 @@ const prepareAnswerContent = (
     if (separator?.tagName === 'HR') separator.remove();
   }
 
-  const topLevelElements = [...enhanced.content.children];
+  const topLevelElements = [...enhanced.children];
   const authoredSources = [...topLevelElements].reverse().find(isAuthoredSourcesLabel);
   if (authoredSources) {
     const authoredTail = topLevelElements.slice(topLevelElements.indexOf(authoredSources));
@@ -293,25 +300,28 @@ const prepareAnswerContent = (
     if (isTrailingSourceList) {
       authoredTail.forEach(element => appendSafeLinkCitations(element, citations));
     }
-    if (isTrailingSourceList && (citations.length > 0 || structuredAnnotations.length > 0)) {
+    if (isTrailingSourceList && (citations.length > 0 || hasStructuredAnnotations)) {
       const precedingSeparator = authoredSources.previousElementSibling;
       authoredTail.forEach(element => element.remove());
       if (precedingSeparator?.tagName === 'HR') precedingSeparator.remove();
     }
   }
 
-  // The single serialization of the shared enhancement parse.
-  return { html: enhanced.innerHTML, citations };
+  // Serialize once from the enhanced fragment.
+  const serializer = document.createElement('div');
+  serializer.appendChild(enhanced);
+  return { html: serializer.innerHTML, citations };
+};
+
+const CODE_FILE_EXTENSIONS: Record<string, string> = {
+  bash: 'sh', css: 'css', html: 'html', javascript: 'js', js: 'js', json: 'json',
+  powershell: 'ps1', ps1: 'ps1', python: 'py', sql: 'sql', ts: 'ts', typescript: 'ts',
+  xml: 'xml', yaml: 'yml', yml: 'yml',
 };
 
 const codeFilename = (code: HTMLElement): string => {
   const language = code.className.match(/(?:^|\s)language-([^\s]+)/)?.[1]?.toLowerCase();
-  const extensions: Record<string, string> = {
-    bash: 'sh', css: 'css', html: 'html', javascript: 'js', js: 'js', json: 'json',
-    powershell: 'ps1', ps1: 'ps1', python: 'py', sql: 'sql', ts: 'ts', typescript: 'ts',
-    xml: 'xml', yaml: 'yml', yml: 'yml',
-  };
-  return `windowsforum-snippet.${extensions[language ?? ''] ?? 'txt'}`;
+  return `windowsforum-snippet.${CODE_FILE_EXTENSIONS[language ?? ''] ?? 'txt'}`;
 };
 
 const downloadText = (text: string, filename: string): void => {
@@ -353,21 +363,15 @@ const SourcesList = ({
   const hiddenCount = annotations.length - COLLAPSED_SOURCE_COUNT;
 
   return (
-    <Box
-      component="section"
+    <section
       aria-label="Sources"
       className="message-file-sources"
-      sx={{ mt: 1.25, pt: 1, borderTop: '1px solid', borderColor: 'divider' }}
     >
-      <Stack direction="row" spacing={0.75} sx={{ alignItems: 'baseline', mb: 0.5 }}>
-        <Typography component="h3" sx={{ m: 0, fontSize: 12, fontWeight: 700, color: 'text.secondary' }}>
-          Sources
-        </Typography>
-        <Typography component="span" sx={{ fontSize: 11, color: 'text.disabled' }}>
-          {annotations.length}
-        </Typography>
-      </Stack>
-      <Box id={listId} component="ol" sx={{ m: 0, pl: 2.5, display: 'grid', gap: 0.25 }}>
+      <div className="wf-sources-header">
+        <h3 className="wf-sources-title">Sources</h3>
+        <span className="wf-sources-count">{annotations.length}</span>
+      </div>
+      <ol id={listId} className="wf-sources-list">
         {annotations.map((annotation, index) => {
           // Only validated http(s) URLs become links; everything else is text.
           const safeUrl = annotation.type === 'url_citation' ? parseHttpUrl(annotation.url) : null;
@@ -378,78 +382,121 @@ const SourcesList = ({
           const highlighted = highlightedIndex === index + 1;
           const collapsed = !expanded && index >= COLLAPSED_SOURCE_COUNT;
           return (
-            <Box
+            <li
               key={citationReactKey(annotation, index)}
-              component="li"
+              className="wf-source-row"
+              style={collapsed ? { display: 'none' } : undefined}
               tabIndex={-1}
               aria-label={`Source ${index + 1}: ${label}`}
               data-source-row-index={index + 1}
               data-source-highlighted={highlighted ? 'true' : undefined}
               data-source-collapsed={collapsed ? 'true' : undefined}
-              sx={{
-                display: collapsed ? 'none' : 'list-item',
-                py: 0.35,
-                pl: 0.25,
-                pr: 0.75,
-                borderRadius: 1,
-                scrollMarginBlock: '20vh',
-                bgcolor: highlighted ? 'action.selected' : 'transparent',
-                boxShadow: highlighted ? 'inset 3px 0 0' : 'none',
-                color: highlighted ? 'primary.main' : 'inherit',
-                transition: 'background-color 160ms ease, box-shadow 160ms ease',
-                outline: 'none',
-                '&:focus-visible': {
-                  outline: '2px solid',
-                  outlineColor: 'primary.main',
-                  outlineOffset: '2px',
-                },
-              }}
             >
-              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 0.75, minWidth: 0 }}>
+              <div className="wf-source-row-inner">
                 {safeUrl ? (
-                  <Box
-                    component="a"
+                  <a
+                    className="wf-source-link"
                     href={safeUrl.href}
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label={label}
                     onClick={() => reportSourceOpened(sourceKind(annotation), index + 1, eventId)}
-                    sx={{ minWidth: 0, overflowWrap: 'anywhere', fontSize: 12, lineHeight: 1.35 }}
                   >
                     {label}
-                  </Box>
+                  </a>
                 ) : (
-                  <Typography component="span" sx={{ minWidth: 0, overflowWrap: 'anywhere', fontSize: 12, lineHeight: 1.35 }}>
-                    {label}
-                  </Typography>
+                  <span className="wf-source-link">{label}</span>
                 )}
                 {showMeta && (
-                  <Typography component="span" sx={{ fontSize: 10.5, lineHeight: 1.35, color: 'text.secondary' }}>
-                    {meta}
-                  </Typography>
+                  <span className="wf-source-meta">{meta}</span>
                 )}
-              </Box>
-            </Box>
+              </div>
+            </li>
           );
         })}
-      </Box>
+      </ol>
       {hiddenCount > 0 && (
-        <Button
-          className="wf-source-toggle"
+        <button
+          className="wf-btn wf-btn-sm wf-source-toggle"
           type="button"
-          size="small"
-          variant="text"
           aria-controls={listId}
           aria-expanded={expanded}
           onClick={onToggle}
-          sx={{ mt: 0.4, px: 0.5, minWidth: 0, fontSize: 11.5, textTransform: 'none' }}
         >
           {expanded ? 'Show fewer sources' : `Show ${hiddenCount} more ${hiddenCount === 1 ? 'source' : 'sources'}`}
-        </Button>
+        </button>
       )}
-    </Box>
+    </section>
   );
 };
+
+// The input has already passed the streaming fence and partial-token checks.
+// Only split simple single-line paragraphs and ATX headings. Keep everything
+// from the first list, table, fence, link, raw tag or citation together so
+// later text can still affect numbering, reference links and block structure.
+function partitionPrefix(closed: string) {
+  const blocks: string[] = [];
+  let start = 0;
+  const boundaries = /\n[ \t]*\n+/g;
+  // Bound the number of wrappers even for a response made of tiny lines.
+  while (start < closed.length && blocks.length < 128) {
+    const boundary = boundaries.exec(closed);
+    const block = closed.slice(start, boundary?.index ?? closed.length).replace(/\n$/, '');
+    if (!/^(?:\p{L}|#{1,6}[ \t])/u.test(block) || /[\n\r<[(@]|(?:https?|ftp):|www\.|\bsources\b/i.test(block)) break;
+    blocks.push(block);
+    start = boundary ? boundaries.lastIndex : closed.length;
+  }
+  return { blocks, rest: closed.slice(start) };
+}
+
+const StreamingBlock = memo(function StreamingBlock({ source }: { source: string }) {
+  const enhanced = enhanceRichContent(sanitizeAndParseToFragment(source), false);
+  const prepared = prepareAnswerContent(enhanced.content);
+  const html = enhanced.mutated ? sanitizeEnhancedHtml(prepared.html) : prepared.html;
+  return <div className="wf-stream-block" dangerouslySetInnerHTML={{ __html: html }} />;
+});
+
+function StreamTail({ text }: { text: string }) {
+  return (
+    <span className="wf-streaming-plain">
+      {text}
+      <span className="streaming-cursor" aria-hidden="true" />
+    </span>
+  );
+}
+
+function RevisableBlocks({ closed, trailing }: { closed: string; trailing: string }) {
+  const [formatted, setFormatted] = useState(closed);
+  const latest = useRef(closed);
+  const pending = formatted !== closed;
+  useEffect(() => { latest.current = closed; }, [closed]);
+  // Coalesce expensive full-prefix parses. A continuously arriving stream
+  // cannot postpone the timer. New text is always shown immediately as text.
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(() => setFormatted(latest.current), 120);
+    return () => window.clearTimeout(timer);
+  }, [formatted, pending]);
+  const visible = closed.startsWith(formatted) ? formatted : closed;
+  const extra = closed.slice(visible.length);
+  return (
+    <>
+      <StreamingBlock source={visible} />
+      <StreamTail text={extra ? extra + '\n' + trailing : trailing} />
+    </>
+  );
+}
+
+function StreamingMarkdown({ content }: { content: string }) {
+  const { closed, trailing } = splitStreamingMarkdown(content);
+  const { blocks, rest } = useMemo(() => partitionPrefix(closed), [closed]);
+  return (
+    <>
+      {blocks.map((source, index) => <StreamingBlock key={index} source={source} />)}
+      {rest ? <RevisableBlocks closed={rest} trailing={trailing} /> : <StreamTail text={trailing} />}
+    </>
+  );
+}
 
 /**
  * Message Component — WindowsForum "Ask the AI" bubble layout.
@@ -471,7 +518,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
   showSupportDetails = true,
   onSupportOutcome,
   isStreaming,
-  isBusy = false,
+  isBusy: readOnly = false,
   isSpeaking = false,
   onSpeak,
   onStopSpeaking,
@@ -492,31 +539,69 @@ export const Message = memo<MessageComponentProps>(({ msg,
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [highlightedSourceIndex, setHighlightedSourceIndex] = useState<number | null>(null);
   const [actionsMenuAnchor, setActionsMenuAnchor] = useState<HTMLElement | null>(null);
+  // React's use(context) subscribes only while the edit menu or support
+  // controls need it. Copy-only triggers stay usable during an answer.
+  const needsBusyState = (isUser && (!onCopyPermalink || actionsMenuAnchor !== null))
+    || (showSupportDetails && !!msg.details);
+  const isBusy = readOnly || (needsBusyState && use(TurnInProgress));
   const sourcesListId = useId();
   const actionsMenuId = useId();
   const articleRef = useRef<HTMLElement | null>(null);
   const actionsButtonRef = useRef<HTMLButtonElement | null>(null);
-  const editInputRef = useRef<HTMLInputElement | null>(null);
+  const editInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const editFieldId = useId();
+  const editHelpId = useId();
+  const [overlaysMounted, setOverlaysMounted] = useState(false);
+  const actionsMenuWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!actionsMenuAnchor) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (actionsMenuWrapRef.current && !actionsMenuWrapRef.current.contains(event.target as Node)) {
+        setActionsMenuAnchor(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setActionsMenuAnchor(null);
+        actionsButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [actionsMenuAnchor]);
   const pendingSourceFocusRef = useRef<number | null>(null);
   const sourceHighlightResetRef = useRef<number | null>(null);
 
+  const hasStructuredAnnotations = Boolean(msg.annotations?.length);
   const renderedAnswer = useMemo(
     () => {
       if (isStreaming) return { html: '', citations: [] };
+      const cacheKey = `${isUser ? 'u' : 'a'}:${hasStructuredAnnotations ? '1' : '0'}:${msg.rawContent}`;
+      const cached = getCachedRenderedAnswer(cacheKey);
+      if (cached) return cached;
       // Citation extraction is an assistant-output feature (see
       // sanitizeAndParse): user text keeps plain links, no [n] markers, and no
       // Sources footer to fold.
-      const sanitized = sanitizeAndParse(msg.rawContent, { extractCitations: !isUser });
-      const prepared = prepareAnswerContent(
-        enhanceRichContent(sanitized, !isUser),
-        msg.annotations,
-      );
-      // The enhancement pipeline re-serialized sanitized markup through a live
-      // <template> and added app controls; sanitize once more so nothing that
-      // slipped in during that round trip reaches dangerouslySetInnerHTML.
-      return { html: sanitizeEnhancedHtml(prepared.html), citations: prepared.citations };
+      const sanitized = sanitizeAndParseToFragment(msg.rawContent, { extractCitations: !isUser });
+      const enhanced = enhanceRichContent(sanitized, !isUser);
+      const prepared = prepareAnswerContent(enhanced.content, hasStructuredAnnotations);
+      // When enhanceRichContent injected app controls (code toolbars, image
+      // buttons, citation buttons), sanitize once more so nothing that slipped
+      // in during DOM mutation reaches dangerouslySetInnerHTML. Unmutated
+      // fragments are already strict subsets of DOMPurify output.
+      const result = {
+        html: enhanced.mutated ? sanitizeEnhancedHtml(prepared.html) : prepared.html,
+        citations: prepared.citations,
+      };
+      setCachedRenderedAnswer(cacheKey, result);
+      return result;
     },
-    [msg.rawContent, msg.annotations, isStreaming, isUser]
+    [msg.rawContent, hasStructuredAnnotations, isStreaming, isUser]
   );
   const renderedContent = renderedAnswer.html;
 
@@ -550,24 +635,6 @@ export const Message = memo<MessageComponentProps>(({ msg,
 
     return merged;
   }, [isStreaming, msg.annotations, renderedAnswer.citations]);
-
-  // While streaming, format the part of the answer that is structurally
-  // complete and leave the unfinished tail as plain text. Splitting is a cheap
-  // line scan; the parse below is keyed on the prefix, which only changes when
-  // a block closes, so it does not run on every animation frame.
-  const streamingSplit = useMemo(
-    () => (isStreaming ? splitStreamingMarkdown(msg.rawContent) : null),
-    [msg.rawContent, isStreaming]
-  );
-  const streamingClosed = streamingSplit?.closed ?? '';
-  const renderedStreamingPrefix = useMemo(
-    () => (streamingClosed
-      ? sanitizeEnhancedHtml(
-        prepareAnswerContent(enhanceRichContent(sanitizeAndParse(streamingClosed), false)).html,
-      )
-      : ''),
-    [streamingClosed]
-  );
 
   const copyResetRef = useRef<number | null>(null);
   useEffect(() => () => {
@@ -683,7 +750,10 @@ export const Message = memo<MessageComponentProps>(({ msg,
     }
 
     const image = target.closest<HTMLImageElement>('img.wf-answer-image');
-    if (image) setSelectedImage({ src: image.currentSrc || image.src, alt: image.alt || 'Answer image' });
+    if (image) {
+      setOverlaysMounted(true);
+      setSelectedImage({ src: image.currentSrc || image.src, alt: image.alt || 'Answer image' });
+    }
   }, [focusSource, msg.turnId]);
 
   const handleRichContentKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
@@ -691,6 +761,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
     const target = event.target;
     if (!(target instanceof HTMLImageElement) || !target.classList.contains('wf-answer-image')) return;
     event.preventDefault();
+    setOverlaysMounted(true);
     setSelectedImage({ src: target.currentSrc || target.src, alt: target.alt || 'Answer image' });
   }, []);
 
@@ -742,198 +813,188 @@ export const Message = memo<MessageComponentProps>(({ msg,
   const contentBlock = isThinking ? (
     <TypingIndicator />
   ) : isStreaming ? (
-    <Box
+    <div
       className="message-content"
       onClick={handleRichContentClick}
       onKeyDown={handleRichContentKeyDown}
-      sx={INLINE_CITATION_SX}
     >
-      {renderedStreamingPrefix && (
-        <Box dangerouslySetInnerHTML={{ __html: renderedStreamingPrefix }} />
-      )}
-      {/* The unfinished tail stays a React text child, so it is escaped by
-          React and never reaches the Markdown parser. */}
-      <Box component="span" className="wf-streaming-plain">
-        {streamingSplit?.trailing ?? ''}
-        <Box component="span" className="streaming-cursor" aria-hidden="true" />
-      </Box>
-    </Box>
+      <StreamingMarkdown key={msg.id} content={msg.rawContent} />
+    </div>
   ) : (
-    <Box
+    <div
       className="message-content"
       onClick={handleRichContentClick}
       onKeyDown={handleRichContentKeyDown}
-      sx={INLINE_CITATION_SX}
       dangerouslySetInnerHTML={{ __html: renderedContent }}
     />
   );
 
   const actions = !isStreaming && !isEditing && (
-    <>
-      <Stack
-        className="message-actions"
-        direction="row"
-        spacing={0.25}
-        sx={{
-          mt: 0.75,
-          color: 'text.secondary',
-        }}
-      >
-        <Tooltip title={copyStatus === 'copied' ? 'Copied!' : copyStatus === 'failed' ? 'Copy failed' : 'Copy'}>
-          <IconButton size="small" onClick={() => { void handleCopy(); }} aria-label="Copy message content">
-            {copyStatus === 'copied' ? <CheckIcon fontSize="small" /> : <ContentCopyIcon fontSize="small" />}
-          </IconButton>
-        </Tooltip>
+    <div className="message-actions">
+      <Tooltip title={copyStatus === 'copied' ? 'Copied!' : copyStatus === 'failed' ? 'Copy failed' : 'Copy'}>
+        <button type="button" className="wf-icon-btn" onClick={() => { void handleCopy(); }} aria-label="Copy message content">
+          {copyStatus === 'copied' ? <CheckIcon size={18} /> : <MsgIcon path={COPY_PATH} testId="ContentCopyIcon" />}
+        </button>
+      </Tooltip>
 
-        {isUser && msg.status === 'failed' && !isBusy && (
+      {isUser && msg.status === 'failed' && !isBusy && (
+        <IdleAction>
           <Tooltip title="Retry">
-            <IconButton size="small" onClick={() => onRetry(msg.id)} aria-label="Retry message">
-              <RefreshIcon fontSize="small" />
-            </IconButton>
+            <button type="button" className="wf-icon-btn" onClick={() => onRetry(msg.id)} aria-label="Retry message">
+              <MsgIcon path={REFRESH_PATH} testId="RefreshIcon" />
+            </button>
           </Tooltip>
-        )}
+        </IdleAction>
+      )}
 
-        {!isUser && (isLastMessage || canBranch) && !isBusy && (
+      {!isUser && (isLastMessage || canBranch) && !isBusy && (
+        <IdleAction>
           <Tooltip title="Regenerate">
-            <IconButton size="small" onClick={() => onRegenerate(msg.id)} aria-label="Regenerate response">
-              <RefreshIcon fontSize="small" />
-            </IconButton>
+            <button type="button" className="wf-icon-btn" onClick={() => onRegenerate(msg.id)} aria-label="Regenerate response">
+              <MsgIcon path={REFRESH_PATH} testId="RefreshIcon" />
+            </button>
           </Tooltip>
-        )}
+        </IdleAction>
+      )}
 
-        {(onCopyPermalink
-          || (isUser && (isLastUserMessage || canBranch) && !isBusy)
-          || (!isUser && Boolean(onSpeak))
-          || (!isUser && Boolean(msg.responseId && msg.turnId && onFeedback))) && (
+      {(onCopyPermalink
+        || (isUser && (isLastUserMessage || canBranch) && !isBusy)
+        || (!isUser && Boolean(onSpeak))
+        || (!isUser && Boolean(msg.responseId && msg.turnId && onFeedback))) && (
+        <div ref={actionsMenuWrapRef} className="wf-msg-menu-wrap">
           <Tooltip title="Message actions">
-            <IconButton
+            <button
               ref={actionsButtonRef}
-              size="small"
+              type="button"
+              className="wf-icon-btn"
               aria-label="Message actions"
               aria-haspopup="menu"
               aria-controls={actionsMenuAnchor ? actionsMenuId : undefined}
               aria-expanded={actionsMenuAnchor ? 'true' : undefined}
-              onClick={(event) => setActionsMenuAnchor(event.currentTarget)}
+              onClick={(event) => {
+                const target = event.currentTarget;
+                setActionsMenuAnchor(current => current ? null : target);
+              }}
             >
-              <MoreHorizIcon fontSize="small" />
-            </IconButton>
+              <MsgIcon path={MORE_HORIZ_PATH} testId="MoreHorizIcon" />
+            </button>
           </Tooltip>
-        )}
-      </Stack>
-
-      <Menu
-        id={actionsMenuId}
-        anchorEl={actionsMenuAnchor}
-        open={Boolean(actionsMenuAnchor)}
-        onClose={() => setActionsMenuAnchor(null)}
-        container={() => document.getElementById('wf-chat-window')}
-        slotProps={{
-          list: { 'aria-label': 'Message actions' },
-          transition: { onExited: () => { if (isEditing) editInputRef.current?.focus(); } },
-        }}
-      >
-        {onCopyPermalink && (
-          <MenuItem onClick={() => { void handleCopyPermalink(); }}>
-            <ListItemIcon><LinkOutlinedIcon fontSize="small" /></ListItemIcon>
-            <ListItemText>Copy link to this message</ListItemText>
-          </MenuItem>
-        )}
-        {isUser && (isLastUserMessage || canBranch) && !isBusy && (
-          <MenuItem onClick={() => { setActionsMenuAnchor(null); handleEdit(); }}>
-            <ListItemIcon><EditIcon fontSize="small" /></ListItemIcon>
-            <ListItemText>Edit message</ListItemText>
-          </MenuItem>
-        )}
-        {!isUser && onSpeak && (
-          <MenuItem
-            onClick={() => {
-              setActionsMenuAnchor(null);
-              if (isSpeaking) onStopSpeaking?.();
-              else void onSpeak(msg.id, msg.rawContent);
-            }}
-          >
-            <ListItemIcon>
-              {isSpeaking ? <StopCircleOutlinedIcon fontSize="small" /> : <VolumeUpOutlinedIcon fontSize="small" />}
-            </ListItemIcon>
-            <ListItemText>{isSpeaking ? 'Stop reading aloud' : 'Read aloud'}</ListItemText>
-          </MenuItem>
-        )}
-        {!isUser && msg.responseId && msg.turnId && onFeedback && (
-          <MenuItem
-            role="menuitemradio"
-            aria-checked={feedback === 'up'}
-            disabled={feedbackPending}
-            selected={feedback === 'up'}
-            onClick={() => {
-              setActionsMenuAnchor(null);
-              void onFeedback(msg.id, 'up');
-            }}
-          >
-            <ListItemIcon><ThumbUpOutlinedIcon fontSize="small" /></ListItemIcon>
-            <ListItemText>Helpful</ListItemText>
-          </MenuItem>
-        )}
-        {!isUser && msg.responseId && msg.turnId && onFeedback && (
-          <MenuItem
-            role="menuitemradio"
-            aria-checked={feedback === 'down'}
-            disabled={feedbackPending}
-            selected={feedback === 'down'}
-            onClick={() => {
-              setActionsMenuAnchor(null);
-              setFeedbackDialogOpen(true);
-            }}
-          >
-            <ListItemIcon><ThumbDownOutlinedIcon fontSize="small" /></ListItemIcon>
-            <ListItemText>Not helpful</ListItemText>
-          </MenuItem>
-        )}
-      </Menu>
-    </>
+          {actionsMenuAnchor && (
+            <div id={actionsMenuId} role="menu" aria-label="Message actions" className="wf-msg-menu">
+              {onCopyPermalink && (
+                <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={() => { void handleCopyPermalink(); }}>
+                  <MsgIcon path={LINK_PATH} testId="LinkOutlinedIcon" />
+                  <span>Copy link to this message</span>
+                </button>
+              )}
+              {isUser && (isLastUserMessage || canBranch) && !isBusy && (
+                <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={() => { setActionsMenuAnchor(null); handleEdit(); }}>
+                  <MsgIcon path={EDIT_PATH} testId="EditIcon" />
+                  <span>Edit message</span>
+                </button>
+              )}
+              {!isUser && onSpeak && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="wf-msg-menu-item"
+                  onClick={() => {
+                    setActionsMenuAnchor(null);
+                    if (isSpeaking) onStopSpeaking?.();
+                    else void onSpeak(msg.id, msg.rawContent);
+                  }}
+                >
+                  {isSpeaking
+                    ? <MsgIcon path={STOP_CIRCLE_PATH} testId="StopCircleOutlinedIcon" />
+                    : <MsgIcon path={VOLUME_UP_PATH} testId="VolumeUpOutlinedIcon" />}
+                  <span>{isSpeaking ? 'Stop reading aloud' : 'Read aloud'}</span>
+                </button>
+              )}
+              {!isUser && msg.responseId && msg.turnId && onFeedback && (
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={feedback === 'up'}
+                  disabled={feedbackPending}
+                  className="wf-msg-menu-item"
+                  onClick={() => {
+                    setActionsMenuAnchor(null);
+                    void onFeedback(msg.id, 'up');
+                  }}
+                >
+                  <MsgIcon path={THUMB_UP_PATH} testId="ThumbUpOutlinedIcon" />
+                  <span>Helpful</span>
+                </button>
+              )}
+              {!isUser && msg.responseId && msg.turnId && onFeedback && (
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={feedback === 'down'}
+                  disabled={feedbackPending}
+                  className="wf-msg-menu-item"
+                  onClick={() => {
+                    setActionsMenuAnchor(null);
+                    setOverlaysMounted(true);
+                    setFeedbackDialogOpen(true);
+                  }}
+                >
+                  <MsgIcon path={THUMB_DOWN_PATH} testId="ThumbDownOutlinedIcon" />
+                  <span>Not helpful</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 
   const editor = (
-    <Stack spacing={1} sx={{ width: '100%' }}>
-      <TextField
-        inputRef={editInputRef}
+    <div className="wf-msg-editor">
+      <label className="wf-sr-only" htmlFor={editFieldId}>Edit message</label>
+      <textarea
+        id={editFieldId}
+        ref={editInputRef}
+        className={editError ? 'wf-msg-editor-input is-error' : 'wf-msg-editor-input'}
         value={editText}
         onChange={(e) => setEditText(e.target.value)}
-        multiline
-        fullWidth
         autoFocus
-        variant="outlined"
-        size="small"
-        label="Edit message"
-        error={Boolean(editError)}
-        helperText={editError || `${editEncoder.encode(editText).byteLength} / ${MAX_EDIT_BYTES} bytes`}
+        rows={3}
+        aria-invalid={Boolean(editError) || undefined}
+        aria-describedby={editHelpId}
         onKeyDown={(event) => {
           if (event.key === 'Escape') closeEditorAndRestoreFocus();
           if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) handleEdit();
         }}
       />
-      <Stack direction="row" spacing={1}>
-        <Button size="small" variant="contained" onClick={handleEdit} startIcon={<CheckIcon />}>
+      <div id={editHelpId} className={editError ? 'wf-msg-editor-help is-error' : 'wf-msg-editor-help'}>
+        {editError || `${editEncoder.encode(editText).byteLength} / ${MAX_EDIT_BYTES} bytes`}
+      </div>
+      <div className="wf-msg-editor-actions">
+        <button type="button" className="wf-btn wf-btn-contained wf-btn-sm" onClick={handleEdit}>
+          <CheckIcon size={16} />
           Save
-        </Button>
-        <Button size="small" onClick={closeEditorAndRestoreFocus} startIcon={<CloseIcon />}>
+        </button>
+        <button type="button" className="wf-btn wf-btn-sm" onClick={closeEditorAndRestoreFocus}>
+          <MsgIcon path={CLOSE_PATH} testId="CloseIcon" />
           Cancel
-        </Button>
-      </Stack>
-    </Stack>
+        </button>
+      </div>
+    </div>
   );
 
   return (
     <>
-    <Box
+    <article
       ref={articleRef}
       id={`wf-message-${msg.id}`}
-      component="article"
+      className="wf-msg-article"
       data-wf-message-editing={isEditing ? 'true' : undefined}
       tabIndex={-1}
       aria-label={`${isUser ? userName : ASSISTANT_NAME} message`}
-      sx={{ px: { xs: 1.5, sm: 2.5, md: 4 }, py: 1 }}
     >
-      <Box sx={{ maxWidth: CHAT_CONTENT_MAX_WIDTH, mx: 'auto' }}>
+      <div className="wf-msg-inner">
         {isUser ? (
           <UserCard msg={msg} userName={userName} userAvatar={userAvatar} editor={isEditing && editor} actions={actions}>
             {contentBlock}
@@ -954,77 +1015,28 @@ export const Message = memo<MessageComponentProps>(({ msg,
                 }}
               />
             )}
-            {showSupportDetails && msg.details && !isStreaming && <Suspense fallback={<Typography role="status" variant="caption">Loading evidence…</Typography>}><SupportResponseDetails details={msg.details} onOutcome={onSupportOutcome} disabled={isBusy} /></Suspense>}
+            {showSupportDetails && msg.details && !isStreaming && <Suspense fallback={<span role="status" className="wf-msg-time">Loading evidence…</span>}><SupportResponseDetails details={msg.details} onOutcome={onSupportOutcome} disabled={isBusy} /></Suspense>}
           </AssistantCard>
         )}
-      </Box>
-      <Box className="wf-sr-only" role="status" aria-live="polite">{actionAnnouncement}</Box>
-    </Box>
+      </div>
+      <div className="wf-sr-only" role="status" aria-live="polite">{actionAnnouncement}</div>
+    </article>
 
-    <Dialog
-      open={Boolean(selectedImage)}
-      onClose={() => setSelectedImage(null)}
-      aria-label="Answer image preview"
-      maxWidth="lg"
-      container={() => document.getElementById('wf-chat-window')}
-    >
-      <DialogContent sx={{ p: 1, bgcolor: 'background.default' }}>
-        {selectedImage && <img className="wf-image-preview" src={selectedImage.src} alt={selectedImage.alt} />}
-      </DialogContent>
-      <DialogActions>
-        {selectedImage && (
-          <Button component="a" href={selectedImage.src} target="_blank" rel="noopener noreferrer" startIcon={<OpenInNewIcon />}>
-            Open original
-          </Button>
-        )}
-        {selectedImage && (
-          <Button component="a" href={selectedImage.src} download startIcon={<DownloadIcon />}>
-            Download
-          </Button>
-        )}
-        <Button onClick={() => setSelectedImage(null)}>Close</Button>
-      </DialogActions>
-    </Dialog>
-
-    <Dialog
-      open={feedbackDialogOpen}
-      onClose={() => setFeedbackDialogOpen(false)}
-      aria-labelledby={`wf-feedback-title-${msg.id}`}
-      fullWidth
-      maxWidth="xs"
-      container={() => document.getElementById('wf-chat-window')}
-    >
-      <DialogTitle id={`wf-feedback-title-${msg.id}`}>What could be better?</DialogTitle>
-      <DialogContent>
-        <Typography sx={{ color: 'text.secondary', fontSize: 13, mb: 1.5 }}>
-          A short reason is optional. Do not include private information.
-        </Typography>
-        <TextField
-          autoFocus
-          fullWidth
-          multiline
-          minRows={3}
-          label="Reason (optional)"
-          value={feedbackReason}
-          onChange={(event) => setFeedbackReason(event.target.value.slice(0, 500))}
-          slotProps={{ htmlInput: { maxLength: 500 } }}
-          helperText={`${feedbackReason.length} / 500`}
+    {overlaysMounted && (
+      <Suspense fallback={null}>
+        <MessageOverlays
+          msgId={msg.id}
+          feedbackPending={feedbackPending}
+          onFeedback={onFeedback}
+          selectedImage={selectedImage}
+          onCloseImage={() => setSelectedImage(null)}
+          feedbackDialogOpen={feedbackDialogOpen}
+          onCloseFeedbackDialog={() => setFeedbackDialogOpen(false)}
+          feedbackReason={feedbackReason}
+          onChangeFeedbackReason={setFeedbackReason}
         />
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={() => setFeedbackDialogOpen(false)}>Cancel</Button>
-        <Button
-          variant="contained"
-          disabled={feedbackPending}
-          onClick={() => {
-            setFeedbackDialogOpen(false);
-            void onFeedback?.(msg.id, 'down', feedbackReason.trim() || undefined);
-          }}
-        >
-          Send feedback
-        </Button>
-      </DialogActions>
-    </Dialog>
+      </Suspense>
+    )}
     </>
   );
 });

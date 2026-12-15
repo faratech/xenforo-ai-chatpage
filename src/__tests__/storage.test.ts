@@ -7,6 +7,7 @@ import {
   loadStore,
   mergeStores,
   parseStore,
+  saveCurrentConversationId,
   saveStore,
   serializeStore,
   storageKeys,
@@ -838,5 +839,53 @@ describe('storage data-loss guards', () => {
     expect(Object.keys(persisted?.conversations ?? {})).toHaveLength(50);
     expect(persisted?.conversations.conv_00).toBeUndefined();
     expect(persisted?.conversations.conv_01).toBeUndefined();
+  });
+
+  it('reuses cached on-disk snapshot when unchanged and merges when another tab writes', () => {
+    const keys = storageKeys('42');
+    const store: ChatStoreV5 = {
+      ...emptyStore(),
+      conversations: { conv_a: conversation('conv_a', 1_000) },
+    };
+    saveStore('42', store, 'conv_a');
+
+    const parseSpy = vi.spyOn(JSON, 'parse');
+    // Disk is unchanged since our last save: saveStore should reuse its cached
+    // parsed snapshot instead of re-parsing the entire JSON envelope.
+    const nextStore: ChatStoreV5 = {
+      ...store,
+      conversations: {
+        ...store.conversations,
+        conv_a: { ...store.conversations.conv_a, draft: 'hello', draftUpdatedAt: 2_000 },
+      },
+    };
+    saveStore('42', nextStore, 'conv_a');
+    expect(parseSpy).not.toHaveBeenCalled();
+
+    // Simulate another tab modifying localStorage directly: cache must miss and merge.
+    const peerStore: ChatStoreV5 = {
+      ...emptyStore(),
+      conversations: { conv_b: conversation('conv_b', 3_000) },
+    };
+    storage.setItem(keys.store, serializeStore(peerStore));
+    const merged = saveStore('42', nextStore, 'conv_a');
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+    expect(merged.store.conversations.conv_a?.draft).toBe('hello');
+    expect(merged.store.conversations.conv_b?.id).toBe('conv_b');
+    parseSpy.mockRestore();
+  });
+
+  it('saveCurrentConversationId updates only the current pointer key', () => {
+    const keys = storageKeys('42');
+    const setItemSpy = vi.spyOn(storage, 'setItem');
+    expect(saveCurrentConversationId('42', 'conv_next')).toBe(true);
+    expect(storage.getItem(keys.current)).toBe('conv_next');
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+    expect(setItemSpy).toHaveBeenCalledWith(keys.current, 'conv_next');
+
+    // No-op when already equal.
+    expect(saveCurrentConversationId('42', 'conv_next')).toBe(true);
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+    setItemSpy.mockRestore();
   });
 });

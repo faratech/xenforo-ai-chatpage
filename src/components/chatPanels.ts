@@ -1,6 +1,7 @@
 // A single code boundary for navigation, menus and dialogs. The message
 // formatter loads separately so it cannot block the first interaction.
 export { ConversationSidebar } from './ConversationSidebar';
+export { MuiThemeBridge } from './MuiThemeBridge';
 export { default as Dialog } from '@mui/material/Dialog';
 export { default as DialogTitle } from '@mui/material/DialogTitle';
 export { default as DialogContent } from '@mui/material/DialogContent';

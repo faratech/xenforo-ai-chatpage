@@ -168,11 +168,21 @@ const statusRailColor = (status: SupportCaseStatus): string => {
   return 'primary.main';
 };
 
-const formatUpdatedAt = (timestamp: number): string => new Intl.DateTimeFormat(undefined, {
+const UPDATED_THIS_YEAR_FORMATTER = new Intl.DateTimeFormat(undefined, {
   month: 'short',
   day: 'numeric',
-  year: new Date(timestamp).getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
-}).format(timestamp);
+});
+const UPDATED_OTHER_YEAR_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+});
+
+const formatUpdatedAt = (timestamp: number): string => (
+  new Date(timestamp).getFullYear() === new Date().getFullYear()
+    ? UPDATED_THIS_YEAR_FORMATTER.format(timestamp)
+    : UPDATED_OTHER_YEAR_FORMATTER.format(timestamp)
+);
 
 const writeClipboard = async (text: string): Promise<void> => {
   if (navigator.clipboard?.writeText) {

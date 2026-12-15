@@ -305,7 +305,7 @@ All commands are the `scripts` in `package.json`; there are no others.
 | `npm run test:browser` | Browser smoke and chat regressions | Chromium tests with synthetic API/SSE responses, including multi-tab drafts, delayed verification and restored history. |
 | `npm run test:browsers` | Chat regressions across three engines | Run the same recovery cases in Chromium, Firefox and WebKit. Install the matching Playwright browser binaries first. |
 | `npm run measure:chat` | `node scripts/measure-chat.mjs` | [Compare local production builds](docs/chat-performance.md) with synthetic startup, first-action, memory, typing and streaming workloads. |
-| `npm run test:public` | `node --test scripts/__tests__/evaluate-support.node.mjs` | Node tests for the shipped support-evaluation scripts; no private operator files required. |
+| `npm run test:public` | Node's test runner | Tests for the shipped support evaluation and embedded startup helpers. Works in a public checkout. |
 | `npm run test:ops` | `node --test scripts/__tests__/*.node.mjs` | Node tests for the ops/eval scripts. |
 | `npm run test:release` | `bash scripts/run-release-tests.sh` | Failure-injection harness for the (private) `deploy.sh`. |
 | `npm run test:support-eval` | `node scripts/evaluate-support.mjs` | Offline validation of the 30-case synthetic support corpus; no model or network calls. |

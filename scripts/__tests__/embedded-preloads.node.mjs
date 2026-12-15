@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { embeddedPreloads } from '../embedded-preloads.mjs';
+
+const files = ['app-Abcd12_-', 'ChatWindow-12345678', 'vendor-abcdefgh'].map(file => file + '.chunk.js');
+const links = files.map(file => '<link rel="modulepreload" crossorigin href="/chatpage/static/js/' + file + '">');
+const release = t => {
+  const root = mkdtempSync(join(tmpdir(), 'chat-preloads-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const js = join(root, 'static/js');
+  mkdirSync(js, { recursive: true });
+  for (const file of files) writeFileSync(join(js, file), 'export {};');
+  writeFileSync(join(js, 'main.js'), 'const files=' + JSON.stringify(files.map(file => 'static/js/' + file)) + ';');
+  const render = tags => {
+    writeFileSync(join(root, 'index.html'), '<head>' + tags.join('\n') + '</head>');
+    return embeddedPreloads(root);
+  };
+  return { js, render };
+};
+
+test('mirror the complete graph in index order once, ignoring unrelated tags', t => {
+  const { render } = release(t);
+  assert.deepEqual(render(['<link rel="stylesheet" href="/chatpage/static/css/main.css?v=2">', ...links, links[0]]),
+    files.map(file => '/chatpage/static/js/' + file));
+});
+
+test('omit hints for old, incomplete, stale, foreign or non-anonymous HTML', t => {
+  const { render, js } = release(t);
+  assert.deepEqual(render([]), []);
+  assert.deepEqual(render(links.slice(0, 2)), []);
+  for (const tag of [
+    links[1].replace('/chatpage/', 'https://other.invalid/chatpage/'),
+    links[1].replace('crossorigin', 'crossorigin="use-credentials"'),
+    links[1].replace('static/js/', 'static/js/../'),
+    links[1].replace('chunk.js', 'chunk.js?other'),
+  ]) assert.deepEqual(render([...links, tag]), []);
+  writeFileSync(join(js, 'main.js'), 'const files=["static/js/app-old12345.chunk.js"];');
+  assert.deepEqual(render(links), []);
+});
+
+test('reject a missing asset and a symlink even when its name matches the entry', t => {
+  const { render, js } = release(t);
+  const missing = join(js, files[2]);
+  rmSync(missing);
+  assert.deepEqual(render(links), []);
+  symlinkSync(files[0], missing);
+  assert.deepEqual(render(links), []);
+});

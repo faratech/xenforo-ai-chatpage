@@ -209,6 +209,7 @@ function sameSidebar(previous: ConversationSidebarProps, next: ConversationSideb
  */
 export const ConversationSidebar = memo<ConversationSidebarProps>(({
   open,
+  historyLoading = false,
   onOpen,
   onClose,
   onSearchUsed,
@@ -409,7 +410,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
   }, [exitSelectionMode]);
 
   useEffect(() => {
-    if (!normalizedQuery) {
+    if (!normalizedQuery || historyLoading) {
       searchSessionReportedRef.current = false;
       setSearchAnnouncement('');
       return;
@@ -433,7 +434,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
       window.clearTimeout(announcementTimer);
       window.clearTimeout(telemetryTimer);
     };
-  }, [normalizedQuery, onSearchUsed, orderedResults.length]);
+  }, [historyLoading, normalizedQuery, onSearchUsed, orderedResults.length]);
 
   const focusSearch = useCallback((mobile: boolean) => {
     (mobile ? mobileSearchRef : desktopSearchRef).current?.focus();
@@ -679,6 +680,11 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
             size="small"
             fullWidth
           />
+          {historyLoading && (
+            <Typography role="status" sx={{ mt: 0.75, fontSize: 12, color: 'text.secondary' }}>
+              Loading history… Search and selection cover loaded chats.
+            </Typography>
+          )}
           <Typography
             role="status"
             aria-live="polite"
@@ -892,7 +898,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
             })}
           </Box>
         ))}
-        {!groups.length && !collapsed && (
+        {!groups.length && !collapsed && !historyLoading && (
           <Box sx={{ px: 1.5, py: 4, textAlign: 'center' }}>
             <SearchIcon sx={{ color: 'text.disabled', mb: 0.75 }} />
             <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
@@ -1016,7 +1022,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
               },
             },
           }}
-          sx={{ display: { xs: 'block', md: 'none' }, '& .MuiDrawer-paper': { width: '92vw', maxWidth: '360px', bgcolor: 'background.paper' } }}
+          sx={{ '& .MuiDrawer-paper': { width: '92vw', maxWidth: '360px', bgcolor: 'background.paper' } }}
         >
           {(open || drawerVisited) && renderContent(false, true)}
         </SwipeableDrawer>
@@ -1025,7 +1031,6 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
           variant="permanent"
           open
           sx={{
-            display: { xs: 'none', md: 'block' },
             width: desktopCollapsed ? 64 : 288,
             flexShrink: 0,
             transition: 'width 160ms ease',

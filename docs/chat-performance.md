@@ -15,8 +15,10 @@ Supply `--dist` to choose another candidate. Use the same directory for
 or `--profile startup --raw` for an uncompressed stress run. The lab binds to
 loopback and supplies synthetic identities, conversations and responses.
 The two paths use a standalone page and a simulated forum header with a
-fixed root and flex sizing below the header. The fixture omits the standalone
-module preloads on the forum path. Third-party
+fixed root and flex sizing below the header. By default the forum path omits
+module preloads on both builds. Pass `--embed-preloads` to include the
+candidate's verified startup links on this path while leaving the baseline
+unchanged. The standalone page always uses its own links. Third-party
 scripts, ad fill, real accounts, provider inference and real network service
 times are outside the experiment.
 
@@ -26,9 +28,18 @@ the drawer, opens a file chooser without uploading a file, and opens the
 chat menu. Compare elapsed times from both navigation and composer readiness.
 
 ```sh
-node scripts/measure-chat.mjs --profile actions --baseline /path/to/previous/dist --runs 10 > /tmp/chat-actions.jsonl
+node scripts/measure-chat.mjs --profile actions --embed-preloads --baseline /path/to/previous/dist --runs 10 > /tmp/chat-actions.jsonl
 node scripts/measure-chat.mjs --profile memory --baseline /path/to/previous/dist --runs 10 > /tmp/chat-memory.jsonl
+node scripts/measure-chat.mjs --profile markdown --baseline /path/to/previous/dist --runs 10 > /tmp/chat-markdown.jsonl
+node scripts/measure-chat.mjs --profile restore --baseline /path/to/previous/dist --runs 10 > /tmp/chat-restore.jsonl
 ```
+
+The Markdown profile appends 16, 32 or 64 heading and paragraph pairs at
+40 ms intervals in a chat with 33 existing messages. Each run verifies the
+final heading count and the exact saved text. The restore profile opens a
+requested chat from nine remote records on an empty device. Each request
+takes 80 ms except for one unrelated chat, which takes 80 or 500 ms. These
+two profiles run separately from the default startup and history checks.
 
 ## Reading the results
 
@@ -41,10 +52,13 @@ browser, hardware, compression or backend makes a new baseline necessary.
 | --- | --- |
 | `ready` | Milliseconds from navigation start through the frame following composer insertion. Mobile checks require an editable field inside the viewport below any host header. Startup checks also type into the field. |
 | `cache`, `jsBytes`, `waterfall` | Cold and warm mobile loads, transferred JS body bytes and script start/end times. The default uses gzip, 4× CPU slowdown, 100 ms latency, 200,000 B/s down and 75,000 B/s up. |
+| `identity`, `usage`, `duplicateScripts`, `appErrors` | Requests for identity and quota at startup, repeated script transfers and reported startup errors. A narrow member view should make one identity request and no automatic quota request. |
 | `shifts`, `lcp`, `fcp` | Unexpected initial layout shifts and browser paint observations before typing. Do not treat the sum of all page shifts as field CLS. |
 | `keys`, `keyTask` | Twelve keydown-to-frame timer samples and total main-thread task time during typing, in milliseconds. This is a lab proxy for responsiveness. |
 | `streamTask`, `long` | Main-thread work and long-task durations in milliseconds from Enter to 210 ms after the final text appears. |
 | `first`, `done`, `updates` | First streaming DOM update, final DOM update and count of visible text changes. The source schedules 32 deltas at 40 ms intervals. Slow rendering can delay these timers and the browser can combine updates. |
+| `headingInsertions` | Heading nodes added inside an already mounted streaming article. Excludes the first article mount and the final rich answer. Counts repeated insertions of a heading each time it is replaced. |
+| `selected`, `display`, `afterDetail`, `lastDetail` | Restore timings in milliseconds. The selected response, first appearance of its text in the transcript and last detail response are relative to the first request. `afterDetail` is the interval between the selected response and its display. `peak` counts concurrent detail requests. |
 | `action`, `at`, `afterReady` | Cold first action, time since navigation and time since composer readiness in milliseconds. These include automation and browser scheduling. A visible menu item or search field, a file chooser, or a frame with answer text completes an action. |
 | `click`, `afterClick` | Time of the first click and the remaining wait in milliseconds. The file picker must be available before it can be clicked. |
 | `dispatch`, `afterEnter`, `sends` | Milliseconds from Enter to mocked fetch and to the frame following first text, with one send and an exact final answer required. This measures browser work with a synthetic stream. |

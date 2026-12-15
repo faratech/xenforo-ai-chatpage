@@ -267,6 +267,8 @@ export interface MessageProps {
 
 export interface ConversationSidebarProps {
   open: boolean;
+  /** True while the verified member's account inventory is incomplete. */
+  historyLoading?: boolean;
   /** Opens the mobile drawer so the global history-search shortcut can focus it. */
   onOpen?: () => void;
   onClose: () => void;
@@ -320,4 +322,6 @@ export interface ChatWindowProps {
   userId: string;
   /** Advances only after App has successfully revalidated the same session. */
   identityVerificationGeneration?: number;
+  /** Optional capabilities fetch started in parallel with identity at bootstrap. */
+  initialCapabilitiesPromise?: Promise<unknown> | null;
 }

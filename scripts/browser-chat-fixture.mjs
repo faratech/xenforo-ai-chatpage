@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { chromium, firefox, webkit } from 'playwright-core';
+import { embeddedPreloads } from './embedded-preloads.mjs';
 
 export const composer = 'textarea[aria-label="Type your message"]';
 export const fixtureId = number => 'conv_fixture_' + String(number).padStart(2, '0');
@@ -18,8 +19,13 @@ export const launch = name => {
   return chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-background-networking'] });
 };
 
-export async function serve(dist, { compress = true } = {}) {
+export async function serve(dist, { compress = true, preload = false } = {}) {
   const root = resolve(dist);
+  const hints = (preload ? embeddedPreloads(root) : []).map(href => {
+    // A cached forum document can still refer to an older application chunk.
+    if (preload === 'stale') href = href.replace(/\/app-[\w-]+\.chunk\.js$/, '/app-stale123.chunk.js');
+    return '<link rel="modulepreload" crossorigin href="' + href + '">';
+  }).join('');
   const files = new Map();
   const mime = {
     '.css': 'text/css', '.js': 'text/javascript', '.html': 'text/html',
@@ -43,7 +49,7 @@ export async function serve(dist, { compress = true } = {}) {
         // Mirror the forum's fixed root AND the flex chain below it. A
         // viewport-height app would put the composer below the screen.
         body = Buffer.from(body.toString().replace(/<link\s+rel="modulepreload"[^>]*>/g, '')
-          .replace('</head>', '<style>'
+          .replace('</head>', hints + '<style>'
             + 'html,body{height:100%;margin:0;overflow:hidden}'
             + '#root,#react-chat-container,#react-chat-container .wf-app{display:flex;flex-direction:column;min-height:0;flex:1 1 auto}'
             + '#root{position:fixed;inset:var(--wf-shell-top,57px) 0 0;height:auto;min-height:0!important}'
@@ -86,8 +92,16 @@ export function histories(messages, count = 1) {
   }));
 }
 
+export function savedHistories(conversations = histories(3, 9)) {
+  return Object.values(conversations).map(row => ({
+    id: row.id, title: row.title, mode: 'chat', messages: row.messages, revision: 2, metadata_revision: 1,
+    updated_at: row.updatedAt, created_at: row.createdAt, pinned_at: null, archived_at: null,
+  }));
+}
+
 export async function prepare(browser, {
   conversations, mobile = false, member = false, streaming = false, holdCapabilities = false, saved = [],
+  holdIdentity = false, detailDelays = {},
 } = {}) {
   const context = await browser.newContext({
     viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
@@ -95,7 +109,7 @@ export async function prepare(browser, {
   });
   const errors = [];
   context.on('page', page => page.on('pageerror', e => errors.push(e.message)));
-  await context.addInitScript(({ conversations, member, streaming, holdCapabilities, saved }) => {
+  await context.addInitScript(({ conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays }) => {
     if (globalThis.location.hostname !== '127.0.0.1') return;
     const user = member ? '42' : 'guest_lab';
     const key = 'chat_store:v5:' + user;
@@ -106,7 +120,7 @@ export async function prepare(browser, {
       }));
       storage.setItem('current_conversation_id:v5:' + user, Object.keys(conversations)[0]);
     }
-    const lab = globalThis.chatLab = { key, requests: [], tokens: [], events: [], attempts: [] };
+    const lab = globalThis.chatLab = { key, requests: [], tokens: [], events: [], attempts: [], details: [] };
     globalThis.turnstile = {
       render(_element, config) { lab.challenge = config; return 'local-widget'; },
       reset() {}, remove() {},
@@ -123,6 +137,9 @@ export async function prepare(browser, {
       const reply = (data, status = 200) => new Response(JSON.stringify(data), {
         status, headers: { 'content-type': 'application/json' },
       });
+      if (action === 'getUserData' && holdIdentity) {
+        await new Promise(resolve => { lab.releaseIdentity = resolve; });
+      }
       if (action === 'getUserData') return reply({
         user_id: user, identity_id: '1'.repeat(64), name: 'Fixture', avatar: '/chatpage/bot-avatar.webp', csrf_token: 'synthetic',
       });
@@ -135,13 +152,21 @@ export async function prepare(browser, {
         features: { branches: true, diagnostics: true, guided_support: false, support_cards: false },
         limits: { max_attachments: 4, max_image_bytes: 8388608, max_text_file_bytes: 1048576, max_total_text_bytes: 131072, max_total_image_bytes: 10485760 },
       });
-      if (action === 'getUsage') return reply({ logged_in: member, limit: 10, used: 0 });
+      if (action === 'getUsage') return lab.failUsage ? reply({ code: 'unavailable' }, 503)
+        : reply({ logged_in: member, limit: 10, used: 0 });
       if (action === 'listSavedConversations') return reply({
         success: true, conversations: saved.map(({ messages, ...row }) => ({ ...row, message_count: messages.length })),
         next_cursor: null,
       });
       if (action === 'getSavedConversation') {
-        const conversation = saved.find(row => row.id === request.client_conversation_id);
+        const id = request.client_conversation_id;
+        const detail = { id, start: performance.now() };
+        lab.details.push(detail);
+        const delay = detailDelays[id];
+        if (delay === 'hold') await new Promise(resolve => { lab.releaseDetail = resolve; });
+        else if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+        detail.received = performance.now();
+        const conversation = saved.find(row => row.id === id);
         return conversation ? reply({ success: true, conversation }) : reply({ code: 'not_found' }, 404);
       }
       if (action === 'clientTelemetry') { lab.events.push(request); return reply({ success: true }); }
@@ -168,18 +193,29 @@ export async function prepare(browser, {
       }
       lab.started = performance.now();
       const encoder = new TextEncoder();
+      const chunks = Array.isArray(streaming) ? streaming : null;
+      let cancelled = false;
       return new Response(new ReadableStream({
+        cancel() {
+          cancelled = true;
+          lab.streamCancellations = (lab.streamCancellations ?? 0) + 1;
+        },
         start(controller) {
           const emit = event => controller.enqueue(encoder.encode('data: ' + JSON.stringify(event) + '\n\n'));
           let i = 0;
           const next = () => {
-            if (options.signal.aborted) return;
-            if (i === 32) {
+            if (cancelled || options.signal.aborted) return;
+            if (lab.pauseBefore === i) {
+              lab.resume = () => { delete lab.resume; next(); };
+              return;
+            }
+            if (i === (chunks?.length ?? 32)) {
               emit({ type: 'chat.stream.completed' });
               controller.close();
               return;
             }
-            emit({ type: 'response.output_text.delta', delta: i === 31 ? 'FINALTEST' : ' text answer ' + i });
+            const delta = chunks ? chunks[i] : i === 31 ? 'FINALTEST' : ' text answer ' + i;
+            emit({ type: 'response.output_text.delta', delta });
             i++;
             setTimeout(next, 40);
           };
@@ -187,6 +223,6 @@ export async function prepare(browser, {
         },
       }), { headers });
     };
-  }, { conversations, member, streaming, holdCapabilities, saved });
+  }, { conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays });
   return { context, errors };
 }

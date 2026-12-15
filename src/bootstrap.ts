@@ -1,16 +1,19 @@
-import { startIdentityBootstrap } from './services/identityBootstrap';
+import { startCapabilitiesBootstrap, startIdentityBootstrap } from './services/identityBootstrap';
 import { pwaInstallPrompt, registerPWA } from './services/pwa';
 
 const initialIdentityPromise = startIdentityBootstrap();
+const initialCapabilitiesPromise = startCapabilitiesBootstrap();
 
 // The manifest points installed launches at the canonical XenForo /pages/ai/
 // shell; registerPWA selects a separate narrow scope for legacy /chatpage/.
 pwaInstallPrompt.start();
 void registerPWA().catch(() => undefined);
 
-// Avoid an unhandled-rejection report while the hashed application graph is
-// loading. App still awaits this exact promise and renders its retry state.
+// Avoid unhandled-rejection reports while the hashed application graph is
+// loading. App and ChatWindow still await these exact promises and render
+// their retry states.
 void initialIdentityPromise.catch(() => undefined);
+void initialCapabilitiesPromise.catch(() => undefined);
 
 const reportBootstrapFailure = (): void => {
   const configuredBase = import.meta.env.VITE_API_BASE?.trim() ?? '';
@@ -55,7 +58,11 @@ const renderBootstrapFailure = (): void => {
 // Start both code downloads alongside identity. App alone decides whether a
 // verified user may mount chat. A failed preload falls back to lazy recovery.
 void Promise.all([import('./index'), import('./components/ChatWindow').catch(() => undefined)])
-  .then(([{ mountApp }, chat]) => mountApp({ initialIdentityPromise, initialChatWindow: chat?.ChatWindow }))
+  .then(([{ mountApp }, chat]) => mountApp({
+    initialIdentityPromise,
+    initialCapabilitiesPromise,
+    initialChatWindow: chat?.ChatWindow,
+  }))
   .catch(() => {
     reportBootstrapFailure();
     renderBootstrapFailure();

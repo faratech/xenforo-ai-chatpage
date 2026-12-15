@@ -1,26 +1,22 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import Avatar from '@mui/material/Avatar';
-import Alert from '@mui/material/Alert';
-import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
-import ButtonBase from '@mui/material/ButtonBase';
-import CircularProgress from '@mui/material/CircularProgress';
-import IconButton from '@mui/material/IconButton';
+import React, { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Tooltip } from './Tooltip';
-import Typography from '@mui/material/Typography';
-import { useTheme } from '@mui/material/styles';
-import AddIcon from '@mui/icons-material/Add';
-import CheckIcon from '@mui/icons-material/Check';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import LightbulbIcon from '@mui/icons-material/Lightbulb';
-import MenuIcon from '@mui/icons-material/Menu';
-import MoreVertIcon from '@mui/icons-material/MoreVert';
-import CloudDoneOutlinedIcon from '@mui/icons-material/CloudDoneOutlined';
-import CloudOffOutlinedIcon from '@mui/icons-material/CloudOffOutlined';
-import AttachFileOutlinedIcon from '@mui/icons-material/AttachFileOutlined';
-import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
-import SearchOutlinedIcon from '@mui/icons-material/SearchOutlined';
-import TroubleshootOutlinedIcon from '@mui/icons-material/TroubleshootOutlined';
+import {
+  AddIcon,
+  AttachFileOutlinedIcon,
+  BannerAlert,
+  CheckIcon,
+  CloudDoneOutlinedIcon,
+  CloudOffOutlinedIcon,
+  ExpandMoreIcon,
+  ForumOutlinedIcon,
+  LightbulbIcon,
+  MenuIcon,
+  MoreVertIcon,
+  SearchOutlinedIcon,
+  Spinner,
+  TroubleshootOutlinedIcon,
+  useMediaMinWidth,
+} from './StartupPrimitives';
 
 import type {
   Annotation,
@@ -34,8 +30,9 @@ import type {
   UsageData,
 } from '../types';
 import { serializeConversationHistory } from '../services/historyContext';
-import { useChatPanels, useMessageView, type ChatPanels, type MessageView } from '../services/chatPanels';
+import { useChatPanels, useMessageModule, type ChatPanels, type MessageModule, type MessageView } from '../services/chatPanels';
 import { PendingMessage } from './PendingMessage';
+import { TurnInProgress } from './turnState';
 import { InputArea } from './InputArea';
 import type { ConversationExportOutcome } from './ExportConversationDialog';
 import { generateConversationId, generateTurnId } from '../utils/ids';
@@ -52,7 +49,6 @@ import {
   type SavedConversationSummary,
 } from '../services/api';
 import { chatErrorText } from '../services/chatErrorPresentation';
-import { AudioService, configureSpeechRecognition } from '../services/speech';
 import {
   enforceConversationCap,
   isLocallyTrimmed,
@@ -60,6 +56,7 @@ import {
   maxConversations,
   mergeStores,
   parseStore,
+  saveCurrentConversationId,
   saveStore,
   storageKeys,
 } from '../services/storage';
@@ -74,48 +71,49 @@ import {
 import { loadLazyModule, reloadDeferred } from '../services/lazyImport';
 import { announceCompletedConversation } from '../services/completionNotifications';
 import { writeClipboardText } from './managementDialogHelpers';
-import { DEFAULT_CHAT_CAPABILITIES, normalizeResponseDetails, type ChatCapabilities, type ChatResponseDetails, type SupportCard, type SupportOutcome } from '../services/supportContracts';
+import { DEFAULT_CHAT_CAPABILITIES, normalizeCapabilities, normalizeResponseDetails, type ChatCapabilities, type ChatResponseDetails, type SupportCard, type SupportOutcome } from '../services/supportContracts';
 import type { SupportCase } from '../services/api';
+
+// Helper that wraps a lazy MUI surface in MuiThemeBridge so @mui/material
+// and @emotion stay completely off the cold startup path.
+function lazyMui<P extends object>(load: () => Promise<React.ComponentType<P>>) {
+  return React.lazy(() => loadLazyModule(async () => {
+    const [Component, { MuiThemeBridge }] = await Promise.all([load(), import('./MuiThemeBridge')]);
+    const Wrapped = (props: P) => (
+      <MuiThemeBridge>
+        <Component {...props} />
+      </MuiThemeBridge>
+    );
+    return { default: Wrapped };
+  }));
+}
 
 // Management surfaces are not part of the core chat path. Load each only
 // after its menu action so new product capabilities do not tax every session's
 // initial ChatWindow chunk.
-const SupportCasesDialog = React.lazy(() => loadLazyModule(async () => {
-  const module = await import('./SupportCasesDialog');
-  return { default: module.SupportCasesDialog };
-}));
-const GuidedSupportPanel = React.lazy(() => loadLazyModule(async () => {
-  const module = await import('./GuidedSupportPanel');
-  return { default: module.GuidedSupportPanel };
-}));
-const ShareLinksDialog = React.lazy(() => loadLazyModule(async () => {
-  const module = await import('./ShareLinksDialog');
-  return { default: module.ShareLinksDialog };
-}));
-const AccountDataDialog = React.lazy(() => loadLazyModule(async () => {
-  const module = await import('./AccountDataDialog');
-  return { default: module.AccountDataDialog };
-}));
-const PreferencesDialog = React.lazy(() => loadLazyModule(async () => {
-  const module = await import('./PreferencesDialog');
-  return { default: module.PreferencesDialog };
-}));
-const ExportConversationDialog = React.lazy(() => loadLazyModule(async () => {
-  const module = await import('./ExportConversationDialog');
-  return { default: module.ExportConversationDialog };
-}));
-const ExportConversationCollectionDialog = React.lazy(() => loadLazyModule(async () => {
-  const module = await import('./ExportConversationCollectionDialog');
-  return { default: module.ExportConversationCollectionDialog };
-}));
-const AttachmentTray = React.lazy(() => loadLazyModule(async () => {
-  const module = await import('./AttachmentTray');
-  return { default: module.AttachmentTray };
-}));
+const SupportCasesDialog = lazyMui(async () => (await import('./SupportCasesDialog')).SupportCasesDialog);
+const GuidedSupportPanel = lazyMui(async () => (await import('./GuidedSupportPanel')).GuidedSupportPanel);
+const ShareLinksDialog = lazyMui(async () => (await import('./ShareLinksDialog')).ShareLinksDialog);
+const AccountDataDialog = lazyMui(async () => (await import('./AccountDataDialog')).AccountDataDialog);
+const PreferencesDialog = lazyMui(async () => (await import('./PreferencesDialog')).PreferencesDialog);
+const ExportConversationDialog = lazyMui(async () => (await import('./ExportConversationDialog')).ExportConversationDialog);
+const ExportConversationCollectionDialog = lazyMui(async () => (await import('./ExportConversationCollectionDialog')).ExportConversationCollectionDialog);
+const AttachmentTray = lazyMui(async () => (await import('./AttachmentTray')).AttachmentTray);
 const AdSlot = React.lazy(() => loadLazyModule(async () => {
   const module = await import('./AdSlot');
   return { default: module.AdSlot };
 }));
+const SharedChatView = lazyMui(async () => (await import('./SharedChatView')).SharedChatView);
+
+type SpeechModule = typeof import('../services/speech');
+let speechModuleCache: SpeechModule | null = null;
+const loadSpeechModule = async (): Promise<SpeechModule> => {
+  if (speechModuleCache) return speechModuleCache;
+  speechModuleCache = await loadLazyModule(() => import('../services/speech'));
+  return speechModuleCache;
+};
+const stopAudioIfLoaded = (): void => { speechModuleCache?.AudioService.stop(); };
+const syncAudioMutedIfLoaded = (muted: boolean): void => { speechModuleCache?.AudioService.setMuted(muted); };
 
 const MAX_MESSAGE_BYTES = 4096;
 const TURNSTILE_LOAD_TIMEOUT_MS = 15_000;
@@ -139,6 +137,8 @@ const ELAPSED_TICK_MS = 1_000;
 const CLOUD_SYNC_DEBOUNCE_MS = 1_200;
 const MAX_CLOUD_CONVERSATIONS = 50;
 const CLOUD_FETCH_CONCURRENCY = 5;
+/** Tail window painted synchronously when opening a long conversation. */
+const INITIAL_TAIL_MESSAGES = 12;
 const STARTER_ACTIONS = [
   {
     id: 'troubleshoot',
@@ -167,10 +167,10 @@ const STARTER_ACTIONS = [
 ] as const;
 
 const starterIcon = (id: typeof STARTER_ACTIONS[number]['id']) => {
-  if (id === 'troubleshoot') return <TroubleshootOutlinedIcon sx={{ fontSize: 18 }} />;
-  if (id === 'analyze_file') return <AttachFileOutlinedIcon sx={{ fontSize: 18 }} />;
-  if (id === 'find_guidance') return <SearchOutlinedIcon sx={{ fontSize: 18 }} />;
-  return <ForumOutlinedIcon sx={{ fontSize: 18 }} />;
+  if (id === 'troubleshoot') return <TroubleshootOutlinedIcon size={18} />;
+  if (id === 'analyze_file') return <AttachFileOutlinedIcon size={18} />;
+  if (id === 'find_guidance') return <SearchOutlinedIcon size={18} />;
+  return <ForumOutlinedIcon size={18} />;
 };
 
 /**
@@ -317,16 +317,45 @@ const savedMetadata = (saved: SavedConversationSummary): Pick<Conversation,
   archivedAt: saved.archived_at ?? undefined,
 });
 
-const settleInBatches = async <T,>(
+const mergeSavedRecord = (
+  saved: SavedConversation,
+  local: Conversation | undefined,
+  pendingMetadata: boolean,
+  readAt?: number,
+): Conversation => {
+  if (local && (local.cloudRevision ?? 0) > saved.revision) return local;
+  const preserve = pendingMetadata || (local?.metadataRevision ?? 0) > saved.metadata_revision;
+  if (local && local.updatedAt > saved.updated_at) {
+    return {
+      ...local,
+      cloudRevision: saved.revision,
+      cloudUpdatedAt: saved.updated_at,
+      ...(!preserve ? savedMetadata(saved) : {}),
+    };
+  }
+  const merged = savedConversationToLocal(saved, local, preserve);
+  return readAt === undefined ? merged : { ...merged, cloudReadAt: readAt };
+};
+
+// Keep the result indices aligned with the input. A slow request consumes
+// only its own slot, so other requests can advance without a batch barrier.
+const settleLimited = async <T,>(
   tasks: Array<() => Promise<T>>,
-  batchSize = CLOUD_FETCH_CONCURRENCY,
+  signal?: AbortSignal,
 ): Promise<PromiseSettledResult<T>[]> => {
   const results: PromiseSettledResult<T>[] = [];
-  for (let index = 0; index < tasks.length; index += batchSize) {
-    results.push(...await Promise.allSettled(
-      tasks.slice(index, index + batchSize).map(task => task())
-    ));
-  }
+  let next = 0;
+  const worker = async () => {
+    while (next < tasks.length && !signal?.aborted) {
+      const index = next++;
+      try {
+        results[index] = { status: 'fulfilled', value: await tasks[index]() };
+      } catch (reason) {
+        results[index] = { status: 'rejected', reason };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CLOUD_FETCH_CONCURRENCY, tasks.length) }, worker));
   return results;
 };
 
@@ -408,10 +437,11 @@ const noopRetry = (_id: string) => {};
 const noopRegenerate = () => {};
 
 const formatDuration = (ms: number): string => `${Math.max(1, Math.round(ms / 1000))}s`;
-const formatSyncTime = (timestamp: number): string => new Date(timestamp).toLocaleTimeString([], {
+const SYNC_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
   hour: 'numeric',
   minute: '2-digit',
 });
+const formatSyncTime = (timestamp: number): string => SYNC_TIME_FORMATTER.format(timestamp);
 
 /**
  * The steps of the turn that just landed, kept in memory so the trail does not
@@ -434,23 +464,23 @@ const ActivityRow: React.FC<{ label: string; detail?: string; done: boolean }> =
   detail,
   done,
 }) => (
-  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, py: 0.4 }}>
+  <div className="wf-activity-row">
     {done ? (
-      <CheckIcon fontSize="small" sx={{ fontSize: 16, color: 'success.main', flexShrink: 0 }} />
+      <CheckIcon size={16} className="wf-activity-check" />
     ) : (
-      <CircularProgress size={14} aria-hidden sx={{ flexShrink: 0 }} />
+      <Spinner size={14} aria-hidden />
     )}
-    <Box sx={{ minWidth: 0 }}>
-      <Typography sx={{ fontSize: 14, color: done ? 'text.secondary' : 'text.primary' }}>
+    <div style={{ minWidth: 0 }}>
+      <div className={done ? 'wf-activity-label is-done' : 'wf-activity-label'}>
         {label}
-      </Typography>
+      </div>
       {detail && (
-        <Typography sx={{ fontSize: 13, color: 'text.secondary', fontStyle: 'italic', mt: 0.25 }}>
+        <div className="wf-activity-detail">
           {detail}
-        </Typography>
+        </div>
       )}
-    </Box>
-  </Box>
+    </div>
+  </div>
 );
 
 const ActivitySteps: React.FC<{ activities: StreamActivity[] }> = ({ activities }) => (
@@ -480,43 +510,27 @@ const ActivityTrail: React.FC<{ activities: StreamActivity[]; durationMs?: numbe
   if (!activities.length) return null;
 
   return (
-    <Box sx={{ px: 3, pt: 1 }}>
-      <Box sx={{ width: '100%', maxWidth: CHAT_CONTENT_MAX_WIDTH, mx: 'auto' }}>
-        <Box
-          component="button"
+    <div className="wf-activity-trail">
+      <div className="wf-activity-trail-inner">
+        <button
           type="button"
+          className="wf-activity-toggle"
           onClick={() => setExpanded(open => !open)}
           aria-expanded={expanded}
-          sx={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 0.5,
-            p: 0,
-            border: 0,
-            bgcolor: 'transparent',
-            cursor: 'pointer',
-            font: 'inherit',
-            fontSize: 13,
-            color: 'text.secondary',
-            '&:hover, &:focus-visible': { color: 'text.primary' },
-          }}
         >
           <ExpandMoreIcon
-            sx={{
-              fontSize: 16,
-              transition: 'transform 0.12s',
-              transform: expanded ? 'rotate(0deg)' : 'rotate(-90deg)',
-            }}
+            size={16}
+            className={expanded ? 'wf-activity-chevron is-open' : 'wf-activity-chevron'}
           />
           {`${durationMs ? `Worked for ${formatDuration(durationMs)}` : 'Work details'} · ${activities.length} ${activities.length === 1 ? 'step' : 'steps'}`}
-        </Box>
+        </button>
         {expanded && (
-          <Box sx={{ pl: 2.5, pt: 0.5 }}>
+          <div className="wf-activity-expanded">
             <ActivitySteps activities={activities} />
-          </Box>
+          </div>
         )}
-      </Box>
-    </Box>
+      </div>
+    </div>
   );
 };
 
@@ -555,6 +569,8 @@ interface ActiveTurn {
   details?: ChatResponseDetails;
   /** Drives the elapsed-time hint, and the duration shown on the finished trail. */
   startedAt: number;
+  /** Wall-clock timestamp for the streaming row (stable across frames). */
+  startedWallTime: number;
   /** Lifecycle telemetry records the first non-empty text chunk exactly once. */
   firstTokenReported: boolean;
   /** First frame with a committed, visible streaming row. */
@@ -631,125 +647,6 @@ const loadTurnstile = (): Promise<TurnstileApi> => {
   return loader;
 };
 
-const SharedChatView: React.FC<{ token: string; messageView?: MessageView }> = ({ token, messageView }) => {
-  const MessageComponent = messageView ?? PendingMessage;
-  const theme = useTheme();
-  const [conversation, setConversation] = useState<Conversation | null>(null);
-  const [expiresAt, setExpiresAt] = useState<number | null>(null);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    let robots = document.head.querySelector<HTMLMetaElement>('meta[name="robots"]');
-    const created = !robots;
-    const previousContent = robots?.getAttribute('content') ?? null;
-    if (!robots) {
-      robots = document.createElement('meta');
-      robots.name = 'robots';
-      document.head.appendChild(robots);
-    }
-    robots.content = 'noindex,nofollow,noarchive';
-
-    return () => {
-      if (created) {
-        robots.remove();
-      } else if (previousContent === null) {
-        robots.removeAttribute('content');
-      } else {
-        robots.content = previousContent;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    // replaceState is synchronous, so even a legacy query bearer is gone
-    // before the same-origin API request can emit a Referer.
-    retainShareTokenInHistory(token);
-    const controller = new AbortController();
-    void ChatAPI.getConversationShare(token, { signal: controller.signal })
-      .then(({ share }) => {
-        setConversation({
-          id: share.id,
-          title: share.title || 'Shared AI chat',
-          messages: share.messages.map((message, messageIndex) => ({
-            id: `shared_message_${messageIndex}`,
-            role: message.role === 'user' ? 'user' : 'ai',
-            rawContent: message.content,
-            timestamp: message.createdAt,
-            status: 'complete',
-            ...(message.annotations?.length ? {
-              annotations: message.annotations.map(annotation => ({ ...annotation })),
-            } : {}),
-            ...(message.attachments?.length ? {
-              attachments: message.attachments.map((attachment, attachmentIndex) => ({
-                id: `shared_attachment_${messageIndex}_${attachmentIndex}`,
-                name: attachment.name,
-                mime: attachment.mime,
-                size: attachment.size,
-              })),
-            } : {}),
-          })),
-          createdAt: share.created_at,
-          updatedAt: share.created_at,
-        });
-        setExpiresAt(share.expires_at);
-      })
-      .catch((reason: unknown) => {
-        if (reason instanceof Error && reason.name === 'AbortError') return;
-        setError(reason instanceof APIError && reason.code === 'not_found'
-          ? 'This shared chat is unavailable or has expired.'
-          : 'The shared chat could not be loaded. Check your connection and try again.');
-      });
-    return () => controller.abort();
-  }, [token]);
-
-  return (
-    <Box
-      component="main"
-      id="wf-chat-window"
-      className="wf-chat-window"
-      sx={{ display: 'flex', flexDirection: 'column', bgcolor: theme.palette.background.paper }}
-    >
-      <Box className="wf-chat-header" sx={{ minHeight: 62, px: { xs: 1.5, sm: 3 }, py: 1, borderBottom: '1px solid', borderColor: 'divider', display: 'flex', alignItems: 'center', gap: 1.25 }}>
-        <Avatar src={BOT_AVATAR} alt={ASSISTANT_NAME} sx={{ width: 36, height: 36, bgcolor: '#0a2c4d' }} />
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography component="h1" variant="h6" noWrap>{conversation?.title ?? 'Shared AI chat'}</Typography>
-          <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
-            Read-only snapshot{expiresAt ? ` · expires ${new Date(expiresAt).toLocaleDateString()}` : ''}
-          </Typography>
-        </Box>
-        <Button component="a" href="/pages/ai/" size="small" variant="outlined">Open AI chat</Button>
-      </Box>
-      <Box className="chat-messages-container" role="region" aria-label="Shared chat messages" sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
-        {!conversation && !error && (
-          <Box role="status" sx={{ minHeight: 220, display: 'grid', placeItems: 'center' }}>
-            <Box sx={{ textAlign: 'center' }}><CircularProgress size={24} aria-hidden /><Typography sx={{ mt: 1, color: 'text.secondary' }}>Loading shared chat…</Typography></Box>
-          </Box>
-        )}
-        {error && (
-          <Alert severity="warning" sx={{ m: 2 }} action={<Button color="inherit" size="small" onClick={() => window.location.reload()}>Retry</Button>}>
-            {error}
-          </Alert>
-        )}
-        {conversation?.messages.map(message => (
-          <React.Fragment key={message.id}>
-            <MessageComponent
-              msg={message}
-              userAvatar=""
-              userName="Shared participant"
-              onEdit={noopEdit}
-              onRegenerate={noopRegenerate}
-              onRetry={noopRetry}
-              isLastMessage={false}
-              isStreaming={false}
-              isBusy
-            />
-          </React.Fragment>
-        ))}
-      </Box>
-    </Box>
-  );
-};
-
 function useInitialChat(userId: string, welcomeMessage: string) {
   return useMemo(() => {
     const loaded = loadStore(userId);
@@ -777,13 +674,205 @@ function useInitialChat(userId: string, welcomeMessage: string) {
   }, [userId, welcomeMessage]);
 }
 
-type WindowProps = ChatWindowProps & { panels?: ChatPanels; messageView?: MessageView };
+interface StreamingTurnSnapshot {
+  streamingState: { conversationId: string; message: Message } | null;
+  activities: StreamActivity[];
+  turnElapsedMs: number;
+}
+
+const INITIAL_STREAMING_SNAPSHOT: StreamingTurnSnapshot = {
+  streamingState: null,
+  activities: [],
+  turnElapsedMs: 0,
+};
+
+interface ExternalStore<T> {
+  getSnapshot: () => T;
+  subscribe: (listener: () => void) => () => void;
+  set: (value: T) => void;
+}
+
+function createExternalStore<T>(initialValue: T): ExternalStore<T> {
+  let current = initialValue;
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => current,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    set: (value) => {
+      if (Object.is(current, value)) return;
+      current = value;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+interface StreamingTurnViewProps {
+  store: ExternalStore<StreamingTurnSnapshot>;
+  currentConversationId: string;
+  isLoading: boolean;
+  userAvatar: string;
+  userName: string;
+  MessageComponent: typeof PendingMessage | MessageView;
+  activeTurnRef: React.RefObject<ActiveTurn | null>;
+  autoFollow: boolean;
+  messagesContainerRef: React.RefObject<HTMLDivElement | null>;
+  skipNextAutoFollowRef: React.RefObject<boolean>;
+  armProgrammaticScrollGuard: (pane: HTMLElement) => void;
+}
+
+/**
+ * Isolated subscriber for per-frame streaming tokens, activity deltas, and the
+ * 1-second elapsed timer so ChatSession (5k LOC + message list + dialogs) never
+ * re-renders while an answer streams.
+ */
+const StreamingTurnView = memo<StreamingTurnViewProps>(({
+  store,
+  currentConversationId,
+  isLoading,
+  userAvatar,
+  userName,
+  MessageComponent,
+  activeTurnRef,
+  autoFollow,
+  messagesContainerRef,
+  skipNextAutoFollowRef,
+  armProgrammaticScrollGuard,
+}) => {
+  const { streamingState, activities, turnElapsedMs } = useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+  );
+  const visibleStreamingMessage = streamingState?.conversationId === currentConversationId
+    ? streamingState.message
+    : null;
+  const hasActiveStep = activities.some(activity => activity.state === 'active');
+  const showElapsed = turnElapsedMs >= ELAPSED_HINT_AFTER_MS;
+
+  useLayoutEffect(() => {
+    const turn = activeTurnRef.current;
+    if (!turn?.firstTokenReported || turn.firstFrameMs !== undefined
+      || streamingState?.conversationId !== currentConversationId
+      || document.visibilityState !== 'visible') return;
+    const frame = requestAnimationFrame(() => {
+      if (document.visibilityState === 'visible') turn.firstFrameMs = performance.now() - turn.startedAt;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeTurnRef, currentConversationId, streamingState]);
+
+  useEffect(() => {
+    if (!autoFollow || !streamingState) return;
+    if (skipNextAutoFollowRef.current) {
+      skipNextAutoFollowRef.current = false;
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const element = messagesContainerRef.current;
+      if (!element) return;
+      const before = element.scrollTop;
+      element.scrollTop = element.scrollHeight;
+      if (element.scrollTop !== before) armProgrammaticScrollGuard(element);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [armProgrammaticScrollGuard, autoFollow, messagesContainerRef, skipNextAutoFollowRef, streamingState]);
+
+  if (visibleStreamingMessage) {
+    return (
+      <div aria-live="off">
+        <ActivityTrail activities={activities} durationMs={turnElapsedMs} />
+        <MessageComponent
+          msg={visibleStreamingMessage}
+          userAvatar={userAvatar}
+          userName={userName}
+          onEdit={noopEdit}
+          onRegenerate={noopRegenerate}
+          onRetry={noopRetry}
+          isLastMessage
+          isStreaming
+          isBusy
+        />
+      </div>
+    );
+  }
+
+  if (!isLoading) return null;
+
+  return (
+    <div
+      role="status"
+      aria-label="Waiting for assistant response"
+      className="wf-waiting-panel"
+    >
+      <div className="wf-waiting-inner">
+        <ActivitySteps activities={activities} />
+        {/* Every step flips to a green check the moment it finishes, so
+            between steps the panel would be a motionless list of ticks:
+            after reasoning closes and before the message item opens, and
+            while a tool runs between the two upstream calls. A turn in
+            flight always has exactly one live row. */}
+        {!hasActiveStep ? (
+          <div className="wf-activity-row">
+            <Spinner size={activities.length ? 14 : 16} aria-hidden />
+            <span className="wf-activity-label is-done">
+              {activities.length ? 'Preparing the answer…' : 'Thinking…'}
+            </span>
+            {showElapsed && (
+              <span className="wf-waiting-elapsed">
+                {`· ${formatDuration(turnElapsedMs)}`}
+              </span>
+            )}
+          </div>
+        ) : showElapsed && (
+          <div className="wf-waiting-elapsed" style={{ paddingLeft: 28, paddingTop: 2 }}>
+            {formatDuration(turnElapsedMs)}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
+interface ComposerSectionProps {
+  inputStore: ExternalStore<string>;
+  setInput: (value: string) => void;
+  isLoading: boolean;
+  isListening: boolean;
+  isSpeechRecognitionSupported: boolean;
+  isMuted: boolean;
+  voiceEnabled: boolean;
+  isOffline: boolean;
+  maxMessageBytes: number;
+  onSend: () => void;
+  onStop: () => void;
+  onStartListening: () => void;
+  onStopListening: () => void;
+  onToggleMute: () => void;
+  textFieldRef: React.RefObject<HTMLDivElement | null>;
+  attachmentControls?: React.ReactNode;
+}
+
+/**
+ * Isolated composer subscriber so keystrokes only re-render InputArea instead
+ * of the 5,000-line ChatSession tree.
+ */
+const ComposerSection = memo<ComposerSectionProps>(({
+  inputStore,
+  ...rest
+}) => {
+  const input = useSyncExternalStore(inputStore.subscribe, inputStore.getSnapshot);
+  const inputBytes = byteLength(input);
+  return <InputArea {...rest} input={input} inputBytes={inputBytes} />;
+});
+
+type WindowProps = ChatWindowProps & { panels?: ChatPanels; messageModule?: MessageModule };
 
 const InteractiveChatWindow = (props: WindowProps) => {
   // Restored scroll positions and permalinks need the real, measured rows.
   // Don't snapshot the history until we can also listen for cross-tab edits.
   const [restoring] = useState(() => {
-    if (props.messageView) return false;
+    if (props.messageModule) return false;
     const keys = storageKeys(props.userId);
     try {
       return [keys.store, keys.legacyStoreV4, keys.legacyStoreV3, keys.legacyConversations]
@@ -792,38 +881,62 @@ const InteractiveChatWindow = (props: WindowProps) => {
       return true;
     }
   });
-  if (restoring && !props.messageView) {
-    return <Box role="status" className="wf-app-center" sx={{ display: 'grid', placeItems: 'center' }}>Loading chat history…</Box>;
+  if (restoring && !props.messageModule) {
+    return <div role="status" className="wf-app-center">Loading chat history…</div>;
   }
   return <ChatSession {...props} />;
 };
 
+const consumedCapabilitiesBootstraps = new WeakSet<Promise<unknown>>();
+
 const ChatSession = ({
   panels,
-  messageView,
+  messageModule,
   userAvatar,
   userName,
   userId,
   identityVerificationGeneration = 0,
+  initialCapabilitiesPromise = null,
 }: WindowProps) => {
-  const theme = useTheme();
-  const MessageComponent = messageView ?? PendingMessage;
+  const MessageComponent = messageModule?.Message ?? PendingMessage;
   const isGuest = userId.startsWith('guest_');
   const welcomeMessage = isGuest ? GUEST_WELCOME : MEMBER_WELCOME;
   const initialChatState = useInitialChat(userId, welcomeMessage);
   const [conversations, setConversations] = useState(initialChatState.conversations);
   const [currentConversationId, setCurrentConversationId] = useState(initialChatState.currentId);
-  const [streamingState, setStreamingState] = useState<{ conversationId: string; message: Message } | null>(null);
+  const [hydratedConversationId, setHydratedConversationId] = useState<string | null>(() => (
+    initialChatState.messageTarget || initialChatState.scrollPositions[initialChatState.currentId] !== undefined
+      ? initialChatState.currentId
+      : null
+  ));
+  const [streamingStore] = useState(() => createExternalStore<StreamingTurnSnapshot>(INITIAL_STREAMING_SNAPSHOT));
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
   const [isClearing, setIsClearing] = useState(false);
-  const [input, setInput] = useState(
-    () => initialChatState.conversations[initialChatState.currentId]?.draft ?? ''
-  );
+  const initialDraft = initialChatState.conversations[initialChatState.currentId]?.draft ?? '';
+  const [inputStore] = useState(() => createExternalStore<string>(initialDraft));
+  const setStreamingState = useCallback((next: { conversationId: string; message: Message } | null) => {
+    const current = streamingStore.getSnapshot();
+    if (current.streamingState === next) return;
+    streamingStore.set({ ...current, streamingState: next });
+  }, [streamingStore]);
+  const setActivities = useCallback((next: StreamActivity[]) => {
+    const current = streamingStore.getSnapshot();
+    if (current.activities === next) return;
+    streamingStore.set({ ...current, activities: next });
+  }, [streamingStore]);
+  const setTurnElapsedMs = useCallback((next: number) => {
+    const current = streamingStore.getSnapshot();
+    if (current.turnElapsedMs === next) return;
+    streamingStore.set({ ...current, turnElapsedMs: next });
+  }, [streamingStore]);
+  const setInput = useCallback((value: string) => {
+    inputStore.set(value);
+  }, [inputStore]);
   const [isListening, setIsListening] = useState(false);
   const [isSpeechRecognitionSupported] = useState(
     () => ENV.ENABLE_VOICE && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition)
   );
-  const [speechRecognition, setSpeechRecognition] = useState<SpeechRecognition | null>(null);
+  const speechRecognitionRef = useRef<SpeechRecognition | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [isMuted, setIsMuted] = useState<boolean>(() => {
     try {
@@ -833,11 +946,8 @@ const ChatSession = ({
       return true;
     }
   });
-  // What the assistant is doing while the user waits; replaces a bare spinner.
-  const [activities, setActivities] = useState<StreamActivity[]>([]);
-  // Re-rendered once a second while a turn is in flight, so a long wait visibly
-  // counts up instead of sitting on a motionless spinner.
-  const [turnElapsedMs, setTurnElapsedMs] = useState(0);
+  // Streaming activities & elapsed time live in streamingStore so updates
+  // re-render only StreamingTurnView instead of ChatSession.
   const [completedTrail, setCompletedTrail] = useState<CompletedTrail | null>(null);
   const [captchaMessageId, setCaptchaMessageId] = useState<string>();
   const showCaptcha = Boolean(captchaMessageId);
@@ -889,6 +999,7 @@ const ChatSession = ({
   const [showExamples, setShowExamples] = useState(true);
   const [usage, setUsage] = useState<UsageData | null>(null);
   const [usageRefresh, setUsageRefresh] = useState(0);
+  const showUsageMeter = useMediaMinWidth(600) && !isGuest;
   const [autoFollow, setAutoFollow] = useState(true);
   const [reduceMotion, setReduceMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [announcement, setAnnouncement] = useState('');
@@ -945,7 +1056,7 @@ const ChatSession = ({
   const draftRevisionRef = useRef(0);
   const turnstileWidgetRef = useRef<string | null>(null);
   const streamingFrameRef = useRef<number | null>(null);
-  const inputRef = useRef(input);
+  const inputRef = useRef(initialDraft);
   const mutedRef = useRef(isMuted);
   const isClearingRef = useRef(false);
   /** A /usage fetch runs outside activeTurnRef; this keeps it single-flight too. */
@@ -971,19 +1082,15 @@ const ChatSession = ({
   const runTurnRef = useRef<(params: TurnParams) => Promise<void>>(async () => {});
 
   const isLoading = activeRequestId !== null || isClearing;
-  const inputBytes = byteLength(input);
-  const containerBg = theme.palette.background.paper;
-  const borderColor = theme.palette.divider;
 
   useEffect(() => { currentConversationIdRef.current = currentConversationId; }, [currentConversationId]);
-  useEffect(() => { inputRef.current = input; }, [input]);
   useEffect(() => { isClearingRef.current = isClearing; }, [isClearing]);
   useEffect(() => { isOnlineRef.current = isOnline; }, [isOnline]);
   useEffect(() => { composerAttachmentsRef.current = composerAttachments; }, [composerAttachments]);
   useEffect(() => { attachmentBusyRef.current = attachmentBusy; }, [attachmentBusy]);
   useEffect(() => {
     mutedRef.current = isMuted;
-    AudioService.setMuted(isMuted || !ENV.ENABLE_VOICE);
+    syncAudioMutedIfLoaded(isMuted || !ENV.ENABLE_VOICE);
   }, [isMuted]);
 
   const persistScrollPositions = useCallback(() => {
@@ -1035,7 +1142,7 @@ const ChatSession = ({
     tick();
     const timer = window.setInterval(tick, ELAPSED_TICK_MS);
     return () => window.clearInterval(timer);
-  }, [isLoading]);
+  }, [isLoading, setTurnElapsedMs]);
 
   const defaultConversation = useMemo<Conversation>(() => ({
     id: currentConversationId,
@@ -1056,14 +1163,22 @@ const ChatSession = ({
   useEffect(() => {
     if (checkedCapabilities !== undefined) return;
     const controller = new AbortController();
-    void ChatAPI.getChatCapabilities(controller.signal).then(result => {
+    const useBootstrap = initialCapabilitiesPromise !== null
+      && !consumedCapabilitiesBootstraps.has(initialCapabilitiesPromise);
+    if (useBootstrap && initialCapabilitiesPromise) {
+      consumedCapabilitiesBootstraps.add(initialCapabilitiesPromise);
+    }
+    const request = useBootstrap && initialCapabilitiesPromise
+      ? initialCapabilitiesPromise.then(normalizeCapabilities)
+      : ChatAPI.getChatCapabilities(controller.signal);
+    void request.then(result => {
       // The normalizer returns the shared default for an invalid response.
       if (!controller.signal.aborted) setCapabilities(result === DEFAULT_CHAT_CAPABILITIES ? null : result);
     }).catch(() => {
       if (!controller.signal.aborted) setCapabilities(null);
     });
     return () => controller.abort();
-  }, [checkedCapabilities, userId]);
+  }, [checkedCapabilities, initialCapabilitiesPromise, userId]);
 
   useEffect(() => {
     if (!currentConversation.supportCaseId || isGuest || !capabilities.features.guided_support) return;
@@ -1078,12 +1193,34 @@ const ChatSession = ({
     return () => controller.abort();
   }, [capabilities.features.guided_support, currentConversation.supportCaseId, currentConversationId, isGuest]);
 
+  const lastPersistedConversationsRef = useRef<ConversationMap | null>(null);
+  const pendingDraftsRef = useRef<Record<string, { draft: string; draftUpdatedAt: number }>>({});
+
+  const foldPendingDrafts = useCallback((base: ConversationMap): ConversationMap => {
+    const pending = pendingDraftsRef.current;
+    const ids = Object.keys(pending);
+    if (!ids.length) return base;
+    let next: ConversationMap | null = null;
+    for (const id of ids) {
+      const entry = pending[id];
+      const existing = base[id];
+      if (!existing) continue;
+      if (existing.draft === entry.draft && (existing.draftUpdatedAt ?? 0) >= entry.draftUpdatedAt) continue;
+      if (!next) next = { ...base };
+      next[id] = { ...existing, draft: entry.draft, draftUpdatedAt: entry.draftUpdatedAt };
+    }
+    return next ?? base;
+  }, []);
+
   /** Persists the composed v5 store and reflects quota evictions in memory. */
   const persistStore = useCallback(() => {
     if (storageLoadUnavailableRef.current) return;
+    const merged = foldPendingDrafts(conversationsRef.current);
+    conversationsRef.current = merged;
+    lastPersistedConversationsRef.current = merged;
     const result = saveStore(userId, {
       version: 5,
-      conversations: conversationsRef.current,
+      conversations: merged,
       tombstones: tombstonesRef.current,
       explicitDeletions: explicitDeletionsRef.current,
       pendingServerDeletions: pendingDeletionsRef.current,
@@ -1114,7 +1251,7 @@ const ChatSession = ({
     } else if (!result.persisted) {
       queueMicrotask(() => setErrorMessage('Browser storage is full. New chat history will not persist after reload.'));
     }
-  }, [userId]);
+  }, [foldPendingDrafts, userId]);
 
   /**
    * Draft keystrokes rebuild the conversations map on every character; a full
@@ -1130,12 +1267,37 @@ const ChatSession = ({
   const recoveryRef = useRef<{ conversation: Conversation; deferred: boolean } | null>(null);
 
   const flushPersistTimer = useCallback(() => {
-    if (persistTimerRef.current === null && !recoveryRef.current?.deferred) return;
+    const hasPendingDrafts = Object.keys(pendingDraftsRef.current).length > 0;
+    if (persistTimerRef.current === null && !hasPendingDrafts && !recoveryRef.current?.deferred) return;
     if (persistTimerRef.current !== null) window.clearTimeout(persistTimerRef.current);
     persistTimerRef.current = null;
     recoveryRef.current = null;
     persistStore();
+    pendingDraftsRef.current = {};
   }, [persistStore]);
+
+  const flushPendingDraftsToState = useCallback(() => {
+    if (persistTimerRef.current !== null) {
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    const pending = pendingDraftsRef.current;
+    if (Object.keys(pending).length === 0) return;
+    pendingDraftsRef.current = {};
+    setConversations(previous => {
+      let next: ConversationMap | null = null;
+      for (const [id, entry] of Object.entries(pending)) {
+        const existing = previous[id];
+        if (!existing) continue;
+        if (existing.draft === entry.draft && (existing.draftUpdatedAt ?? 0) >= entry.draftUpdatedAt) continue;
+        if (!next) next = { ...previous };
+        next[id] = { ...existing, draft: entry.draft, draftUpdatedAt: entry.draftUpdatedAt };
+      }
+      if (!next) return previous;
+      conversationsRef.current = next;
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     conversationsRef.current = conversations;
@@ -1145,6 +1307,7 @@ const ChatSession = ({
     const recovery = recoveryRef.current;
     if (recovery?.deferred && recovery.conversation === conversations[currentConversationId]) return;
     if (recovery && recovery.conversation !== conversations[currentConversationId]) recoveryRef.current = null;
+    const hadPendingPersist = persistTimerRef.current !== null;
     if (persistTimerRef.current !== null) {
       window.clearTimeout(persistTimerRef.current);
       persistTimerRef.current = null;
@@ -1155,10 +1318,16 @@ const ChatSession = ({
         persistTimerRef.current = null;
         persistStore();
       }, PERSIST_DEBOUNCE_MS);
+    } else if (!hadPendingPersist && lastPersistedConversationsRef.current === conversations) {
+      // Switching conversations without mutating the store only needs the
+      // active conversation pointer updated, skipping a full 50-chat write.
+      if (!storageLoadUnavailableRef.current) {
+        saveCurrentConversationId(userId, currentConversationId);
+      }
     } else {
       persistStore();
     }
-  }, [conversations, currentConversationId, persistStore]);
+  }, [conversations, currentConversationId, persistStore, userId]);
 
   useEffect(() => {
     const flushOnHide = () => {
@@ -1260,6 +1429,7 @@ const ChatSession = ({
 
   /** Draft edits persist without changing updatedAt, so typing does not reorder history. */
   const setConversationDraft = useCallback((conversationId: string, value: string) => {
+    delete pendingDraftsRef.current[conversationId];
     setConversations(previous => {
       const conversation = previous[conversationId];
       if (!conversation || conversation.draft === value) return previous;
@@ -1284,8 +1454,21 @@ const ChatSession = ({
     draftRevisionRef.current++;
     inputRef.current = value;
     setInput(value);
-    setConversationDraft(currentConversationIdRef.current, value);
-  }, [setConversationDraft]);
+    const conversationId = currentConversationIdRef.current;
+    const existing = conversationsRef.current[conversationId];
+    if (!existing) return;
+    const currentDraft = pendingDraftsRef.current[conversationId]?.draft ?? existing.draft;
+    if (currentDraft === value) return;
+    pendingDraftsRef.current[conversationId] = {
+      draft: value,
+      draftUpdatedAt: Date.now(),
+    };
+    if (persistTimerRef.current !== null) window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = window.setTimeout(() => {
+      persistTimerRef.current = null;
+      flushPendingDraftsToState();
+    }, PERSIST_DEBOUNCE_MS);
+  }, [flushPendingDraftsToState, setInput]);
 
   const setComposerAttachmentsForConversation = useCallback((
     conversationId: string,
@@ -1406,19 +1589,7 @@ const ChatSession = ({
   const applyCloudWinner = useCallback((saved: SavedConversation) => {
     setConversations(previous => {
       if (tombstonesRef.current[saved.id] !== undefined) return previous;
-      const local = previous[saved.id];
-      const preserveLocalMetadata = Boolean(local) && (
-        Boolean(metadataDesiredStateRef.current[saved.id])
-        || (local.metadataRevision ?? 0) > saved.metadata_revision
-      );
-      const winner = !local || saved.updated_at >= local.updatedAt
-        ? savedConversationToLocal(saved, local, preserveLocalMetadata)
-        : {
-          ...local,
-          cloudRevision: saved.revision,
-          cloudUpdatedAt: saved.updated_at,
-          ...(!preserveLocalMetadata ? savedMetadata(saved) : {}),
-        };
+      const winner = mergeSavedRecord(saved, previous[saved.id], !!metadataDesiredStateRef.current[saved.id]);
       const next = enforceCapWithLocalTrim({ ...previous, [saved.id]: winner }, currentConversationIdRef.current);
       conversationsRef.current = next;
       return next;
@@ -1491,7 +1662,7 @@ const ChatSession = ({
       }
       setStreamingState(null);
       setActiveRequestId(null);
-      AudioService.stop();
+      stopAudioIfLoaded();
       setSpeakingMessageId(null);
     }
 
@@ -1515,7 +1686,7 @@ const ChatSession = ({
       if (!next[selectedId]) next[selectedId] = createNewConversation(selectedId, welcomeMessage);
       currentConversationIdRef.current = selectedId;
       requestedConversationIdRef.current = selectedId;
-      const selectedDraft = next[selectedId]?.draft ?? '';
+      const selectedDraft = pendingDraftsRef.current[selectedId]?.draft ?? next[selectedId]?.draft ?? '';
       inputRef.current = selectedDraft;
       setCurrentConversationId(selectedId);
       setInput(selectedDraft);
@@ -1534,7 +1705,7 @@ const ChatSession = ({
     });
     if (announce) setAnnouncement('A chat deleted from your account on another device was removed here too.');
     return true;
-  }, [cancelPendingCaptcha, welcomeMessage]);
+  }, [cancelPendingCaptcha, setInput, setStreamingState, welcomeMessage]);
 
   const syncConversationToCloud = useCallback(async (
     conversationId: string,
@@ -1647,7 +1818,7 @@ const ChatSession = ({
     setActivities([]);
     setTurnElapsedMs(0);
     return true;
-  }, [cancelStreamingFrame]);
+  }, [cancelStreamingFrame, setActivities, setStreamingState, setTurnElapsedMs]);
 
   const abortActiveTurn = useCallback((persistPartial: boolean) => {
     const turn = activeTurnRef.current;
@@ -1696,17 +1867,18 @@ const ChatSession = ({
     if (persistPartial && turn.activities.some(activity => activity.label === 'Working in managed Windows')) {
       setErrorMessage('The response stream stopped. The Windows task may still be running. Ask for its status or cancellation before starting it again.');
     }
-    AudioService.stop();
+    stopAudioIfLoaded();
     setSpeakingMessageId(null);
-  }, [cancelStreamingFrame, updateConversationById]);
+  }, [cancelStreamingFrame, setActivities, setStreamingState, updateConversationById]);
 
   const stopListening = useCallback(() => {
     keepListeningRef.current = false;
-    if (speechRecognition) {
-      try { speechRecognition.stop(); } catch { /* browser already stopped */ }
+    const recognition = speechRecognitionRef.current;
+    if (recognition) {
+      try { recognition.stop(); } catch { /* browser already stopped */ }
     }
     setIsListening(false);
-  }, [speechRecognition]);
+  }, []);
 
   const createAndSelectConversation = useCallback((recoveredDraft?: string) => {
     cloudInitialSelectionResolvedRef.current = true;
@@ -1737,7 +1909,7 @@ const ChatSession = ({
     setShowExamples(true);
     setAutoFollow(true);
     writeConversationUrl(id, recoveredDraft === undefined ? 'push' : 'replace');
-  }, [enforceCapWithLocalTrim, welcomeMessage]);
+  }, [enforceCapWithLocalTrim, setInput, welcomeMessage]);
 
   const handleNewConversation = useCallback(() => {
     stopListening();
@@ -1799,13 +1971,19 @@ const ChatSession = ({
     stopListening();
     abortActiveTurn(true);
     cancelPendingCaptcha();
-    AudioService.stop();
+    flushPendingDraftsToState();
+    stopAudioIfLoaded();
     setSpeakingMessageId(null);
     currentConversationIdRef.current = conversationId;
+    setHydratedConversationId(
+      scrollPositionsRef.current[conversationId] !== undefined || pendingMessageTargetRef.current
+        ? conversationId
+        : null,
+    );
     setCurrentConversationId(conversationId);
     const selected = conversationsRef.current[conversationId] ?? incoming;
     setAnnouncement(`${selected?.title ?? 'Conversation'} selected. ${selected?.messages.length ?? 0} messages.`);
-    const selectedDraft = selected?.draft ?? '';
+    const selectedDraft = pendingDraftsRef.current[conversationId]?.draft ?? selected?.draft ?? '';
     inputRef.current = selectedDraft;
     setInput(selectedDraft);
     setErrorMessage('');
@@ -1817,7 +1995,7 @@ const ChatSession = ({
       outcome: updateUrl ? 'history' : 'navigation',
       value: selected?.messages.length,
     });
-  }, [abortActiveTurn, cancelPendingCaptcha, stopListening]);
+  }, [abortActiveTurn, cancelPendingCaptcha, flushPendingDraftsToState, setInput, stopListening]);
 
   /** Open only an approach that is still in the current, identity-scoped history. */
   const openRelatedApproach = useCallback((conversationId: string, messageId?: string) => {
@@ -2023,11 +2201,11 @@ const ChatSession = ({
   }, [updateConversationLibraryState]);
 
   const handleBulkArchive = useCallback((conversationIds: readonly string[]) => {
-    void settleInBatches(conversationIds.map(id => () => updateConversationLibraryState(id, { archived: true })));
+    void settleLimited(conversationIds.map(id => () => updateConversationLibraryState(id, { archived: true })));
   }, [updateConversationLibraryState]);
 
   const handleBulkRestore = useCallback((conversationIds: readonly string[]) => {
-    void settleInBatches(conversationIds.map(id => () => updateConversationLibraryState(id, { archived: false })));
+    void settleLimited(conversationIds.map(id => () => updateConversationLibraryState(id, { archived: false })));
   }, [updateConversationLibraryState]);
 
   const requestBulkDelete = useCallback((conversationIds: readonly string[]) => {
@@ -2221,7 +2399,7 @@ const ChatSession = ({
     stopListening();
     abortActiveTurn(false);
     cancelPendingCaptcha();
-    AudioService.stop();
+    stopAudioIfLoaded();
 
     // Defense in depth: the dialog already quiesces before the server request,
     // but keep the guard asserted throughout the irreversible local reset.
@@ -2325,7 +2503,7 @@ const ChatSession = ({
     }
 
     setAnnouncement('Saved AI chat data was deleted. A new empty chat is ready.');
-  }, [abortActiveTurn, cancelPendingCaptcha, quiesceCloudSync, stopListening, userId, welcomeMessage]);
+  }, [abortActiveTurn, cancelPendingCaptcha, quiesceCloudSync, setActivities, setInput, setStreamingState, stopListening, userId, welcomeMessage]);
 
   /**
    * Member bootstrap: hydrate the newest cloud records, resolve each local/cloud
@@ -2385,7 +2563,7 @@ const ChatSession = ({
         }
 
         const tombstoned = summaries.filter(summary => explicitDeletionsRef.current[summary.id] !== undefined);
-        const tombstoneResults = await settleInBatches(tombstoned.map(summary => async () => {
+        const tombstoneResults = await settleLimited(tombstoned.map(summary => async () => {
           try {
             await ChatAPI.deleteSavedConversation(summary.id, summary.revision, { signal: controller.signal });
           } catch (error) {
@@ -2399,12 +2577,17 @@ const ChatSession = ({
               throw conflictError;
             }
           }
-        }));
+        }), controller.signal);
         const tombstoneDeleteFailed = tombstoneResults.some(result => result.status === 'rejected');
 
         if (!active || controller.signal.aborted) return;
-        const requestedId = initialHydration ? requestedConversationIdRef.current : null;
-        const priorityId = requestedId ?? currentConversationIdRef.current;
+        const resolving = initialHydration && !cloudInitialSelectionResolvedRef.current;
+        const requestedId = resolving ? requestedConversationIdRef.current : null;
+        const newest = resolving && initialChatState.createdFallback
+          ? summaries.filter(row => !row.archived_at && tombstonesRef.current[row.id] === undefined)
+            .sort((a, b) => b.updated_at - a.updated_at)[0]
+          : undefined;
+        const priorityId = requestedId ?? newest?.id ?? currentConversationIdRef.current;
         const cached: SavedConversationSummary[] = [];
         const detailIds: string[] = [];
         for (const summary of summaries) {
@@ -2420,104 +2603,119 @@ const ChatSession = ({
           detailIds.unshift(requestedId);
         }
         const readAt = Date.now();
-        const settled = await settleInBatches(
-          detailIds.map(id => () => ChatAPI.getSavedConversation(id, { signal: controller.signal }))
-        );
+        const inFlight = (id: string) => activeTurnRef.current?.conversationId === id
+          || pendingCaptchaRef.current?.params.conversationId === id;
+        const applyDetails = (records: SavedConversation[]) => {
+          // Read the current state both times. Typing, switching, attachments
+          // and deletion in another tab all take precedence over a late read.
+          const applyInitialSelection = initialHydration && !cloudInitialSelectionResolvedRef.current;
+          let merged = { ...conversationsRef.current };
+          for (const remote of records) {
+            if (tombstonesRef.current[remote.id] !== undefined || inFlight(remote.id)) continue;
+            merged[remote.id] = mergeSavedRecord(
+              remote, merged[remote.id], !!metadataDesiredStateRef.current[remote.id], readAt,
+            );
+          }
+
+          const newestCloudId = [...cached, ...records]
+            .filter(({ id }) => merged[id] && !merged[id].archivedAt)
+            .sort((left, right) => right.updated_at - left.updated_at)[0]?.id;
+          const fallback = merged[initialChatState.currentId];
+          if (applyInitialSelection && initialChatState.createdFallback && newestCloudId && fallback
+            && !cloudSyncable(fallback) && !fallback.draft) {
+            delete merged[initialChatState.currentId];
+          }
+          const selectedBeforeRefresh = currentConversationIdRef.current;
+          const selectedId = applyInitialSelection
+            ? requestedId && merged[requestedId]
+              ? requestedId
+              : initialChatState.createdFallback && newestCloudId
+                ? newestCloudId
+                : merged[selectedBeforeRefresh]
+                  ? selectedBeforeRefresh
+                  : Object.keys(merged)[0]
+            : merged[selectedBeforeRefresh]
+              ? selectedBeforeRefresh
+              : Object.keys(merged)[0];
+          if (!selectedId) throw new Error('Cloud history returned no selectable conversation');
+          merged = enforceCapWithLocalTrim(merged, selectedId);
+          conversationsRef.current = merged;
+          setConversations(merged);
+          if (applyInitialSelection || selectedId !== selectedBeforeRefresh) {
+            currentConversationIdRef.current = selectedId;
+            setCurrentConversationId(selectedId);
+            const selectedDraft = merged[selectedId]?.draft ?? '';
+            inputRef.current = selectedDraft;
+            setInput(selectedDraft);
+            setShowExamples((merged[selectedId]?.messages.length ?? 0) <= 1);
+            writeConversationUrl(selectedId, 'replace');
+          }
+          if (applyInitialSelection) cloudInitialSelectionResolvedRef.current = true;
+          return merged;
+        };
+
+        // Publish only the requested record early. The background merge
+        // excludes it so a send, draft or metadata edit cannot be replayed.
+        const settled = await settleLimited(detailIds.map(id => async () => {
+          const { conversation } = await ChatAPI.getSavedConversation(id, { signal: controller.signal });
+          if (conversation.id !== id) throw new Error('Unexpected cloud conversation');
+          if (id === priorityId && detailIds.length > 1 && active && !controller.signal.aborted
+            && tombstonesRef.current[id] === undefined && !inFlight(id)
+            && (initialHydration && !cloudInitialSelectionResolvedRef.current
+              ? !!requestedId || !conversation.archived_at
+              : currentConversationIdRef.current === id)) {
+            applyDetails([conversation]);
+            return null;
+          }
+          return conversation;
+        }), controller.signal);
         if (!active || controller.signal.aborted) return;
         let detailReadFailed = false;
+        const remaining: SavedConversation[] = [];
         settled.forEach((result, index) => {
-          if (result.status !== 'rejected') return;
-          if (missingSavedChat(result.reason)) {
+          if (result.status === 'fulfilled') {
+            if (result.value) remaining.push(result.value);
+          } else if (missingSavedChat(result.reason)) {
             removeRemotelyDeletedConversation(detailIds[index], false, result.reason.code === 'conversation_deleted');
           } else detailReadFailed = true;
         });
-        const saved = settled.flatMap(result => result.status === 'fulfilled' ? [result.value.conversation] : []);
-
-        // The request may have started as initial hydration, but user intent
-        // always wins if they typed, attached a file, opened another chat, or
-        // created a new one while cloud details were in flight.
-        const applyInitialSelection = initialHydration && !cloudInitialSelectionResolvedRef.current;
-        let merged = { ...conversationsRef.current };
-        for (const remote of saved) {
-          if (tombstonesRef.current[remote.id] !== undefined) continue;
-          const local = merged[remote.id];
-          const preserveLocalMetadata = Boolean(local) && (
-            Boolean(metadataDesiredStateRef.current[remote.id])
-            || (local.metadataRevision ?? 0) > remote.metadata_revision
-          );
-          merged[remote.id] = !local || remote.updated_at >= local.updatedAt
-            ? { ...savedConversationToLocal(remote, local, preserveLocalMetadata), cloudReadAt: readAt }
-            : {
-              ...local,
-              cloudRevision: remote.revision,
-              cloudUpdatedAt: remote.updated_at,
-              ...(!preserveLocalMetadata ? savedMetadata(remote) : {}),
-            };
-        }
-
-        const newestCloudId = [...cached, ...saved]
-          .filter(({ id }) => merged[id] && !merged[id].archivedAt)
-          .sort((left, right) => right.updated_at - left.updated_at)[0]?.id;
-        const fallback = merged[initialChatState.currentId];
-        if (applyInitialSelection && initialChatState.createdFallback && newestCloudId && fallback
-          && !cloudSyncable(fallback) && !fallback.draft) {
-          delete merged[initialChatState.currentId];
-        }
-        const selectedBeforeRefresh = currentConversationIdRef.current;
-        const selectedId = applyInitialSelection
-          ? requestedId && merged[requestedId]
-            ? requestedId
-            : initialChatState.createdFallback && newestCloudId
-              ? newestCloudId
-              : merged[selectedBeforeRefresh]
-                ? selectedBeforeRefresh
-                : Object.keys(merged)[0]
-          : merged[selectedBeforeRefresh]
-            ? selectedBeforeRefresh
-            : Object.keys(merged)[0];
-        if (!selectedId) throw new Error('Cloud history returned no selectable conversation');
-        merged = enforceCapWithLocalTrim(merged, selectedId);
-        conversationsRef.current = merged;
-        setConversations(merged);
-        if (applyInitialSelection || selectedId !== selectedBeforeRefresh) {
-          currentConversationIdRef.current = selectedId;
-          setCurrentConversationId(selectedId);
-          const selectedDraft = merged[selectedId]?.draft ?? '';
-          inputRef.current = selectedDraft;
-          setInput(selectedDraft);
-          setShowExamples((merged[selectedId]?.messages.length ?? 0) <= 1);
-          writeConversationUrl(selectedId, 'replace');
-        }
-        if (applyInitialSelection) cloudInitialSelectionResolvedRef.current = true;
+        const merged = applyDetails(remaining);
 
         let bootstrapSucceeded = !tombstoneDeleteFailed && !detailReadFailed;
         let alreadyUploaded = false;
         try { alreadyUploaded = localStorage.getItem(cloudBootstrapStorageKey(userId)) === 'complete'; } catch { /* optional */ }
         const uploadIds = Object.values(merged)
-            .filter(conversation => cloudSyncable(conversation)
-              && conversation.cloudSyncedLocalUpdatedAt !== conversation.updatedAt)
-            .map(conversation => conversation.id);
+          .filter(conversation => !inFlight(conversation.id) && cloudSyncable(conversation)
+            && conversation.cloudSyncedLocalUpdatedAt !== conversation.updatedAt)
+          .map(conversation => conversation.id);
         for (const conversationId of uploadIds) {
-          if (!await syncConversationToCloud(conversationId, controller.signal)) bootstrapSucceeded = false;
+          if (!active || controller.signal.aborted) return;
+          if (!inFlight(conversationId) && !await syncConversationToCloud(conversationId, controller.signal)) bootstrapSucceeded = false;
         }
-        if (!alreadyUploaded && uploadIds.length > 0 && bootstrapSucceeded) {
+        // A turn started during the restore belongs to the debounced writer.
+        // Its unfinished message must never be uploaded or reported as a
+        // failed deletion while the user is still waiting for an answer.
+        if (!active || controller.signal.aborted) return;
+        const dirtyWritesRemain = Object.values(conversationsRef.current).some(conversation => (
+          cloudSyncable(conversation) && conversation.cloudSyncedLocalUpdatedAt !== conversation.updatedAt
+        ));
+        if (!alreadyUploaded && uploadIds.length > 0 && bootstrapSucceeded && !dirtyWritesRemain) {
           try { localStorage.setItem(cloudBootstrapStorageKey(userId), 'complete'); } catch { /* optional */ }
         }
-        const dirtyWritesRemain = Object.values(conversationsRef.current).some(conversation => (
-          cloudSyncable(conversation)
-          && conversation.cloudSyncedLocalUpdatedAt !== conversation.updatedAt
-        ));
-        if (dirtyWritesRemain) bootstrapSucceeded = false;
-        if (!active || controller.signal.aborted) return;
         setCloudReady(true);
         setCloudStatus(bootstrapSucceeded ? 'synced' : 'error');
-        if (bootstrapSucceeded) reportCloudRecovery();
-        else reportCloudFailure(detailReadFailed ? 'history_detail' : 'pending_deletion');
-        if (!bootstrapSucceeded) {
+        if (bootstrapSucceeded) {
+          if (!dirtyWritesRemain) reportCloudRecovery();
+        } else {
+          if (detailReadFailed || tombstoneDeleteFailed) {
+            reportCloudFailure(detailReadFailed ? 'history_detail' : 'pending_deletion');
+          }
           setCloudErrorAction('retry');
           setCloudError(previous => previous || (detailReadFailed
             ? 'Some account history could not be loaded. Local chats remain available; reload to retry.'
-            : 'A cloud deletion is still pending. It will retry when history reloads.'));
+            : tombstoneDeleteFailed
+              ? 'A cloud deletion is still pending. It will retry when history reloads.'
+              : 'Some chats could not be saved. Your local changes are still here.'));
         }
       } catch (error) {
         if (!active || controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
@@ -2537,7 +2735,7 @@ const ChatSession = ({
       controller.abort();
       if (cloudBootstrapAbortRef.current === controller) cloudBootstrapAbortRef.current = null;
     };
-  }, [cloudRefreshGeneration, cloudSyncPaused, enforceCapWithLocalTrim, initialChatState.createdFallback, initialChatState.currentId, isGuest, removeRemotelyDeletedConversation, reportCloudFailure, reportCloudRecovery, syncConversationToCloud, userId]);
+  }, [cloudRefreshGeneration, cloudSyncPaused, enforceCapWithLocalTrim, initialChatState.createdFallback, initialChatState.currentId, isGuest, removeRemotelyDeletedConversation, reportCloudFailure, reportCloudRecovery, setInput, syncConversationToCloud, userId]);
 
   const cloudDirtySignature = useMemo(() => Object.values(conversations)
     .filter(conversation => !isGuest
@@ -2696,13 +2894,15 @@ const ChatSession = ({
   }, [abortActiveTurn, cancelPendingCaptcha, createAndSelectConversation, enforceCapWithLocalTrim, handleSelectConversation, stopListening, userId]);
 
   useEffect(() => {
-    if (isGuest) return;
-    let cancelled = false;
-    ChatAPI.getUsage()
-      .then(value => { if (!cancelled) setUsage(value); })
-      .catch(() => { if (!cancelled) setUsage(null); });
-    return () => { cancelled = true; };
-  }, [isGuest, usageRefresh, userId]);
+    // Only the optional header read follows the breakpoint. Explicit /usage
+    // requests and server-side quota enforcement are independent.
+    if (!showUsageMeter) return;
+    const controller = new AbortController();
+    ChatAPI.getUsage(controller.signal)
+      .then(value => { if (!controller.signal.aborted) setUsage(value); })
+      .catch(() => { if (!controller.signal.aborted) setUsage(null); });
+    return () => controller.abort();
+  }, [showUsageMeter, usageRefresh, userId]);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -2788,7 +2988,7 @@ const ChatSession = ({
         status: 'complete' as const,
       }],
     }));
-  }, [isGuest, setConversationDraft, updateConversationById]);
+  }, [isGuest, setConversationDraft, setInput, updateConversationById]);
 
   /** Transactionally resets the current conversation after the server confirms. */
   const handleClearCommand = useCallback(async (conversationId: string) => {
@@ -2817,7 +3017,7 @@ const ChatSession = ({
     } finally {
       setIsClearing(false);
     }
-  }, [updateConversationById, welcomeMessage]);
+  }, [setInput, updateConversationById, welcomeMessage]);
 
   const requestClearConversation = useCallback((conversationId: string) => {
     if (conversationsRef.current[conversationId]) setClearConversationId(conversationId);
@@ -2868,7 +3068,7 @@ const ChatSession = ({
     const history = serializeConversationHistory(baseMessages);
 
     stopListening();
-    AudioService.stop();
+    stopAudioIfLoaded();
     setErrorMessage('');
     setShowExamples(false);
     setAutoFollow(true);
@@ -2936,6 +3136,7 @@ const ChatSession = ({
       annotations: [],
       activities: [],
       startedAt,
+      startedWallTime: Date.now(),
       firstTokenReported: false,
       rollbackMessages: params.rollbackMessages,
       rollbackTitle: params.rollbackTitle,
@@ -2952,16 +3153,24 @@ const ChatSession = ({
         streamingFrameRef.current = null;
         const active = activeTurnRef.current;
         if (!active || active.requestId !== requestId) return;
-        setStreamingState({
-          conversationId,
-          message: {
-            id: `${requestId}_stream`,
-            role: 'ai',
-            rawContent: active.partialText,
-            timestamp: Date.now(),
-            status: 'sending',
-            annotations: active.annotations,
-          },
+        const current = streamingStore.getSnapshot();
+        const nextStreamingState = active.partialText || active.annotations.length
+          ? {
+            conversationId,
+            message: {
+              id: `${requestId}_stream`,
+              role: 'ai' as const,
+              rawContent: active.partialText,
+              timestamp: active.startedWallTime,
+              status: 'sending' as const,
+              annotations: active.annotations,
+            },
+          }
+          : current.streamingState;
+        streamingStore.set({
+          ...current,
+          streamingState: nextStreamingState,
+          activities: active.activities,
         });
       });
     };
@@ -3103,7 +3312,11 @@ const ChatSession = ({
       setUsageRefresh(value => value + 1);
       if (ENV.ENABLE_VOICE && !mutedRef.current) {
         setSpeakingMessageId(answerId);
-        void AudioService.playTTS(result.text)
+        void loadSpeechModule()
+          .then(({ AudioService }) => {
+            AudioService.setMuted(mutedRef.current || !ENV.ENABLE_VOICE);
+            return AudioService.playTTS(result.text);
+          })
           .catch(error => console.error('TTS playback failed:', error))
           .finally(() => setSpeakingMessageId(current => current === answerId ? null : current));
       }
@@ -3211,24 +3424,17 @@ const ChatSession = ({
     enforceCapWithLocalTrim,
     handleUsageCommand,
     requestClearConversation,
+    setActivities,
     setConversationDraft,
+    setInput,
+    setTurnElapsedMs,
     stopListening,
+    streamingStore,
     updateConversationById,
     updateMessage,
   ]);
 
   useEffect(() => { runTurnRef.current = runTurn; }, [runTurn]);
-
-  useLayoutEffect(() => {
-    const turn = activeTurnRef.current;
-    if (!turn?.firstTokenReported || turn.firstFrameMs !== undefined
-      || streamingState?.conversationId !== currentConversationId
-      || document.visibilityState !== 'visible') return;
-    const frame = requestAnimationFrame(() => {
-      if (document.visibilityState === 'visible') turn.firstFrameMs = performance.now() - turn.startedAt;
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [currentConversationId, streamingState]);
 
   const handleSendMessage = useCallback(async (messageContent: string | null = null) => {
     if (attachmentBusyRef.current) {
@@ -3448,7 +3654,7 @@ const ChatSession = ({
       conversationsRef.current = next;
       return next;
     });
-    AudioService.stop();
+    stopAudioIfLoaded();
     setSpeakingMessageId(null);
     currentConversationIdRef.current = id;
     setCurrentConversationId(id);
@@ -3464,7 +3670,7 @@ const ChatSession = ({
       outcome: 'branch',
       value: branched.messages.length,
     });
-  }, [branchGuard, capabilities.features.branches, enforceCapWithLocalTrim, requestPreservedFork]);
+  }, [branchGuard, capabilities.features.branches, enforceCapWithLocalTrim, requestPreservedFork, setInput]);
 
   const handleEditMessage = useCallback((id: string, newContent: string) => {
     if (!isOnlineRef.current) {
@@ -3537,55 +3743,75 @@ const ChatSession = ({
     });
   }, [branchGuard, runTurn]);
 
-  useEffect(() => {
-    if (!ENV.ENABLE_VOICE) return;
-    const Constructor = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Constructor) return;
-    const recognition = configureSpeechRecognition(new Constructor());
-    recognition.onresult = event => {
-      const transcript = Array.from(event.results).map(result => result[0].transcript).join('');
-      const prefix = dictationPrefixRef.current;
-      setCurrentDraft(`${prefix}${prefix && transcript ? ' ' : ''}${transcript}`);
-    };
-    recognition.onerror = event => {
-      console.error('Speech recognition error:', event.error);
-      keepListeningRef.current = false;
-      setIsListening(false);
-      setErrorMessage(`Voice input stopped: ${event.error}.`);
-    };
-    recognition.onend = () => {
-      if (keepListeningRef.current && !activeTurnRef.current) {
-        try { recognition.start(); return; } catch { keepListeningRef.current = false; }
-      }
-      setIsListening(false);
-    };
-    setSpeechRecognition(recognition);
-    return () => {
-      keepListeningRef.current = false;
+  useEffect(() => () => {
+    keepListeningRef.current = false;
+    const recognition = speechRecognitionRef.current;
+    speechRecognitionRef.current = null;
+    if (recognition) {
       recognition.onresult = null;
       recognition.onerror = null;
       recognition.onend = null;
       try { recognition.stop(); } catch { /* already stopped */ }
-    };
-  }, [setCurrentDraft]);
+    }
+  }, []);
 
   const handleStartListening = useCallback(() => {
-    if (!speechRecognition || activeTurnRef.current) return;
+    if (!ENV.ENABLE_VOICE || activeTurnRef.current) return;
+    const Constructor = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Constructor) return;
     dictationPrefixRef.current = inputRef.current.trim();
     keepListeningRef.current = true;
     setIsListening(true);
-    try { speechRecognition.start(); } catch (error) {
-      console.error('Speech recognition failed to start:', error);
+    const startWith = (recognition: SpeechRecognition) => {
+      if (!keepListeningRef.current || activeTurnRef.current) {
+        setIsListening(false);
+        return;
+      }
+      try {
+        recognition.start();
+      } catch (error) {
+        console.error('Speech recognition failed to start:', error);
+        keepListeningRef.current = false;
+        setIsListening(false);
+      }
+    };
+    if (speechRecognitionRef.current) {
+      startWith(speechRecognitionRef.current);
+      return;
+    }
+    void loadSpeechModule().then(({ configureSpeechRecognition }) => {
+      const recognition = configureSpeechRecognition(new Constructor());
+      recognition.onresult = event => {
+        const transcript = Array.from(event.results).map(result => result[0].transcript).join('');
+        const prefix = dictationPrefixRef.current;
+        setCurrentDraft(`${prefix}${prefix && transcript ? ' ' : ''}${transcript}`);
+      };
+      recognition.onerror = event => {
+        console.error('Speech recognition error:', event.error);
+        keepListeningRef.current = false;
+        setIsListening(false);
+        setErrorMessage(`Voice input stopped: ${event.error}.`);
+      };
+      recognition.onend = () => {
+        if (keepListeningRef.current && !activeTurnRef.current) {
+          try { recognition.start(); return; } catch { keepListeningRef.current = false; }
+        }
+        setIsListening(false);
+      };
+      speechRecognitionRef.current = recognition;
+      startWith(recognition);
+    }).catch(error => {
+      console.error('Speech recognition module failed to load:', error);
       keepListeningRef.current = false;
       setIsListening(false);
-    }
-  }, [speechRecognition]);
+    });
+  }, [setCurrentDraft]);
 
   const toggleMute = useCallback(() => {
     setIsMuted(previous => {
       const next = !previous;
       try { localStorage.setItem(muteStorageKey(userId), JSON.stringify(next)); } catch { /* optional */ }
-      AudioService.setMuted(next || !ENV.ENABLE_VOICE);
+      syncAudioMutedIfLoaded(next || !ENV.ENABLE_VOICE);
       if (next) setSpeakingMessageId(null);
       return next;
     });
@@ -3597,10 +3823,12 @@ const ChatSession = ({
       mutedRef.current = false;
       setIsMuted(false);
       try { localStorage.setItem(muteStorageKey(userId), 'false'); } catch { /* optional */ }
-      AudioService.setMuted(false);
+      syncAudioMutedIfLoaded(false);
     }
     setSpeakingMessageId(id);
     try {
+      const { AudioService } = await loadSpeechModule();
+      AudioService.setMuted(false);
       await AudioService.playTTS(content);
     } catch (error) {
       console.error('TTS playback failed:', error);
@@ -3611,7 +3839,7 @@ const ChatSession = ({
   }, [userId]);
 
   const handleStopSpeaking = useCallback(() => {
-    AudioService.stop();
+    stopAudioIfLoaded();
     setSpeakingMessageId(null);
   }, []);
 
@@ -4053,7 +4281,7 @@ const ChatSession = ({
       if (element.scrollTop !== before) armProgrammaticScrollGuard(element);
     });
     return () => cancelAnimationFrame(frame);
-  }, [armProgrammaticScrollGuard, autoFollow, currentConversation.messages, streamingState]);
+  }, [armProgrammaticScrollGuard, autoFollow, currentConversation.messages]);
 
   useEffect(() => () => {
     const active = activeTurnRef.current;
@@ -4112,7 +4340,7 @@ const ChatSession = ({
       }, currentConversationIdRef.current);
     }
     cleanupTurnstileWidget();
-    AudioService.stop();
+    stopAudioIfLoaded();
   }, [cleanupTurnstileWidget, persistScrollPositions, userId]);
 
   const sortedConversations = useMemo(
@@ -4130,13 +4358,52 @@ const ChatSession = ({
     }
     return related;
   }, [currentConversationId, sortedConversations]);
-  const visibleStreamingMessage = streamingState?.conversationId === currentConversationId
-    ? streamingState.message
-    : null;
-  const hasActiveStep = activities.some(activity => activity.state === 'active');
-  const showElapsed = turnElapsedMs >= ELAPSED_HINT_AFTER_MS;
+  const visibleStartIndex = currentConversation.messages.length > INITIAL_TAIL_MESSAGES
+    && hydratedConversationId !== currentConversationId
+    ? currentConversation.messages.length - INITIAL_TAIL_MESSAGES
+    : 0;
+  const visibleMessages = useMemo(
+    () => (visibleStartIndex > 0
+      ? currentConversation.messages.slice(visibleStartIndex)
+      : currentConversation.messages),
+    [currentConversation.messages, visibleStartIndex],
+  );
 
-  const usageVisible = !isGuest && !!usage?.logged_in && !usage.unavailable;
+  const previousVisibleStartRef = useRef(visibleStartIndex);
+  const previousScrollHeightRef = useRef(0);
+
+  useEffect(() => {
+    if (visibleStartIndex === 0) return;
+    previousScrollHeightRef.current = messagesContainerRef.current?.scrollHeight ?? 0;
+    const frame = requestAnimationFrame(() => {
+      previousScrollHeightRef.current = messagesContainerRef.current?.scrollHeight ?? 0;
+      startTransition(() => setHydratedConversationId(currentConversationId));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [currentConversationId, visibleStartIndex]);
+
+  useLayoutEffect(() => {
+    const previousStart = previousVisibleStartRef.current;
+    previousVisibleStartRef.current = visibleStartIndex;
+    if (previousStart === 0 || visibleStartIndex !== 0) return;
+    const pane = messagesContainerRef.current;
+    if (!pane) return;
+    const before = pane.scrollTop;
+    if (autoFollow) {
+      pane.scrollTop = pane.scrollHeight;
+    } else if (previousScrollHeightRef.current > 0) {
+      const delta = pane.scrollHeight - previousScrollHeightRef.current;
+      if (delta > 0) pane.scrollTop = before + delta;
+    }
+    if (pane.scrollTop !== before) armProgrammaticScrollGuard(pane);
+  }, [armProgrammaticScrollGuard, autoFollow, visibleStartIndex]);
+
+  const familyApproaches = useMemo(() => {
+    const familyId = currentConversation.lineage?.family_id ?? currentConversation.id;
+    return sortedConversations.filter(item => (item.lineage?.family_id ?? item.id) === familyId);
+  }, [currentConversation.id, currentConversation.lineage?.family_id, sortedConversations]);
+
+  const usageVisible = showUsageMeter && !!usage?.logged_in && !usage.unavailable;
   const usageTierLabel = usage?.tier === 'premium'
     ? 'Premium Supporter'
     : usage?.tier === 'unlimited' ? 'Staff' : 'Free';
@@ -4155,11 +4422,9 @@ const ChatSession = ({
     <React.Suspense fallback={(
       // Reserve the compact button footprint. A text placeholder here can
       // force the mobile composer to six lines until the tray is ready.
-      <Box role="status" aria-label="Loading attachment tools" sx={{
-        display: 'flex', alignItems: 'center', justifyContent: 'center', width: 32, height: 34,
-      }}>
-        <CircularProgress size={16} aria-hidden />
-      </Box>
+      <div role="status" aria-label="Loading attachment tools" className="wf-attach-fallback">
+        <Spinner size={16} aria-hidden />
+      </div>
     )}>
       <AttachmentTray
         key={currentConversationId}
@@ -4199,10 +4464,11 @@ const ChatSession = ({
     ...currentConversation.messages.flatMap(message => message.attachments?.map(attachment => attachment.id) ?? []),
     ...currentComposerAttachments.map(attachment => attachment.id),
   ])];
-  const visibleCloudStatus = isGuest ? 'device' : !isOnline ? 'offline' : cloudStatus;
   const pendingCloudChanges = isGuest ? 0 : Object.values(conversations).filter(conversation => (
     cloudSyncable(conversation) && conversation.cloudSyncedLocalUpdatedAt !== conversation.updatedAt
   )).length;
+  const visibleCloudStatus = isGuest ? 'device' : !isOnline ? 'offline'
+    : cloudStatus === 'synced' && pendingCloudChanges > 0 ? 'saving' : cloudStatus;
   const cloudStatusLabel = visibleCloudStatus === 'device' ? 'On this device'
     : visibleCloudStatus === 'loading' ? 'Loading history…'
       : visibleCloudStatus === 'saving' ? 'Saving…'
@@ -4226,78 +4492,85 @@ const ChatSession = ({
     return undefined;
   }, [currentConversation.messages]);
 
+  const ShellTag = isStandalone ? 'main' : 'div';
+  const HeadingTag = isStandalone ? 'h1' : 'h2';
+
   return (
-    <Box
-      component={isStandalone ? 'main' : 'div'}
+    <ShellTag
       id="wf-chat-window"
       className="wf-chat-window"
-      // Height and overflow live in App.css: MUI reads an sx array as
-      // breakpoints rather than as a fallback pair, so `100vh`/`100dvh` cannot
-      // be expressed here. See the `.wf-chat-window` block there.
-      sx={{ display: 'flex', backgroundColor: containerBg }}
     >
       {!panels ? (
-        <Box
+        <div
           aria-hidden
-          sx={{
-            display: { xs: 'none', md: 'block' },
-            width: desktopRailCollapsed ? 64 : 288,
-            flexShrink: 0,
-            borderRight: `1px solid ${borderColor}`,
-            bgcolor: 'background.paper',
-          }}
+          className="wf-rail-placeholder"
+          style={{ width: desktopRailCollapsed ? 64 : 288 }}
         />
       ) : (
-        <panels.ConversationSidebar
-          open={drawerOpen}
-          onOpen={openDrawer}
-          onClose={closeDrawer}
-          conversations={sortedConversations}
-          currentConversationId={currentConversationId}
-          onSelectConversation={handleSelectConversation}
-          onDeleteConversation={requestDeleteConversation}
-          onNewConversation={handleNewConversation}
-          onRenameConversation={requestRenameConversation}
-          onPinConversation={handlePinConversation}
-          onArchiveConversation={handleArchiveConversation}
-          onBulkArchive={handleBulkArchive}
-          onBulkRestore={handleBulkRestore}
-          onBulkDelete={requestBulkDelete}
-          onBulkExport={requestBulkExport}
-          onSearchUsed={handleHistorySearchUsed}
-          onSearchResultOpened={handleHistoryResultOpened}
-          desktopCollapsed={desktopRailCollapsed}
-          onToggleDesktopCollapsed={toggleDesktopRail}
-        />
+        <panels.MuiThemeBridge>
+          <panels.ConversationSidebar
+            open={drawerOpen}
+            onOpen={openDrawer}
+            onClose={closeDrawer}
+            conversations={sortedConversations}
+            historyLoading={!isGuest && !cloudReady && isOnline && !cloudSyncPaused}
+            currentConversationId={currentConversationId}
+            onSelectConversation={handleSelectConversation}
+            onDeleteConversation={requestDeleteConversation}
+            onNewConversation={handleNewConversation}
+            onRenameConversation={requestRenameConversation}
+            onPinConversation={handlePinConversation}
+            onArchiveConversation={handleArchiveConversation}
+            onBulkArchive={handleBulkArchive}
+            onBulkRestore={handleBulkRestore}
+            onBulkDelete={requestBulkDelete}
+            onBulkExport={requestBulkExport}
+            onSearchUsed={handleHistorySearchUsed}
+            onSearchResultOpened={handleHistoryResultOpened}
+            desktopCollapsed={desktopRailCollapsed}
+            onToggleDesktopCollapsed={toggleDesktopRail}
+          />
+        </panels.MuiThemeBridge>
       )}
 
-      <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+      <div className="wf-chat-main">
         {/* Just the first row of a fixed-height column — no stickiness needed.
             It was sticky only while the document was the scroller. */}
-        <Box className="wf-chat-header" sx={{ borderBottom: `1px solid ${borderColor}`, px: { xs: 0.75, sm: 2 }, py: { xs: 0.75, sm: 1.25 }, minHeight: { xs: 52, sm: 62 }, display: 'flex', alignItems: 'center', gap: { xs: 0.5, sm: 1.5 }, backgroundColor: 'background.paper', flexShrink: 0 }}>
-          <IconButton sx={{ display: { xs: 'inline-flex', md: 'none' } }} onClick={openDrawer}
-            aria-label="Open chat history" aria-haspopup="dialog" aria-expanded={drawerOpen}
-            aria-busy={waitingForPanel && drawerOpen}>
-            {waitingForPanel && drawerOpen ? <CircularProgress size="1em" color="inherit" aria-hidden /> : <MenuIcon />}
-          </IconButton>
-          <Avatar src={BOT_AVATAR} alt={ASSISTANT_NAME} sx={{ display: { xs: 'none', sm: 'flex' }, width: 36, height: 36, bgcolor: '#0a2c4d' }} />
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography component={isStandalone ? 'h1' : 'h2'} variant="h6" sx={{ lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <div className="wf-chat-header">
+          <button
+            type="button"
+            className="wf-icon-btn wf-header-menu-btn"
+            onClick={openDrawer}
+            aria-label="Open chat history"
+            aria-haspopup="dialog"
+            aria-expanded={drawerOpen}
+            aria-busy={waitingForPanel && drawerOpen}
+          >
+            {waitingForPanel && drawerOpen ? <Spinner size={18} aria-hidden /> : <MenuIcon />}
+          </button>
+          <img
+            className="wf-header-avatar"
+            src={BOT_AVATAR}
+            alt={ASSISTANT_NAME}
+            width={36}
+            height={36}
+          />
+          <div className="wf-header-title-wrap">
+            <HeadingTag className="wf-header-title">
               {currentConversation.title}
-            </Typography>
-            <Box sx={{ display: { xs: 'none', sm: 'flex' }, alignItems: 'center', gap: 0.75 }}>
-              <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>{ASSISTANT_NAME} · Windows and IT assistant</Typography>
-            </Box>
-          </Box>
+            </HeadingTag>
+            <div className="wf-header-subtitle">
+              {ASSISTANT_NAME} · Windows and IT assistant
+            </div>
+          </div>
           {usageVisible && (
             <Tooltip title={usageTooltip}>
-              <Box sx={{ px: 1, py: 0.25, borderRadius: 1, border: `1px solid ${borderColor}`, display: { xs: 'none', sm: 'block' }, flexShrink: 0 }}>
-                <Typography sx={{ fontSize: 12, color: 'text.secondary', whiteSpace: 'nowrap' }}>{usageText}</Typography>
-              </Box>
+              <div className="wf-usage-pill">{usageText}</div>
             </Tooltip>
           )}
           <Tooltip title={cloudStatusTooltip}>
-            <ButtonBase
+            <button
+              type="button"
               className="wf-sync-status"
               aria-label={`History status: ${cloudStatusLabel}`}
               aria-haspopup="dialog"
@@ -4305,24 +4578,37 @@ const ChatSession = ({
               aria-expanded={Boolean(syncStatusAnchor)}
               aria-busy={waitingForPanel && Boolean(syncStatusAnchor)}
               onClick={(event) => setSyncStatusAnchor(event.currentTarget)}
-              sx={{ px: { xs: 0.6, sm: 1 }, py: 0.35, borderRadius: 999, border: `1px solid ${borderColor}`, display: 'flex', alignItems: 'center', gap: 0.6, flexShrink: 0 }}
             >
               {visibleCloudStatus === 'loading' || visibleCloudStatus === 'saving' || (waitingForPanel && syncStatusAnchor)
-                ? <CircularProgress size={12} aria-hidden />
+                ? <Spinner size={12} aria-hidden />
                 : visibleCloudStatus === 'synced'
-                  ? <CloudDoneOutlinedIcon sx={{ fontSize: 15 }} />
-                  : <CloudOffOutlinedIcon sx={{ fontSize: 15 }} />}
-              <Typography component="span" sx={{ display: { xs: 'none', sm: 'block' }, fontSize: 11.5, color: 'text.secondary', whiteSpace: 'nowrap' }}>{cloudStatusLabel}</Typography>
-            </ButtonBase>
+                  ? <CloudDoneOutlinedIcon size={15} />
+                  : <CloudOffOutlinedIcon size={15} />}
+              <span className="wf-sync-label">{cloudStatusLabel}</span>
+            </button>
           </Tooltip>
           <Tooltip title="New chat">
-            <IconButton sx={{ display: { xs: 'inline-flex', sm: 'none' } }} onClick={handleNewConversation} aria-label="New chat">
+            <button
+              type="button"
+              className="wf-icon-btn wf-new-chat-mobile"
+              onClick={handleNewConversation}
+              aria-label="New chat"
+            >
               <AddIcon />
-            </IconButton>
+            </button>
           </Tooltip>
-          <Button sx={{ display: { xs: 'none', sm: 'inline-flex' } }} size="small" variant="outlined" startIcon={<AddIcon />} onClick={handleNewConversation}>New chat</Button>
+          <button
+            type="button"
+            className="wf-btn wf-btn-outlined wf-btn-sm wf-new-chat-desktop"
+            onClick={handleNewConversation}
+          >
+            <AddIcon size={18} />
+            New chat
+          </button>
           <Tooltip title="Chat actions">
-            <IconButton
+            <button
+              type="button"
+              className="wf-icon-btn"
               aria-label="Chat actions"
               aria-busy={waitingForPanel && Boolean(chatMenuAnchor)}
               aria-controls={panels && chatMenuAnchor ? 'wf-chat-actions-menu' : undefined}
@@ -4330,12 +4616,12 @@ const ChatSession = ({
               aria-expanded={chatMenuAnchor ? 'true' : undefined}
               onClick={(event) => setChatMenuAnchor(event.currentTarget)}
             >
-              {waitingForPanel && chatMenuAnchor ? <CircularProgress size="1em" color="inherit" aria-hidden /> : <MoreVertIcon />}
-            </IconButton>
+              {waitingForPanel && chatMenuAnchor ? <Spinner size={18} aria-hidden /> : <MoreVertIcon />}
+            </button>
           </Tooltip>
-        </Box>
+        </div>
 
-        <Box
+        <div
           role="status"
           aria-live="polite"
           aria-atomic="true"
@@ -4343,10 +4629,10 @@ const ChatSession = ({
           className="wf-sr-only"
         >
           Chat history: {cloudStatusLabel}
-        </Box>
+        </div>
 
         {panels && (
-          <>
+          <panels.MuiThemeBridge>
             <panels.Popover
               id="wf-sync-status-popover"
               open={Boolean(syncStatusAnchor)}
@@ -4364,48 +4650,48 @@ const ChatSession = ({
                 },
               }}
             >
-              <Typography id="wf-sync-status-title" component="h2" variant="subtitle2" sx={{ fontWeight: 700 }}>Chat history</Typography>
-              <Typography variant="body2" sx={{ mt: 0.5, color: 'text.secondary' }}>
+              <h2 id="wf-sync-status-title" style={{ margin: 0, fontSize: '0.875rem', fontWeight: 700 }}>Chat history</h2>
+              <p style={{ margin: '4px 0 0', fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
                 {cloudStatusTooltip}
-              </Typography>
-              <Box sx={{ mt: 1.5, display: 'grid', gap: 0.5 }}>
-                <Typography variant="caption" color="text.secondary">
+              </p>
+              <div style={{ marginTop: 12, display: 'grid', gap: 4 }}>
+                <span style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
                   {isGuest
                     ? 'Guest chats are stored only in this browser.'
                     : cloudLastSuccessfulAt
                       ? `Last successful sync: ${formatSyncTime(cloudLastSuccessfulAt)}`
                       : 'No successful account sync in this session yet.'}
-                </Typography>
+                </span>
                 {!isGuest && (
-                  <Typography variant="caption" color="text.secondary">
+                  <span style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
                     {pendingCloudChanges === 0 ? 'No unsaved chat edits on this device.' : `${pendingCloudChanges} chat edit${pendingCloudChanges === 1 ? '' : 's'} waiting to sync.`}
-                  </Typography>
+                  </span>
                 )}
                 {storageUnavailable && (
-                  <Alert severity="warning" sx={{ mt: 0.5 }}>
+                  <BannerAlert severity="warning">
                     Browser storage is unavailable. Keep this tab open until your work is saved elsewhere.
-                  </Alert>
+                  </BannerAlert>
                 )}
-              </Box>
+              </div>
               {!isGuest && cloudErrorAction === 'reload' ? (
-                <Button
-                  size="small"
-                  variant="outlined"
+                <button
+                  type="button"
+                  className="wf-btn wf-btn-outlined wf-btn-sm"
+                  style={{ marginTop: 12 }}
                   onClick={() => window.location.reload()}
-                  sx={{ mt: 1.5 }}
                 >
                   Reload chat
-                </Button>
+                </button>
               ) : !isGuest && (
-                <Button
-                  size="small"
-                  variant="outlined"
+                <button
+                  type="button"
+                  className="wf-btn wf-btn-outlined wf-btn-sm"
+                  style={{ marginTop: 12 }}
                   disabled={!isOnline || visibleCloudStatus === 'loading' || visibleCloudStatus === 'saving' || cloudSyncPaused}
                   onClick={handleRetryCloudHistory}
-                  sx={{ mt: 1.5 }}
                 >
                   Retry sync now
-                </Button>
+                </button>
               )}
             </panels.Popover>
 
@@ -4437,7 +4723,7 @@ const ChatSession = ({
               <panels.ListSubheader disableSticky component="div">Tools</panels.ListSubheader>
               {!isGuest && capabilities.features.guided_support && (
                 <panels.MenuItem onClick={() => { setChatMenuAnchor(null); setGuidedSupportOpen(true); }}>
-                  <TroubleshootOutlinedIcon fontSize="small" sx={{ mr: 1.25 }} />Troubleshoot Windows
+                  <span style={{ display: 'inline-flex', marginRight: 10 }}><TroubleshootOutlinedIcon size={20} /></span>Troubleshoot Windows
                 </panels.MenuItem>
               )}
               {!isGuest && capabilities.features.guided_support && (
@@ -4481,161 +4767,124 @@ const ChatSession = ({
                 requestDeleteConversation(currentConversationIdRef.current);
               }}><panels.DeleteOutlineIcon fontSize="small" sx={{ mr: 1.25 }} />Delete chat</panels.MenuItem>
             </panels.Menu>
-          </>
+          </panels.MuiThemeBridge>
         )}
 
-        <Box
+        <div
           ref={messagesContainerRef}
           className="chat-messages-container"
           aria-label="Chat messages"
           role="region"
           tabIndex={0}
           onScroll={handleScroll}
-          // The app's only scroll container. `overscroll-behavior: contain`
-          // and `scrollbar-gutter` are in App.css alongside the pane sizing.
-          sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', position: 'relative' }}
         >
-          <Box ref={transcriptContentRef}>
+          <div ref={transcriptContentRef}>
             {currentConversation.lineage && (
-              <Box sx={{ maxWidth: CHAT_CONTENT_MAX_WIDTH, mx: 'auto', px: { xs: 1.5, sm: 2.5, md: 4 }, pt: 1 }}>
+              <div className="wf-related-wrap" style={{ paddingTop: 8 }}>
                 {conversations[currentConversation.lineage.parent_conversation_id] ? (
-                  <Button
-                    size="small"
+                  <button
+                    type="button"
+                    className="wf-btn wf-btn-sm"
                     disabled={isLoading}
                     onClick={() => openRelatedApproach(currentConversation.lineage!.parent_conversation_id, currentConversation.lineage!.fork_message_id)}
                   >
                     {`View original approach: ${conversations[currentConversation.lineage.parent_conversation_id].title}${conversations[currentConversation.lineage.parent_conversation_id].archivedAt ? ' (archived)' : ''}`}
-                  </Button>
+                  </button>
                 ) : (
-                  <Typography variant="caption" color="text.secondary">Original approach is not available in this history.</Typography>
+                  <span style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>Original approach is not available in this history.</span>
                 )}
-              </Box>
+              </div>
             )}
-            <Box role="log" aria-live="off">
-              {currentConversation.messages.map((message, index) => {
-                const isLast = index === currentConversation.messages.length - 1
-                  && Boolean(lastUserMessageId);
-                const isLastUser = message.id === lastUserMessageId;
-                const relatedApproaches = relatedApproachesByMessage.get(message.id) ?? [];
-                return (
-                  <React.Fragment key={message.id}>
-                    {/* Where a new turn is scrolled to. Zero-height, so it costs
-                        the transcript nothing when no turn is in flight. */}
-                    {isLastUser && <Box ref={turnAnchorRef} aria-hidden data-wf-turn-anchor sx={{ height: 0 }} />}
-                    {completedTrail?.messageId === message.id ? (
-                      <ActivityTrail
-                        activities={completedTrail.activities}
-                        durationMs={completedTrail.durationMs}
-                      />
-                    ) : Boolean(message.activities?.length) && (
-                      <ActivityTrail activities={message.activities ?? []} />
-                    )}
-                    <MessageComponent
-                      msg={message}
-                      userAvatar={userAvatar}
-                      userName={userName}
-                      onEdit={handleEditMessage}
-                      onRegenerate={handleRegenerateMessage}
-                      canBranch={capabilities.features.branches && index > 0}
-                      showSupportDetails={capabilities.features.guided_support}
-                      onSupportOutcome={capabilities.features.support_cards && activeSupportCase ? handleSupportOutcome : undefined}
-                      onRetry={handleRetryMessage}
-                      isLastMessage={isLast}
-                      isLastUserMessage={isLastUser}
-                      isStreaming={false}
-                      // Only the rows that actually render busy-gated actions see
-                      // this flip, so the rest keep their memo across a turn.
-                      isBusy={!optionsReady || (isLoading && (isLast || isLastUser || capabilities.features.branches))}
-                      isSpeaking={speakingMessageId === message.id}
-                      onSpeak={ENV.ENABLE_VOICE ? handleSpeakMessage : undefined}
-                      onStopSpeaking={handleStopSpeaking}
-                      feedback={feedbackByMessage[message.id]}
-                      feedbackPending={Boolean(feedbackPending[message.id])}
-                      onFeedback={handleSubmitFeedback}
-                      onCopyPermalink={handleCopyMessagePermalink}
-                    />
-                    {relatedApproaches.length > 0 && (
-                      <Box sx={{ maxWidth: CHAT_CONTENT_MAX_WIDTH, mx: 'auto', px: { xs: 1.5, sm: 2.5, md: 4 }, pb: 1 }}>
-                        <details className="wf-related-approaches">
-                          <summary>
-                            {`${relatedApproaches.length} alternate ${relatedApproaches.length === 1 ? 'approach' : 'approaches'}`}
-                          </summary>
-                          <ul>
-                            {relatedApproaches.map(approach => (
-                              <li key={approach.id}>
-                                <Button
-                                  size="small"
-                                  disabled={isLoading}
-                                  onClick={() => openRelatedApproach(approach.id, message.id)}
-                                  sx={{ textAlign: 'left', textTransform: 'none' }}
-                                >
-                                  {`Open ${approach.title}${approach.archivedAt ? ' (archived)' : ''}`}
-                                </Button>
-                              </li>
-                            ))}
-                          </ul>
-                        </details>
-                      </Box>
-                    )}
-                  </React.Fragment>
-                );
-              })}
-            </Box>
+            <div role="log" aria-live="off">
+                <TurnInProgress value={isLoading}>
+                  {visibleMessages.map((message, offset) => {
+                    const index = visibleStartIndex + offset;
+                    const isLast = index === currentConversation.messages.length - 1
+                      && Boolean(lastUserMessageId);
+                    const isLastUser = message.id === lastUserMessageId;
+                    const relatedApproaches = relatedApproachesByMessage.get(message.id) ?? [];
+                    return (
+                      <React.Fragment key={message.id}>
+                        {/* Where a new turn is scrolled to. Zero-height, so it costs
+                            the transcript nothing when no turn is in flight. */}
+                        {isLastUser && <div ref={turnAnchorRef} aria-hidden data-wf-turn-anchor style={{ height: 0 }} />}
+                        {completedTrail?.messageId === message.id ? (
+                          <ActivityTrail
+                            activities={completedTrail.activities}
+                            durationMs={completedTrail.durationMs}
+                          />
+                        ) : Boolean(message.activities?.length) && (
+                          <ActivityTrail activities={message.activities ?? []} />
+                        )}
+                        <MessageComponent
+                          msg={message}
+                          userAvatar={userAvatar}
+                          userName={userName}
+                          onEdit={handleEditMessage}
+                          onRegenerate={handleRegenerateMessage}
+                          canBranch={capabilities.features.branches && index > 0}
+                          showSupportDetails={capabilities.features.guided_support}
+                          onSupportOutcome={capabilities.features.support_cards && activeSupportCase ? handleSupportOutcome : undefined}
+                          onRetry={handleRetryMessage}
+                          isLastMessage={isLast}
+                          isLastUserMessage={isLastUser}
+                          isStreaming={false}
+                          isBusy={!optionsReady}
+                          isSpeaking={speakingMessageId === message.id}
+                          onSpeak={ENV.ENABLE_VOICE ? handleSpeakMessage : undefined}
+                          onStopSpeaking={handleStopSpeaking}
+                          feedback={feedbackByMessage[message.id]}
+                          feedbackPending={Boolean(feedbackPending[message.id])}
+                          onFeedback={handleSubmitFeedback}
+                          onCopyPermalink={handleCopyMessagePermalink}
+                        />
+                        {relatedApproaches.length > 0 && (
+                          <div className="wf-related-wrap">
+                            <details className="wf-related-approaches">
+                              <summary>
+                                {`${relatedApproaches.length} alternate ${relatedApproaches.length === 1 ? 'approach' : 'approaches'}`}
+                              </summary>
+                              <ul>
+                                {relatedApproaches.map(approach => (
+                                  <li key={approach.id}>
+                                    <button
+                                      type="button"
+                                      className="wf-btn wf-btn-sm"
+                                      disabled={isLoading}
+                                      onClick={() => openRelatedApproach(approach.id, message.id)}
+                                      style={{ textAlign: 'left' }}
+                                    >
+                                      {`Open ${approach.title}${approach.archivedAt ? ' (archived)' : ''}`}
+                                    </button>
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
+                          </div>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </TurnInProgress>
+              </div>
 
-            {visibleStreamingMessage && (
-              <Box aria-live="off">
-                <ActivityTrail activities={activities} durationMs={turnElapsedMs} />
-                <MessageComponent
-                  msg={visibleStreamingMessage}
-                  userAvatar={userAvatar}
-                  userName={userName}
-                  onEdit={noopEdit}
-                  onRegenerate={noopRegenerate}
-                  onRetry={noopRetry}
-                  isLastMessage
-                  isStreaming
-                  isBusy
-                />
-              </Box>
-            )}
-
-            {isLoading && !visibleStreamingMessage && (
-              <Box
-                role="status"
-                aria-label="Waiting for assistant response"
-                sx={{ px: 3, py: 2.5, display: 'flex', justifyContent: 'center' }}
-              >
-                <Box sx={{ width: '100%', maxWidth: CHAT_CONTENT_MAX_WIDTH }}>
-                  <ActivitySteps activities={activities} />
-                  {/* Every step flips to a green check the moment it finishes, so
-                      between steps the panel would be a motionless list of ticks:
-                      after reasoning closes and before the message item opens, and
-                      while a tool runs between the two upstream calls. A turn in
-                      flight always has exactly one live row. */}
-                  {!hasActiveStep ? (
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, py: 0.4 }}>
-                      <CircularProgress size={activities.length ? 14 : 16} aria-hidden sx={{ flexShrink: 0 }} />
-                      <Typography sx={{ fontSize: 14, color: 'text.secondary' }}>
-                        {activities.length ? 'Preparing the answer…' : 'Thinking…'}
-                      </Typography>
-                      {showElapsed && (
-                        <Typography sx={{ fontSize: 13, color: 'text.secondary' }}>
-                          {`· ${formatDuration(turnElapsedMs)}`}
-                        </Typography>
-                      )}
-                    </Box>
-                  ) : showElapsed && (
-                    <Typography sx={{ fontSize: 13, color: 'text.secondary', pl: 3.5, pt: 0.25 }}>
-                      {formatDuration(turnElapsedMs)}
-                    </Typography>
-                  )}
-                </Box>
-              </Box>
-            )}
+              <StreamingTurnView
+                store={streamingStore}
+                currentConversationId={currentConversationId}
+                isLoading={isLoading}
+                userAvatar={userAvatar}
+                userName={userName}
+                MessageComponent={MessageComponent}
+                activeTurnRef={activeTurnRef}
+                autoFollow={autoFollow}
+                messagesContainerRef={messagesContainerRef}
+                skipNextAutoFollowRef={skipNextAutoFollowRef}
+                armProgrammaticScrollGuard={armProgrammaticScrollGuard}
+              />
 
             {showExamples && currentConversation.messages.length === 1 && !isLoading && (
               <div className="wf-starters" style={{ maxWidth: CHAT_CONTENT_MAX_WIDTH }}>
-                <p><LightbulbIcon sx={{ fontSize: 16 }} /> Start with a task</p>
+                <p><LightbulbIcon size={16} /> Start with a task</p>
                 <div className="wf-starter-grid">
                   {STARTER_ACTIONS.map(starter => (
                     <button
@@ -4657,76 +4906,78 @@ const ChatSession = ({
                 </div>
               </div>
             )}
-          </Box>
+          </div>
 
           {/* Height is set imperatively by measureTailSpacer. */}
-          <Box ref={tailSpacerRef} aria-hidden data-wf-tail-spacer sx={{ flexShrink: 0 }} />
+          <div ref={tailSpacerRef} aria-hidden data-wf-tail-spacer style={{ flexShrink: 0 }} />
 
           {!autoFollow && (
-            <Button className="jump-to-latest" size="small" variant="contained" onClick={scrollToLatest}>
+            <button type="button" className="wf-btn wf-btn-contained wf-btn-sm jump-to-latest" onClick={scrollToLatest}>
               Jump to latest
-            </Button>
+            </button>
           )}
-        </Box>
+        </div>
 
-        <Box
+        <div
           role="status"
           aria-live="polite"
           className="wf-sr-only"
         >
           {announcement}
-        </Box>
+        </div>
 
         {isOnline && checkedCapabilities === null && (
-          <Alert severity="warning" sx={{ mx: 2 }} action={
-            <Button color="inherit" size="small" onClick={() => setCapabilities(undefined)}>Retry options</Button>
+          <BannerAlert severity="warning" className="wf-banner-inline" action={
+            <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={() => setCapabilities(undefined)}>Retry options</button>
           }>
             Some chat options could not load. You can still send text.
-          </Alert>
+          </BannerAlert>
         )}
         {(!isOnline || errorMessage) && (
-          <Alert
+          <BannerAlert
             severity={isOnline ? 'error' : 'warning'}
             variant="outlined"
             role="alert"
-            sx={{ mx: { xs: 1, sm: 2 }, mt: 1, flexShrink: 0, alignItems: 'center' }}
+            className="wf-banner-inline"
             action={isOnline ? (
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+              <>
                 {retryableFailedMessage && !isLoading && (
-                  <Button color="inherit" size="small" onClick={() => handleRetryMessage(retryableFailedMessage.id)}>
+                  <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={() => handleRetryMessage(retryableFailedMessage.id)}>
                     Retry
-                  </Button>
+                  </button>
                 )}
-                <Button color="inherit" size="small" onClick={() => setErrorMessage('')}>
+                <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={() => setErrorMessage('')}>
                   Dismiss
-                </Button>
-              </Box>
+                </button>
+              </>
             ) : undefined}
           >
             {isOnline ? errorMessage : 'You are offline. Drafts stay saved on this device; reconnect to send.'}
-          </Alert>
+          </BannerAlert>
         )}
 
-        {capabilities.features.branches && sortedConversations.filter(item => (item.lineage?.family_id ?? item.id) === (currentConversation.lineage?.family_id ?? currentConversation.id)).length > 1 && (
-          <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, px: 2, pt: 1 }}>
-            <Typography variant="caption">Alternate approach</Typography>
-            {currentConversation.lineage && conversations[currentConversation.lineage.parent_conversation_id] && <Button size="small" disabled={isLoading} onClick={() => handleSelectConversation(currentConversation.lineage!.parent_conversation_id)}>Original approach</Button>}
-            {sortedConversations.filter(item => (item.lineage?.family_id ?? item.id) === (currentConversation.lineage?.family_id ?? currentConversation.id)).map((item, index) => (
-              <Button key={item.id} size="small" disabled={isLoading || item.id === currentConversationId} onClick={() => handleSelectConversation(item.id)} aria-label={`Open approach ${index + 1}: ${item.title}`}>{index + 1}</Button>
+        {capabilities.features.branches && familyApproaches.length > 1 && (
+          <div className="wf-branches-bar">
+            <span style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>Alternate approach</span>
+            {currentConversation.lineage && conversations[currentConversation.lineage.parent_conversation_id] && (
+              <button type="button" className="wf-btn wf-btn-sm" disabled={isLoading} onClick={() => handleSelectConversation(currentConversation.lineage!.parent_conversation_id)}>Original approach</button>
+            )}
+            {familyApproaches.map((item, index) => (
+              <button key={item.id} type="button" className="wf-btn wf-btn-sm" disabled={isLoading || item.id === currentConversationId} onClick={() => handleSelectConversation(item.id)} aria-label={`Open approach ${index + 1}: ${item.title}`}>{index + 1}</button>
             ))}
-          </Box>
+          </div>
         )}
         {!isGuest && capabilities.features.guided_support && (guidedSupportOpen || currentConversation.supportCaseId) && (
-          <React.Suspense fallback={<Typography role="status" sx={{ px: 2 }}>Loading troubleshooting tools…</Typography>}>
+          <React.Suspense fallback={<div role="status" style={{ padding: '0 16px' }}>Loading troubleshooting tools…</div>}>
             <GuidedSupportPanel key={currentConversationId} activeCase={activeSupportCase} onSelect={handleSelectSupportCase}
               onUpdated={handleSupportCaseUpdated} disabled={isLoading || !isOnline} onManage={() => setSupportCasesOpen(true)} />
           </React.Suspense>
         )}
         {!isGuest && capabilities.features.guided_support && !guidedSupportOpen && !currentConversation.supportCaseId && (
-          <Button size="small" sx={{ alignSelf: 'flex-start', ml: 2, mt: 0.5 }} onClick={() => setGuidedSupportOpen(true)}>Troubleshoot Windows</Button>
+          <button type="button" className="wf-btn wf-btn-sm wf-troubleshoot-btn" onClick={() => setGuidedSupportOpen(true)}>Troubleshoot Windows</button>
         )}
-        <InputArea
-          input={input}
+        <ComposerSection
+          inputStore={inputStore}
           setInput={setCurrentDraft}
           isLoading={isLoading}
           isListening={isListening}
@@ -4734,7 +4985,6 @@ const ChatSession = ({
           isMuted={isMuted}
           voiceEnabled={ENV.ENABLE_VOICE}
           isOffline={!isOnline}
-          inputBytes={inputBytes}
           maxMessageBytes={MAX_MESSAGE_BYTES}
           onSend={handleSend}
           onStop={handleStop}
@@ -4753,7 +5003,7 @@ const ChatSession = ({
             <AdSlot isGuest />
           </React.Suspense>
         )}
-      </Box>
+      </div>
 
       {/* A fixed overlay cannot move document flow. Inline in the transcript
           this widget shifted the layout four times per challenge — the user's
@@ -4762,7 +5012,7 @@ const ChatSession = ({
           grew ~65px — and every one of those shifts moved the reader.
           `keepMounted` so #turnstile-container exists for api.render(). */}
       {panels && (
-        <>
+        <panels.MuiThemeBridge>
           <panels.Dialog
             open={showCaptcha}
             onClose={cancelPendingCaptcha}
@@ -4803,8 +5053,8 @@ const ChatSession = ({
               />
             </panels.DialogContent>
             <panels.DialogActions>
-              <Button onClick={() => setRenameConversationId(null)}>Cancel</Button>
-              <Button variant="contained" disabled={!renameTitle.trim()} onClick={confirmRenameConversation}>Save</Button>
+              <button type="button" className="wf-btn" onClick={() => setRenameConversationId(null)}>Cancel</button>
+              <button type="button" className="wf-btn wf-btn-contained" disabled={!renameTitle.trim()} onClick={confirmRenameConversation}>Save</button>
             </panels.DialogActions>
           </panels.Dialog>
 
@@ -4816,13 +5066,13 @@ const ChatSession = ({
           >
             <panels.DialogTitle id="wf-delete-chat-title">Delete chat?</panels.DialogTitle>
             <panels.DialogContent>
-              <Typography>
+              <p style={{ margin: 0 }}>
                 “{deleteConversation?.title ?? 'This chat'}” will be removed from this device and queued for secure server deletion. This cannot be undone.
-              </Typography>
+              </p>
             </panels.DialogContent>
             <panels.DialogActions>
-              <Button onClick={() => setDeleteConversationId(null)}>Cancel</Button>
-              <Button color="error" variant="contained" onClick={confirmDeleteConversation}>Delete</Button>
+              <button type="button" className="wf-btn" onClick={() => setDeleteConversationId(null)}>Cancel</button>
+              <button type="button" className="wf-btn wf-btn-error" onClick={confirmDeleteConversation}>Delete</button>
             </panels.DialogActions>
           </panels.Dialog>
 
@@ -4834,13 +5084,13 @@ const ChatSession = ({
           >
             <panels.DialogTitle id="wf-clear-chat-title">Clear messages?</panels.DialogTitle>
             <panels.DialogContent>
-              <Typography>
+              <p style={{ margin: 0 }}>
                 All messages in “{clearConversation?.title ?? 'this chat'}” will be removed. The chat and its title will remain in history. This cannot be undone.
-              </Typography>
+              </p>
             </panels.DialogContent>
             <panels.DialogActions>
-              <Button onClick={() => setClearConversationId(null)}>Cancel</Button>
-              <Button color="error" variant="contained" onClick={confirmClearConversation}>Clear messages</Button>
+              <button type="button" className="wf-btn" onClick={() => setClearConversationId(null)}>Cancel</button>
+              <button type="button" className="wf-btn wf-btn-error" onClick={confirmClearConversation}>Clear messages</button>
             </panels.DialogActions>
           </panels.Dialog>
 
@@ -4852,16 +5102,31 @@ const ChatSession = ({
           >
             <panels.DialogTitle id="wf-bulk-delete-chat-title">Delete selected chats?</panels.DialogTitle>
             <panels.DialogContent>
-              <Typography>
+              <p style={{ margin: 0 }}>
                 {bulkDeleteConversationIds.length} selected {bulkDeleteConversationIds.length === 1 ? 'chat' : 'chats'} will be removed from this device and queued for secure server deletion. This cannot be undone.
-              </Typography>
+              </p>
             </panels.DialogContent>
             <panels.DialogActions>
-              <Button onClick={() => setBulkDeleteConversationIds([])}>Cancel</Button>
-              <Button color="error" variant="contained" onClick={confirmBulkDelete}>Delete selected</Button>
+              <button type="button" className="wf-btn" onClick={() => setBulkDeleteConversationIds([])}>Cancel</button>
+              <button type="button" className="wf-btn wf-btn-error" onClick={confirmBulkDelete}>Delete selected</button>
             </panels.DialogActions>
           </panels.Dialog>
-        </>
+
+          <panels.Dialog open={Boolean(pendingFork)} onClose={() => { if (!isClearing) setPendingFork(undefined); }} aria-labelledby="wf-fork-files-title" fullWidth maxWidth="sm">
+            <panels.DialogTitle id="wf-fork-files-title">Choose evidence for the alternate approach</panels.DialogTitle>
+            <panels.DialogContent>
+              <p style={{ margin: '0 0 8px', fontSize: '0.875rem' }}>The original chat stays saved. Only the files you select will be copied to the new branch.</p>
+              {pendingFork?.attachments.map(attachment => <panels.FormControlLabel key={attachment.id} sx={{ display: 'flex' }}
+                control={<panels.Checkbox checked={selectedForkAttachments.includes(attachment.id)} disabled={isClearing} onChange={event => setSelectedForkAttachments(previous => event.target.checked ? [...previous, attachment.id] : previous.filter(id => id !== attachment.id))} />}
+                label={`${attachment.name} (${attachment.size.toLocaleString()} bytes)`} />)}
+              {selectedForkAttachments.length > capabilities.limits.max_attachments && <BannerAlert severity="warning">Choose at most {capabilities.limits.max_attachments} files.</BannerAlert>}
+            </panels.DialogContent>
+            <panels.DialogActions>
+              <button type="button" className="wf-btn" disabled={isClearing} onClick={() => setPendingFork(undefined)}>Cancel</button>
+              <button type="button" className="wf-btn wf-btn-contained" disabled={isClearing || selectedForkAttachments.length > capabilities.limits.max_attachments} onClick={() => { if (pendingFork) void createPreservedFork(pendingFork, selectedForkAttachments); }}>Create alternate approach</button>
+            </panels.DialogActions>
+          </panels.Dialog>
+        </panels.MuiThemeBridge>
       )}
 
       {!isGuest && shareLinksOpen && (
@@ -4893,25 +5158,6 @@ const ChatSession = ({
             onForumHandoffCopied={() => setAnnouncement('Support case BBCode copied. Nothing was posted automatically.')}
           />
         </React.Suspense>
-      )}
-
-      {panels && (
-        <>
-          <panels.Dialog open={Boolean(pendingFork)} onClose={() => { if (!isClearing) setPendingFork(undefined); }} aria-labelledby="wf-fork-files-title" fullWidth maxWidth="sm">
-            <panels.DialogTitle id="wf-fork-files-title">Choose evidence for the alternate approach</panels.DialogTitle>
-            <panels.DialogContent>
-              <Typography variant="body2" sx={{ mb: 1 }}>The original chat stays saved. Only the files you select will be copied to the new branch.</Typography>
-              {pendingFork?.attachments.map(attachment => <panels.FormControlLabel key={attachment.id} sx={{ display: 'flex' }}
-                control={<panels.Checkbox checked={selectedForkAttachments.includes(attachment.id)} disabled={isClearing} onChange={event => setSelectedForkAttachments(previous => event.target.checked ? [...previous, attachment.id] : previous.filter(id => id !== attachment.id))} />}
-                label={`${attachment.name} (${attachment.size.toLocaleString()} bytes)`} />)}
-              {selectedForkAttachments.length > capabilities.limits.max_attachments && <Alert severity="warning">Choose at most {capabilities.limits.max_attachments} files.</Alert>}
-            </panels.DialogContent>
-            <panels.DialogActions>
-              <Button disabled={isClearing} onClick={() => setPendingFork(undefined)}>Cancel</Button>
-              <Button disabled={isClearing || selectedForkAttachments.length > capabilities.limits.max_attachments} onClick={() => { if (pendingFork) void createPreservedFork(pendingFork, selectedForkAttachments); }}>Create alternate approach</Button>
-            </panels.DialogActions>
-          </panels.Dialog>
-        </>
       )}
 
       {!isGuest && accountDataOpen && (
@@ -4964,13 +5210,13 @@ const ChatSession = ({
           />
         </React.Suspense>
       )}
-    </Box>
+    </ShellTag>
   );
 };
 
 export const ChatWindow: React.FC<ChatWindowProps> = (props) => {
   const panels = useChatPanels();
-  const messageView = useMessageView();
+  const messageModule = useMessageModule();
   const [shareToken, setShareToken] = useState(safeShareToken);
   useEffect(() => {
     const handleNavigation = () => {
@@ -4985,6 +5231,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = (props) => {
       window.removeEventListener('hashchange', handleNavigation);
     };
   }, []);
-  return shareToken ? <SharedChatView key={shareToken} token={shareToken} messageView={messageView} />
-    : <InteractiveChatWindow {...props} panels={panels} messageView={messageView} />;
+  return shareToken ? (
+    <React.Suspense fallback={<div role="status" className="wf-app-center">Loading shared chat…</div>}>
+      <SharedChatView key={shareToken} token={shareToken} messageView={messageModule?.Message} retainShareTokenInHistory={retainShareTokenInHistory} />
+    </React.Suspense>
+  ) : <InteractiveChatWindow {...props} panels={panels} messageModule={messageModule} />;
 };

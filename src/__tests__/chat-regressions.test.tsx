@@ -120,7 +120,8 @@ beforeAll(() => {
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
     value: vi.fn().mockImplementation((query: string) => ({
-      matches: mobileViewport && query.includes('max-width'),
+      matches: (mobileViewport && query.includes('max-width'))
+        || (!mobileViewport && query.includes('min-width:600px')),
       media: query,
       onchange: null,
       addEventListener: vi.fn(),
@@ -276,6 +277,29 @@ describe('transactional branch operations', () => {
         .find(conversation => conversation.messages.some(message => message.rawContent === 'First answer'));
       expect(stored?.needsServerResync).toBe(true);
     });
+  });
+
+  it('skips invisible usage refreshes but honors a narrow-screen /usage command', async () => {
+    mobileViewport = true;
+    await bootWithExchange();
+    expect(apiMocks.getUsage).not.toHaveBeenCalled();
+    apiMocks.getUsage.mockResolvedValueOnce({ logged_in: true, used: 7, limit: 100, remaining: 93 });
+    sendText('/usage');
+    expect(await screen.findByText(/7 of 100/)).toBeInTheDocument();
+    expect(apiMocks.getUsage).toHaveBeenCalledTimes(1);
+    expect(apiMocks.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels an outstanding usage refresh when the account is replaced', async () => {
+    apiMocks.getUsage.mockReturnValueOnce(new Promise(() => {}));
+    const { unmount } = renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    await waitFor(() => expect(apiMocks.getUsage).toHaveBeenCalledTimes(1));
+    const signal = apiMocks.getUsage.mock.calls[0][0] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    unmount();
+    expect(signal.aborted).toBe(true);
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Other" userId="99" />);
+    expect(await screen.findByText('1 / 10 today')).toBeInTheDocument();
   });
 
   it('answers /usage locally without spending an AI message', async () => {
@@ -923,6 +947,73 @@ describe('citation rendering', () => {
       isStreaming
     />
   );
+
+  const view = (rawContent: string, streaming = true, id = 'growing') => (
+    <ThemeProvider theme={theme}>
+      <Message msg={{ id, role: 'ai', rawContent, timestamp: 1 }}
+        userAvatar="" userName="Member" onEdit={vi.fn()} onRegenerate={vi.fn()} onRetry={vi.fn()}
+        isLastMessage isStreaming={streaming} />
+    </ThemeProvider>
+  );
+
+  it('keeps formatted sections mounted while appending blocks and reconciles a changed prefix', () => {
+    const first = '### Check the version\n\nOpen **Settings** and run `winver`.\n\n';
+    const { rerender } = render(view(first));
+    const heading = screen.getByRole('heading', { name: 'Check the version' });
+    const bold = screen.getByText('Settings');
+    rerender(view(first + '### Check updates\n\nKeep typing'));
+    expect(screen.getByText('Check the version')).toBe(heading);
+    expect(screen.getByText('Settings')).toBe(bold);
+    expect(screen.getByText('Keep typing')).toBeInTheDocument();
+    const replaced = '### Revised answer\n\n**Corrected**';
+    rerender(view(replaced));
+    expect(screen.queryByText('Check the version')).toBeNull();
+    expect(screen.getByText('Revised answer')).toBeVisible();
+    rerender(view(replaced, false));
+    expect(screen.getByText('Corrected').tagName).toBe('STRONG');
+    expect(document.querySelector('.wf-streaming-plain')).toBeNull();
+  });
+
+  it('shows complex additions immediately as inert text and refreshes them on a fixed schedule', () => {
+    vi.useFakeTimers();
+    const start = 'To begin\n\n- One\n- Two\n\n';
+    const { rerender } = render(view(start));
+    const table = start + 'Item | Count\n--- | ---\nDisk | 2\n\n';
+    rerender(view(table));
+    expect(document.querySelector('.wf-streaming-plain')).toHaveTextContent('Disk | 2');
+    expect(document.querySelector('.message-content table')).toBeNull();
+    act(() => vi.advanceTimersByTime(90));
+    rerender(view(table + '<script>bad()</script>\n\n**Still typing**'));
+    expect(document.querySelector('.wf-streaming-plain')).toHaveTextContent('<script>');
+    act(() => vi.advanceTimersByTime(30));
+    expect(document.querySelector('.message-content td')).toHaveTextContent('Disk');
+    expect(document.querySelector('.message-content script')).toBeNull();
+    expect(document.querySelector('.wf-streaming-plain')?.textContent).toBe('**Still typing**');
+    rerender(view(table + 'New text\n\n'));
+    rerender(view('A different reply.\n\n- New item\n\n', true, 'other'));
+    act(() => vi.advanceTimersByTime(200));
+    expect(document.querySelector('.message-content li')).toHaveTextContent('New item');
+    expect(document.querySelector('.message-content table')).toBeNull();
+  });
+
+  it('reconciles references, citations, code and hostile markup even when the stream ends before the timer', () => {
+    const prefix = '### Steps\n\nUse [this guide][ref] and (example.org).\n\n';
+    const fence = '~~~txt\nline one\n\nline two\n~~~\n\n';
+    const final = prefix + fence + '[ref]: https://example.net/guide\n\nRead (example.com).\n\n<img src=x onerror=bad()>';
+    const { rerender, unmount } = render(view(prefix));
+    rerender(view(prefix + fence));
+    rerender(view(final, false));
+    const content = () => document.querySelector('.message-content')!;
+    expect(content().querySelector('a[href="https://example.net/guide"]')).toHaveTextContent('this guide');
+    expect(content().querySelector('pre code')?.textContent).toContain('line one\n\nline two');
+    expect(content().querySelector('.wf-code-actions button')).not.toBeNull();
+    expect(content().querySelector('[onerror],script')).toBeNull();
+    expect(content().querySelectorAll('sup')).toHaveLength(2);
+    const reconciled = content().innerHTML;
+    unmount();
+    render(view(final, false));
+    expect(content().innerHTML).toEqual(reconciled);
+  });
 
   it('formats the completed blocks of a streaming answer', () => {
     renderStreaming('**Install updates**\n\n## Free up storage\n\npartial senten');

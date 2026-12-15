@@ -1,8 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import Alert from '@mui/material/Alert';
-import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
-import CircularProgress from '@mui/material/CircularProgress';
+import { BannerAlert, Spinner } from './components/StartupPrimitives';
 import { APIError, ChatAPI } from './services/api';
 import { installClientTelemetry } from './services/telemetry';
 import { loadLazyModule, mayReloadChat, reloadDeferred } from './services/lazyImport';
@@ -24,6 +21,7 @@ export const IDENTITY_FRESHNESS_MS = 30_000;
 
 export interface AppProps {
   initialIdentityPromise?: Promise<UserData> | null;
+  initialCapabilitiesPromise?: Promise<unknown> | null;
   initialChatWindow?: typeof import('./components/ChatWindow').ChatWindow;
 }
 
@@ -46,7 +44,11 @@ const LazyChatWindow = lazy(() => loadLazyModule(async () => {
  * established session mounted; only an authoritative signal — a successful
  * response for a different user, or a non-retryable error — tears it down.
  */
-const App: React.FC<AppProps> = ({ initialIdentityPromise = null, initialChatWindow: ChatWindow = LazyChatWindow }) => {
+const App: React.FC<AppProps> = ({
+  initialIdentityPromise = null,
+  initialCapabilitiesPromise = null,
+  initialChatWindow: ChatWindow = LazyChatWindow,
+}) => {
   const domain = ENV.getCurrentDomain();
   const [identity, setIdentity] = useState<ChatIdentity | null>(null);
   const [identityError, setIdentityError] = useState('');
@@ -256,89 +258,77 @@ const App: React.FC<AppProps> = ({ initialIdentityPromise = null, initialChatWin
 
   if (identityError) {
     return (
-      <Box className="wf-app-center" sx={{ display: 'grid', placeItems: 'center', p: 3 }}>
-        <Alert
+      <div className="wf-app-center">
+        <BannerAlert
           severity="error"
-          action={<Button color="inherit" size="small" onClick={retryIdentity}>Retry</Button>}
+          action={<button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={retryIdentity}>Retry</button>}
         >
           {identityError}
-        </Alert>
-      </Box>
+        </BannerAlert>
+      </div>
     );
   }
 
   if (!identity) {
     return (
-      <Box className="wf-app-center" sx={{ display: 'grid', placeItems: 'center' }}>
-        <CircularProgress size={28} aria-label="Loading chat identity" />
-      </Box>
+      <div className="wf-app-center">
+        <Spinner size={28} aria-label="Loading chat identity" />
+      </div>
     );
   }
 
   return (
-    <Box className="wf-app" sx={{ position: 'relative' }} aria-busy={revalidating || identityLocked}>
+    <div className="wf-app" aria-busy={revalidating || identityLocked}>
       {(needsReload || updateAvailable) && (
-        <Alert
+        <BannerAlert
           severity={needsReload ? 'warning' : 'info'}
           role="status"
+          className="wf-update-banner"
           action={needsReload ? (
-            <Button color="inherit" size="small" onClick={() => { if (mayReloadChat()) window.location.reload(); }}>
+            <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={() => { if (mayReloadChat()) window.location.reload(); }}>
               Reload chat
-            </Button>
-          ) : <Button color="inherit" size="small" onClick={activateUpdate}>Reload update</Button>}
-          sx={{
-            position: 'absolute',
-            zIndex: (t) => t.zIndex.modal + 1,
-            top: 8,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            width: 'max-content',
-            maxWidth: 'calc(100% - 16px)',
-            boxShadow: 3,
-          }}
+            </button>
+          ) : <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={activateUpdate}>Reload update</button>}
         >
           {needsReload ? 'Some chat controls could not load. Finish your current action, then reload.' : 'A new chat version is ready.'}
-        </Alert>
+        </BannerAlert>
       )}
       {(revalidating || identityLocked) && (
-        <Box
+        <div
           aria-label="Rechecking chat identity"
           aria-live="polite"
           role="status"
-          sx={{
-            position: 'absolute',
-            inset: 0,
-            zIndex: (t) => t.zIndex.modal + 2,
-            display: 'grid',
-            placeItems: 'center',
-            backgroundColor: 'background.default',
-          }}
+          className="wf-revalidating-overlay"
         >
-          <Box sx={{ display: 'grid', justifyItems: 'center', gap: 1 }}>
-            {revalidating && <CircularProgress size={28} aria-hidden="true" />}
-            <Box component="span" sx={{ typography: 'body2' }}>
+          <div className="wf-revalidating-card">
+            {revalidating && <Spinner size={28} aria-hidden="true" />}
+            <span>
               {revalidating ? 'Rechecking your session…' : 'Chat is locked until your session is verified.'}
-            </Box>
+            </span>
             {!revalidating && (
-              <Button size="small" variant="contained" onClick={() => revalidateIdentity(true)}>Retry verification</Button>
+              <button type="button" className="wf-btn wf-btn-contained wf-btn-sm" onClick={() => revalidateIdentity(true)}>Retry verification</button>
             )}
-          </Box>
-        </Box>
+          </div>
+        </div>
       )}
       {revalidationNotice && !revalidating && !identityLocked && (
-        <Box sx={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: (t) => t.zIndex.modal + 1, p: 1 }}>
-          <Alert severity="warning" onClose={() => setRevalidationNotice('')}>
+        <div className="wf-revalidation-notice">
+          <BannerAlert severity="warning" onClose={() => setRevalidationNotice('')}>
             {revalidationNotice}
-          </Alert>
-        </Box>
+          </BannerAlert>
+        </div>
       )}
       {/* Visually hidden, not collapsed or unmounted: revalidation must not
           shift the XenForo page or kill an in-flight response. */}
-      <Box className="wf-app-view" sx={{ visibility: revalidating || identityLocked ? 'hidden' : 'visible' }} aria-hidden={revalidating || identityLocked || undefined}>
+      <div
+        className={revalidating || identityLocked ? 'wf-app-view is-hidden' : 'wf-app-view'}
+        style={{ visibility: revalidating || identityLocked ? 'hidden' : 'visible' }}
+        aria-hidden={revalidating || identityLocked || undefined}
+      >
         <Suspense fallback={(
-          <Box className="wf-app-center" sx={{ display: 'grid', placeItems: 'center' }}>
-            <CircularProgress size={28} aria-label="Loading chat interface" />
-          </Box>
+          <div className="wf-app-center">
+            <Spinner size={28} aria-label="Loading chat interface" />
+          </div>
         )}>
           <ChatWindow
             key={identity.userId}
@@ -346,10 +336,11 @@ const App: React.FC<AppProps> = ({ initialIdentityPromise = null, initialChatWin
             userName={identity.userName}
             userId={identity.userId}
             identityVerificationGeneration={identityVerificationGeneration}
+            initialCapabilitiesPromise={initialCapabilitiesPromise}
           />
         </Suspense>
-      </Box>
-    </Box>
+      </div>
+    </div>
   );
 };
 

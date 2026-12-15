@@ -585,9 +585,10 @@ export class ChatAPI {
     return data;
   }
 
-  static async getUsage(): Promise<UsageData> {
+  static async getUsage(signal?: AbortSignal): Promise<UsageData> {
     return fetchAPI<UsageData>(ENV.ENDPOINTS.USER_DATA, {
       method: 'POST',
+      signal,
       body: JSON.stringify({ action: 'getUsage' }),
     });
   }

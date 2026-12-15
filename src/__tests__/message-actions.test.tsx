@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import type { ComponentProps } from 'react';
 import { Message } from '../components/Message';
-import { makeTheme } from '../index';
+import { TurnInProgress } from '../components/turnState';
+import { makeTheme } from '../components/MuiThemeBridge';
 
 const renderMessage = (overrides: Partial<ComponentProps<typeof Message>> = {}) => {
   const props: ComponentProps<typeof Message> = {
@@ -35,6 +36,44 @@ const renderMessage = (overrides: Partial<ComponentProps<typeof Message>> = {}) 
     </ThemeProvider>,
   );
 };
+
+describe('turn controls', () => {
+  it('blocks historical regeneration during a turn and restores the original action', () => {
+    const onRegenerate = vi.fn();
+    const message = <Message msg={{ id: 'prior', role: 'ai', rawContent: 'Earlier', timestamp: 1 }}
+      userName="Member" userAvatar="" isStreaming={false} isLastMessage={false} canBranch
+      onRetry={vi.fn()} onEdit={vi.fn()} onRegenerate={onRegenerate} />;
+    const view = (busy: boolean) => <TurnInProgress value={busy}>{message}</TurnInProgress>;
+    const { rerender } = render(view(false));
+    const copy = screen.getByLabelText('Copy message content');
+    expect(screen.getByLabelText('Regenerate response')).toBeVisible();
+    rerender(view(true));
+    expect(screen.queryByLabelText('Regenerate response')).toBeNull();
+    expect(screen.getByLabelText('Copy message content')).toBe(copy);
+    rerender(view(false));
+    fireEvent.click(screen.getByLabelText('Regenerate response'));
+    expect(onRegenerate).toHaveBeenCalledExactlyOnceWith('prior');
+  });
+
+  it('blocks retry and edit in an already-open menu without blocking a permalink', async () => {
+    const message = <Message msg={{ id: 'failed', role: 'user', rawContent: 'Question', timestamp: 1, status: 'failed' }}
+      userName="Member" userAvatar="" isStreaming={false} isLastMessage={false} canBranch
+      onRetry={vi.fn()} onEdit={vi.fn()} onRegenerate={vi.fn()} onCopyPermalink={vi.fn()} />;
+    const view = (busy: boolean) => (
+      <div id="wf-chat-window"><TurnInProgress value={busy}>{message}</TurnInProgress></div>
+    );
+    const { rerender } = render(view(false));
+    expect(screen.getByLabelText('Retry message')).toBeVisible();
+    fireEvent.click(screen.getByLabelText('Message actions'));
+    expect(await screen.findByText('Edit message')).toBeVisible();
+    rerender(view(true));
+    expect(screen.queryByLabelText('Retry message')).toBeNull();
+    expect(screen.queryByText('Edit message')).toBeNull();
+    expect(screen.getByText('Copy link to this message')).toBeVisible();
+    rerender(view(false));
+    expect(screen.getByText('Edit message')).toBeVisible();
+  });
+});
 
 const channel = (value: number): number => {
   const normalized = value / 255;

@@ -1,32 +1,30 @@
-import React, { memo, useCallback } from 'react';
-import Box from '@mui/material/Box';
-import InputBase from '@mui/material/InputBase';
-import Stack from '@mui/material/Stack';
-import IconButton from '@mui/material/IconButton';
+import React, { memo, useCallback, useLayoutEffect, useRef } from 'react';
 import { Tooltip } from './Tooltip';
-import Typography from '@mui/material/Typography';
-import { useTheme } from '@mui/material/styles';
-import MicIcon from '@mui/icons-material/Mic';
-import MicNoneIcon from '@mui/icons-material/MicNone';
-import VolumeOffIcon from '@mui/icons-material/VolumeOff';
-import VolumeUpIcon from '@mui/icons-material/VolumeUp';
-import SendIcon from '@mui/icons-material/Send';
-import StopIcon from '@mui/icons-material/Stop';
 import type { InputAreaProps } from '../types';
 import { ASSISTANT_NAME } from '../config/brand';
-import { CHAT_CONTENT_MAX_WIDTH } from '../config/layout';
 
-// Let layout size the field in a single pass when available. MUI's
-// TextareaAutosize remains the fallback for browsers without field-sizing.
+// Let layout size the field in a single pass when available. A lightweight
+// scrollHeight effect remains the fallback for browsers without field-sizing.
 const nativeSizing = typeof CSS !== 'undefined' && CSS.supports?.('field-sizing', 'content') && CSS.supports('height', '1lh');
+
+const Icon = ({ path, testId }: { path: string; testId: string }) => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" data-testid={testId}>
+    <path d={path} />
+  </svg>
+);
+
+const MIC_PATH = 'M12 14c1.66 0 2.99-1.34 2.99-3L15 5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3m5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72z';
+const MIC_NONE_PATH = 'M12 14c1.66 0 2.99-1.34 2.99-3L15 5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3m-1.2-9.1c0-.66.54-1.2 1.2-1.2s1.2.54 1.2 1.2l-.01 6.2c0 .66-.53 1.2-1.19 1.2s-1.2-.54-1.2-1.2zm6.5 6.1c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72z';
+const VOLUME_OFF_PATH = 'M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63m2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71M4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9zM12 4 9.91 6.09 12 8.18z';
+const VOLUME_UP_PATH = 'M3 9v6h4l5 5V4L7 9zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02M14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77';
+const SEND_PATH = 'M2.01 21 23 12 2.01 3 2 10l15 2-15 2z';
+const STOP_PATH = 'M6 6h12v12H6z';
 
 /**
  * InputArea Component — WindowsForum "Ask the AI" composer.
  *
- * Memoized deliberately. ChatWindow re-renders once per animation frame for
- * the whole duration of a streaming response. In the fallback path MUI
- * measures the textarea before paint on every render, so callers must pass
- * stable handlers.
+ * Pure native HTML + scoped CSS so keystrokes never trigger Emotion/MUI style
+ * computation or import InputBase/TextareaAutosize onto the startup path.
  */
 export const InputArea = memo<InputAreaProps>(({
   input,
@@ -47,12 +45,24 @@ export const InputArea = memo<InputAreaProps>(({
   textFieldRef,
   attachmentControls,
 }) => {
-  const theme = useTheme();
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const isOverLimit = inputBytes > maxMessageBytes;
   const isNearLimit = inputBytes >= Math.floor(maxMessageBytes * 0.8);
   const canSend = !!input.trim() && !isLoading && !isOverLimit && !isOffline;
 
-  const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+  useLayoutEffect(() => {
+    if (nativeSizing) return;
+    const element = textareaRef.current;
+    if (!element) return;
+    element.style.height = 'auto';
+    if (element.scrollHeight > 0) {
+      const lineHeight = Number.parseFloat(window.getComputedStyle(element).lineHeight) || 23;
+      const maxHeight = Math.round(lineHeight * 6);
+      element.style.height = `${Math.min(element.scrollHeight, maxHeight)}px`;
+    }
+  }, [input]);
+
+  const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       // The composer stays editable while a response streams, so Enter must be
@@ -62,167 +72,111 @@ export const InputArea = memo<InputAreaProps>(({
   }, [canSend, onSend]);
 
   return (
-    <Box
-      className="wf-input-area"
-      sx={{
-        borderTop: `1px solid ${theme.palette.divider}`,
-        p: { xs: 1, sm: 2 },
-        backgroundColor: 'background.paper',
-        // The last row of a fixed-height column, so it is already pinned to the
-        // bottom of the pane. It was sticky only while the document scrolled,
-        // which also meant it detached once the reader passed the chat.
-        flexShrink: 0,
-      }}
-    >
-      <Box sx={{ maxWidth: CHAT_CONTENT_MAX_WIDTH, mx: 'auto' }}>
-        <Box
-          className="wf-composer-shell"
-          sx={{
-            border: `1px solid ${theme.palette.divider}`,
-            borderRadius: '14px',
-            backgroundColor: 'background.paper',
-            overflow: 'hidden',
-            transition: 'border-color 0.12s, box-shadow 0.12s',
-            '&:focus-within': {
-              borderColor: 'primary.main',
-              boxShadow: '0 0 0 3px rgba(15,108,189,0.15)',
-            },
-          }}
-        >
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 0.5, p: 0.75, pl: 1 }}>
-          {/* flex-basis on the textarea is 0 (grown to fit), never an intrinsic
-              measurement: a basis derived from text metrics re-wraps this row
-              once webfont/fallback metrics settle during hydration, jumping the
-              whole composer by one button row (~42px) after first paint. With
-              basis 0 and fixed-width buttons, whether the row fits is pure
-              arithmetic and cannot change mid-load. */}
+    <div className="wf-input-area">
+      <div className="wf-composer-inner">
+        <div className="wf-composer-shell">
+          <div className="wf-composer-row">
             {attachmentControls}
             {voiceEnabled && isSpeechRecognitionSupported && (
               <Tooltip title={isListening ? 'Stop recording' : 'Voice input'}>
-                <IconButton
+                <button
+                  type="button"
+                  className={isListening ? 'wf-icon-btn is-recording' : 'wf-icon-btn'}
                   onClick={isListening ? onStopListening : onStartListening}
                   aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
-                  size="small"
-                  sx={{
-                    color: isListening ? '#fff' : 'text.secondary',
-                    bgcolor: isListening ? 'error.main' : 'transparent',
-                    '&:hover': { bgcolor: isListening ? 'error.main' : 'action.hover' },
-                  }}
                 >
-                  {isListening ? <MicIcon fontSize="small" /> : <MicNoneIcon fontSize="small" />}
-                </IconButton>
+                  {isListening
+                    ? <Icon path={MIC_PATH} testId="MicIcon" />
+                    : <Icon path={MIC_NONE_PATH} testId="MicNoneIcon" />}
+                </button>
               </Tooltip>
             )}
 
             {/* Keep the real composer mounted while secondary controls load
                 and while a turn streams. Only submission is gated. */}
-            <InputBase
-              ref={textFieldRef}
-              value={input}
-              onChange={event => setInput(event.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Ask about Windows, drivers, updates, or an authorized managed task…"
-              multiline
-              inputComponent={nativeSizing ? 'textarea' : 'input'}
-              rows={nativeSizing ? 1 : undefined}
-              maxRows={nativeSizing ? undefined : 6}
-              fullWidth
-              sx={{
-                flex: '1 1 0%', minWidth: 64, px: 1, py: 0.75, fontSize: '1rem',
-                '& textarea': {
-                  resize: 'none', overflowY: 'auto',
-                  ...(nativeSizing ? { fieldSizing: 'content', minHeight: '1lh', maxHeight: '6lh' } : {}),
-                },
-              }}
-              slotProps={{
-                input: {
-                  'aria-label': 'Type your message',
-                  'aria-describedby': 'wf-composer-help wf-composer-count',
-                  'aria-invalid': isOverLimit || undefined,
-                },
-              }}
-            />
+            <div ref={textFieldRef} className="wf-composer-field">
+              <textarea
+                ref={textareaRef}
+                className={nativeSizing ? 'wf-composer-textarea is-native-sizing' : 'wf-composer-textarea'}
+                rows={1}
+                value={input}
+                onChange={event => setInput(event.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder="Ask about Windows, drivers, updates, or an authorized managed task…"
+                aria-label="Type your message"
+                aria-describedby="wf-composer-help wf-composer-count"
+                aria-invalid={isOverLimit || undefined}
+              />
+            </div>
 
             {voiceEnabled && (
-            <Tooltip title={isMuted ? 'Enable read-aloud' : 'Mute read-aloud'}>
-              <IconButton
-                onClick={onToggleMute}
-                aria-label={isMuted ? 'Enable read-aloud' : 'Mute read-aloud'}
-                aria-pressed={!isMuted}
-                size="small"
-                sx={{ color: 'text.secondary', flexShrink: 0 }}
-              >
-                {isMuted ? <VolumeOffIcon fontSize="small" /> : <VolumeUpIcon fontSize="small" />}
-              </IconButton>
-            </Tooltip>
+              <Tooltip title={isMuted ? 'Enable read-aloud' : 'Mute read-aloud'}>
+                <button
+                  type="button"
+                  className="wf-icon-btn"
+                  onClick={onToggleMute}
+                  aria-label={isMuted ? 'Enable read-aloud' : 'Mute read-aloud'}
+                  aria-pressed={!isMuted}
+                >
+                  {isMuted
+                    ? <Icon path={VOLUME_OFF_PATH} testId="VolumeOffIcon" />
+                    : <Icon path={VOLUME_UP_PATH} testId="VolumeUpIcon" />}
+                </button>
+              </Tooltip>
             )}
 
             {isLoading ? (
-            <Tooltip title="Stop generation">
-              <IconButton
-                onClick={onStop}
-                aria-label="Stop generation"
-                size="small"
-                sx={{ bgcolor: 'action.hover', borderRadius: '10px', width: 38, height: 38, flexShrink: 0 }}
-              >
-                <StopIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
-            ) : (
-            <Tooltip title={isOffline ? 'Reconnect to send' : 'Send message'}>
-              <span>
-                <IconButton
-                  onClick={onSend}
-                  disabled={!canSend}
-                  aria-label="Send message"
-                  sx={{
-                    borderRadius: '10px',
-                    width: 38,
-                    height: 38,
-                    flexShrink: 0,
-                    color: '#fff',
-                    bgcolor: canSend ? 'primary.main' : 'action.disabledBackground',
-                    '&:hover': { bgcolor: 'primary.dark' },
-                    '&.Mui-disabled': { color: 'text.disabled' },
-                  }}
+              <Tooltip title="Stop generation">
+                <button
+                  type="button"
+                  className="wf-stop-btn"
+                  onClick={onStop}
+                  aria-label="Stop generation"
                 >
-                  <SendIcon fontSize="small" />
-                </IconButton>
-              </span>
-            </Tooltip>
+                  <Icon path={STOP_PATH} testId="StopIcon" />
+                </button>
+              </Tooltip>
+            ) : (
+              <Tooltip title={isOffline ? 'Reconnect to send' : 'Send message'}>
+                <span>
+                  <button
+                    type="button"
+                    className="wf-send-btn"
+                    onClick={onSend}
+                    disabled={!canSend}
+                    aria-label="Send message"
+                  >
+                    <Icon path={SEND_PATH} testId="SendIcon" />
+                  </button>
+                </span>
+              </Tooltip>
             )}
-          </Box>
-        </Box>
+          </div>
+        </div>
 
-        <Stack
-          direction="row"
-          sx={{ justifyContent: 'space-between', alignItems: 'center', mt: 0.75, px: 0.5, gap: 1, flexWrap: 'nowrap' }}
-        >
-          <Typography id="wf-composer-help" variant="caption" noWrap sx={{ minWidth: 0, color: 'text.secondary', fontSize: 11 }}>
+        <div className="wf-composer-footer">
+          <span id="wf-composer-help" className="wf-composer-caption wf-composer-help">
             {isOffline
               ? 'Offline · your draft is saved on this device'
               : isListening ? 'Listening… speak now' : 'Press Enter to send · Shift+Enter for new line'}
-          </Typography>
-          <Typography variant="caption" sx={{ display: { xs: 'none', sm: 'block' }, color: 'text.secondary', fontSize: 11, whiteSpace: 'nowrap' }}>
+          </span>
+          <span className="wf-composer-caption wf-composer-disclaimer">
             {ASSISTANT_NAME} can make mistakes
-          </Typography>
-          <Typography
+          </span>
+          <span
             id="wf-composer-count"
-            variant="caption"
-            // Announce only once the limit is exceeded. A live region here
-            // queued an announcement of the byte count on every keystroke.
             aria-live={isOverLimit ? 'polite' : 'off'}
-            sx={{ display: { xs: isNearLimit ? 'block' : 'none', sm: 'block' }, color: isOverLimit ? 'error.main' : 'text.secondary', fontSize: 11, whiteSpace: 'nowrap' }}
+            className={`wf-composer-caption wf-composer-count${isOverLimit ? ' is-over-limit' : isNearLimit ? ' is-near-limit' : ''}`}
           >
             {isOverLimit
               ? `Message is ${inputBytes - maxMessageBytes} bytes too long`
               : isNearLimit
                 ? `${maxMessageBytes - inputBytes} bytes remaining`
                 : `${inputBytes} / ${maxMessageBytes} bytes`}
-          </Typography>
-        </Stack>
-      </Box>
-    </Box>
+          </span>
+        </div>
+      </div>
+    </div>
   );
 });
 

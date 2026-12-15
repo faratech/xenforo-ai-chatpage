@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeAssistantMarkup, sanitizeAndParse, sanitizeEnhancedHtml, splitStreamingMarkdown } from '../utils/helpers';
+import {
+  normalizeAssistantMarkup,
+  sanitizeAndParse,
+  sanitizeAndParseToFragment,
+  sanitizeEnhancedHtml,
+  splitStreamingMarkdown,
+} from '../utils/helpers';
 
 describe('sanitizeAndParse security boundary', () => {
   it('renders hostile raw HTML as inert text and blocks attacker-controlled image requests', () => {
@@ -603,5 +609,34 @@ describe('managed Windows task screenshots', () => {
     container.innerHTML = sanitizeAndParse(`![Desktop](${url})\n\n![Bad](${url.replace('data.windowsforum.com', 'windowsforum.com.evil.example')})\n\n![Other](${url.replace('w365-tasks', 'private')})`);
     expect(container.querySelectorAll('img')).toHaveLength(1);
     expect(container.querySelector('img')?.getAttribute('src')).toBe(url);
+  });
+});
+
+describe('shared Markdown instance isolation and fragment sanitization', () => {
+  it('does not leak citation state across sequential calls with mixed extractCitations options', () => {
+    const first = sanitizeAndParse('Check [example.com](https://example.com/a) now.');
+    const userMsg = sanitizeAndParse('Check [example.com](https://example.com/b) now.', { extractCitations: false });
+    const third = sanitizeAndParse('Also (microsoft.com) here.');
+
+    expect(first).toContain('<sup>[1]</sup>');
+    expect(first).toContain('https://example.com/a');
+    expect(userMsg).not.toContain('<sup>');
+    expect(userMsg).not.toContain('Sources:');
+    expect(third).toContain('<sup>[1]</sup>');
+    expect(third).not.toContain('<sup>[2]</sup>');
+    expect(third).not.toContain('example.com');
+  });
+
+  it('sanitizeAndParseToFragment matches sanitizeAndParse security guarantees', () => {
+    const input = '<b>Bold</b> <script>alert(1)</script> [learn.microsoft.com](https://learn.microsoft.com/win)';
+    const fragment = sanitizeAndParseToFragment(input);
+    expect(fragment).not.toBeTypeOf('string');
+    const container = document.createElement('div');
+    container.appendChild(fragment as DocumentFragment);
+
+    expect(container.querySelector('script')).toBeNull();
+    expect(container.querySelector('strong')?.textContent).toBe('Bold');
+    expect(container.querySelector('sup')?.textContent).toBe('[1]');
+    expect(container.innerHTML).toBe(sanitizeAndParse(input));
   });
 });

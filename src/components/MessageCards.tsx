@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 import type { MessageProps } from '../types';
-import Avatar from '@mui/material/Avatar';
-import Box from '@mui/material/Box';
-import Stack from '@mui/material/Stack';
-import Typography from '@mui/material/Typography';
-import { useTheme } from '@mui/material/styles';
 import { ASSISTANT_NAME, BOT_AVATAR } from '../config/brand';
+
+const MESSAGE_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  hour: 'numeric',
+  minute: '2-digit',
+});
 
 interface AssistantCardProps {
   timestamp: number;
@@ -16,78 +16,37 @@ interface AssistantCardProps {
 
 /** Keep the first greeting and the fully formatted transcript at the same size. */
 export function AssistantCard({ timestamp, editor, actions, children }: AssistantCardProps) {
-  const theme = useTheme();
-  const time = timestamp
-    ? new Date(timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    : '';
+  const time = timestamp ? MESSAGE_TIME_FORMATTER.format(timestamp) : '';
   return (
-    <Stack direction="row" spacing={1.5} sx={{ alignItems: 'flex-start' }}>
-      <Avatar
+    <div className="wf-assistant-row">
+      <img
+        className="wf-assistant-avatar"
         src={BOT_AVATAR}
         alt={ASSISTANT_NAME}
-        sx={{
-          width: 36,
-          height: 36,
-          mt: 0.25,
-          bgcolor: '#0a2c4d',
-          boxShadow: `0 0 0 2px ${theme.palette.background.paper}`,
-        }}
+        width={36}
+        height={36}
       />
-      <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 0.5 }}>
-          <Typography component="span" variant="subtitle2" sx={{ fontWeight: 700, color: 'text.primary' }}>
-            {ASSISTANT_NAME}
-          </Typography>
-          <Box
-            component="span"
-            sx={{
-              fontSize: 9,
-              fontWeight: 700,
-              letterSpacing: '0.05em',
-              textTransform: 'uppercase',
-              bgcolor: 'secondary.main',
-              color: '#fff',
-              px: 0.75,
-              py: '1px',
-              borderRadius: 999,
-              lineHeight: 1.6,
-            }}
-          >
-            AI
-          </Box>
+      <div className="wf-assistant-body">
+        <div className="wf-assistant-meta">
+          <span className="wf-assistant-name">{ASSISTANT_NAME}</span>
+          <span className="wf-ai-badge">AI</span>
           {time && (
-            <Typography component="time" dateTime={new Date(timestamp).toISOString()} variant="caption" sx={{ color: 'text.secondary', fontSize: 11 }}>
+            <time className="wf-msg-time" dateTime={new Date(timestamp).toISOString()}>
               {time}
-            </Typography>
+            </time>
           )}
-        </Stack>
+        </div>
 
         {editor ? (
           editor
         ) : (
-          <Box
-            className="wf-assistant-bubble"
-            sx={{
-              display: 'inline-block',
-              maxWidth: '100%',
-              bgcolor: theme.palette.mode === 'light' ? '#f8fafb' : '#1f2d46',
-              border: `1px solid ${theme.palette.mode === 'light' ? theme.palette.divider : '#34445f'}`,
-              borderLeft: `4px solid ${theme.palette.primary.main}`,
-              borderRadius: '4px 16px 16px 16px',
-              px: 2,
-              py: 1.5,
-              color: theme.palette.mode === 'light' ? 'inherit' : '#e8edf4',
-              boxShadow: theme.palette.mode === 'light'
-                ? '0 1px 2px rgba(0,0,0,0.08)'
-                : '0 1px 2px rgba(255,255,255,0.06), 0 8px 20px rgba(0,0,0,0.4)',
-            }}
-          >
+          <div className="wf-assistant-bubble">
             {children}
-          </Box>
+          </div>
         )}
         {actions}
-      </Box>
-    </Stack>
+      </div>
+    </div>
   );
 }
 
@@ -110,83 +69,51 @@ const formatAttachmentSize = (bytes: number): string => {
 type UserCardProps = Pick<MessageProps, 'msg' | 'userName' | 'userAvatar'> & Omit<AssistantCardProps, 'timestamp'>;
 
 export function UserCard({ msg, userName, userAvatar, editor, actions, children }: UserCardProps) {
-  const time = msg.timestamp
-    ? new Date(msg.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    : '';
+  const time = msg.timestamp ? MESSAGE_TIME_FORMATTER.format(msg.timestamp) : '';
   return (
-    <Stack direction="row" spacing={1.5} sx={{ justifyContent: 'flex-end', alignItems: 'flex-start' }}>
-      <Stack spacing={0.4} sx={{ alignItems: 'flex-end', minWidth: 0, flex: editor ? 1 : 'initial' }}>
+    <div className="wf-user-row">
+      <div className={editor ? 'wf-user-col is-editing' : 'wf-user-col'}>
         {editor ? (
-          <Box sx={{ width: '100%' }}>{editor}</Box>
+          <div className="wf-user-editor-wrap">{editor}</div>
         ) : (
-          <Box
-            className="wf-user-bubble"
-            sx={{
-              bgcolor: 'primary.main',
-              color: 'primary.contrastText',
-              borderRadius: '16px 4px 16px 16px',
-              px: 2,
-              py: 1.25,
-              boxShadow: '0 1px 2px rgba(7,66,111,0.25)',
-              fontSize: 15,
-              lineHeight: 1.6,
-            }}
-          >
+          <div className="wf-user-bubble">
             {children}
             {!!msg.attachments?.length && (
-              <Box
-                component="ul"
-                aria-label="Files attached to this message"
-                sx={{ listStyle: 'none', m: 0, mt: 1, p: 0, display: 'grid', gap: 0.5 }}
-              >
+              <ul className="wf-user-attachments" aria-label="Files attached to this message">
                 {msg.attachments.map(attachment => (
-                  <Box
-                    component="li"
-                    key={attachment.id}
-                    sx={{
-                      display: 'flex',
-                      alignItems: 'baseline',
-                      justifyContent: 'space-between',
-                      gap: 1.5,
-                      minWidth: 0,
-                      px: 1,
-                      py: 0.5,
-                      borderRadius: 1,
-                      bgcolor: 'rgba(255,255,255,0.14)',
-                      border: '1px solid rgba(255,255,255,0.24)',
-                    }}
-                  >
-                    <Typography component="span" sx={{ minWidth: 0, overflowWrap: 'anywhere', fontSize: 12.5 }}>
-                      {attachment.name}
-                    </Typography>
-                    <Typography
-                      component="span"
+                  <li className="wf-user-attachment-item" key={attachment.id}>
+                    <span className="wf-user-attachment-name">{attachment.name}</span>
+                    <span
+                      className="wf-user-attachment-size"
                       aria-label={`${attachment.size} bytes`}
-                      sx={{ flexShrink: 0, fontSize: 11, opacity: 0.86 }}
                     >
                       {formatAttachmentSize(attachment.size)}
-                    </Typography>
-                  </Box>
+                    </span>
+                  </li>
                 ))}
-              </Box>
+              </ul>
             )}
             {msg.status === 'failed' && (
-              <Typography component="span" sx={{ display: 'block', mt: 0.75, fontSize: 12, color: 'primary.contrastText' }}>
-                Not sent — edit or retry
-              </Typography>
+              <span className="wf-user-failed">Not sent — edit or retry</span>
             )}
-          </Box>
+          </div>
         )}
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+        <div className="wf-user-meta">
           {time && (
-            <Typography component="time" dateTime={new Date(msg.timestamp).toISOString()} variant="caption" sx={{ color: 'text.secondary', fontSize: 11 }}>
+            <time className="wf-msg-time" dateTime={new Date(msg.timestamp).toISOString()}>
               {time}
-            </Typography>
+            </time>
           )}
           {actions}
-        </Stack>
-      </Stack>
-      <Avatar src={userAvatar} alt={userName} sx={{ width: 32, height: 32, mt: 0.25 }} />
-    </Stack>
+        </div>
+      </div>
+      <img
+        className="wf-user-avatar"
+        src={userAvatar || undefined}
+        alt={userName}
+        width={32}
+        height={32}
+      />
+    </div>
   );
 }

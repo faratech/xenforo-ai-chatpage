@@ -635,6 +635,50 @@ export interface SaveResult {
   store: ChatStoreV5;
 }
 
+interface DiskSnapshotCache {
+  rawStore: string | null;
+  rawLegacyV4: string | null;
+  parsed: ChatStoreV5 | null;
+}
+
+// Caches the last parsed on-disk envelope per storage key so repeated saves in
+// the same tab skip JSON.parse + 50-conversation normalization whenever no
+// other tab modified localStorage. Cross-tab merges still run in full because
+// `parsed` is fed to `mergeStores` (and invalidated the moment raw strings differ).
+const diskSnapshotCache = new Map<string, DiskSnapshotCache>();
+
+const readOnDiskStore = (keys: StorageKeys): {
+  rawStore: string | null;
+  rawLegacyV4: string | null;
+  parsed: ChatStoreV5 | null;
+} => {
+  const rawStore = localStorage.getItem(keys.store);
+  const rawLegacyV4 = localStorage.getItem(keys.legacyStoreV4);
+  const cached = diskSnapshotCache.get(keys.store);
+  if (cached && cached.rawStore === rawStore && cached.rawLegacyV4 === rawLegacyV4) {
+    return { rawStore, rawLegacyV4, parsed: cached.parsed };
+  }
+  let parsed = parseStore(rawStore);
+  const previous = parseStore(rawLegacyV4);
+  if (previous) parsed = parsed ? mergeStores(parsed, previous) : previous;
+  diskSnapshotCache.set(keys.store, { rawStore, rawLegacyV4, parsed });
+  return { rawStore, rawLegacyV4, parsed };
+};
+
+/** Updates only the active conversation pointer without rewriting the full store. */
+export const saveCurrentConversationId = (userId: string, currentId: string): boolean => {
+  const keys = storageKeys(userId);
+  try {
+    if (localStorage.getItem(keys.current) !== currentId) {
+      localStorage.setItem(keys.current, currentId);
+    }
+    return true;
+  } catch (error) {
+    console.warn('Failed to persist active conversation id:', error);
+    return false;
+  }
+};
+
 /**
  * Persists the store: merges the latest on-disk envelope before every write,
  * enforces the cap and marks local trims. Quota pressure uses the same
@@ -648,10 +692,13 @@ export const saveStore = (
 ): SaveResult => {
   const keys = storageKeys(userId);
   let onDisk: ChatStoreV5 | null;
+  let currentRawStore: string | null;
+  let currentRawLegacyV4: string | null;
   try {
-    onDisk = parseStore(localStorage.getItem(keys.store));
-    const previous = parseStore(localStorage.getItem(keys.legacyStoreV4));
-    if (previous) onDisk = onDisk ? mergeStores(onDisk, previous) : previous;
+    const snapshot = readOnDiskStore(keys);
+    onDisk = snapshot.parsed;
+    currentRawStore = snapshot.rawStore;
+    currentRawLegacyV4 = snapshot.rawLegacyV4;
   } catch (error) {
     console.warn('Failed to read chat history before saving:', error);
     return { persisted: false, evictedIds: [], trimmedIds: [], store: applyTombstones(store) };
@@ -686,8 +733,10 @@ export const saveStore = (
       // The initial pass already merged the disk snapshot. A quota retry
       // must still pick up newer tombstones or pending deletions from peers.
       if (attempt > 0) {
-        const latestDisk = parseStore(localStorage.getItem(keys.store));
-        if (latestDisk) prepared = mergeStores(prepared, latestDisk);
+        const latestSnapshot = readOnDiskStore(keys);
+        currentRawStore = latestSnapshot.rawStore;
+        currentRawLegacyV4 = latestSnapshot.rawLegacyV4;
+        if (latestSnapshot.parsed) prepared = mergeStores(prepared, latestSnapshot.parsed);
       }
       const ids = Object.keys(prepared.conversations);
       if (ids.length > maxConversations()) {
@@ -700,9 +749,15 @@ export const saveStore = (
       // No-op guard: skip the write (and the storage event it would fire in
       // other tabs) when the on-disk store is already byte-identical. With
       // canonical serialization this converges cross-tab writes to a fixpoint.
-      if (localStorage.getItem(keys.store) !== serialized) {
+      if (currentRawStore !== serialized) {
         localStorage.setItem(keys.store, serialized);
+        currentRawStore = serialized;
       }
+      diskSnapshotCache.set(keys.store, {
+        rawStore: currentRawStore,
+        rawLegacyV4: currentRawLegacyV4,
+        parsed: prepared,
+      });
       if (localStorage.getItem(keys.current) !== currentId) {
         localStorage.setItem(keys.current, currentId);
       }

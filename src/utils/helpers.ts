@@ -189,6 +189,17 @@ const RAW_FORMAT_TOKENS: Record<string, string> = {
   i: 'em',
   strong: 'strong',
 };
+const RAW_FORMAT_PATTERNS: Record<string, { close: RegExp; nested: RegExp; closeAtStart: RegExp }> =
+  Object.fromEntries(
+    Object.keys(RAW_FORMAT_TOKENS).map(tag => [
+      tag,
+      {
+        close: new RegExp(`</${tag}\\s*>`, 'i'),
+        nested: new RegExp(`<${tag}[\\s>]`, 'i'),
+        closeAtStart: new RegExp(`^</${tag}\\s*>`, 'i'),
+      },
+    ]),
+  );
 const RAW_FORMAT_OPEN = /^<(b|code|del|em|i|strong)\s*>/i;
 const RAW_LIST_BLOCK = /^<(ol|ul)\s*>([\s\S]*?)<\/\1\s*>/i;
 const RAW_LIST_ITEM = /<li\s*>([\s\S]*?)<\/li\s*>/gi;
@@ -309,9 +320,285 @@ const linkAttributes = (href: string, title?: string | null): string => {
   return `href="${escapeHtml(href)}"${titleAttribute}${externalAttributes}`;
 };
 
-/**
- * Sanitizes and parses markdown content with citation extraction
- */
+interface ParseContext {
+  extractCitations: boolean;
+  citations: Citation[];
+  citationIndexes: Map<string, number>;
+}
+
+// Synchronous per-call state for the shared Marked instance below.
+// `parseMarkdown` always initializes and restores this inside try/finally so
+// nested or sequential calls never share citation state.
+let activeParseContext: ParseContext | null = null;
+
+const renderCitationInContext = (text: string, url: string): string => {
+  const parsedUrl = parseHttpUrl(url);
+  if (!parsedUrl) return escapeHtml(text);
+
+  const context = activeParseContext;
+  if (!context) return escapeHtml(text);
+
+  const key = canonicalHttpUrlKey(parsedUrl.href) ?? parsedUrl.href;
+  let index = context.citationIndexes.get(key);
+  if (index === undefined) {
+    index = context.citations.length + 1;
+    context.citationIndexes.set(key, index);
+    context.citations.push({ text, url, index });
+  }
+  return `<sup>[${index}]</sup>`;
+};
+
+const sharedMarkdown = new Marked({
+  renderer: {
+    html({ text }) {
+      // Raw HTML never renders. The tags we do honor are recognized earlier,
+      // by the tokenizer extensions below; anything reaching here (scripts,
+      // forms, iframes, comments, unbalanced tags) is inert text.
+      return escapeHtml(text);
+    },
+    link({ href, title, text, tokens }) {
+      if (isApprovedAiImage(href) && href === text) {
+        return `<img src="${escapeHtml(href)}" alt="Windows screenshot">`;
+      }
+
+      const label = this.parser.parseInline(tokens);
+      if (!isSafeLink(href)) return label;
+      // Only a plain-text label can be a citation. `text` is the label's raw
+      // source, so a link wrapping an image would otherwise match on the URL
+      // inside it and collapse the image into a bogus citation.
+      const isPlainTextLabel = tokens.length === 1 && tokens[0].type === 'text';
+      if (
+        activeParseContext?.extractCitations
+        && isPlainTextLabel
+        && text.length <= CITATION_LABEL_MAX_LENGTH
+        && parseHttpUrl(href)
+        && CITATION_LABEL_PATTERN.test(text)
+      ) {
+        return renderCitationInContext(text, href);
+      }
+      return `<a ${linkAttributes(href, title)}>${label}</a>`;
+    },
+    image({ href, text, title }) {
+      if (!isApprovedAiImage(href)) return escapeHtml(text || href);
+      const titleAttribute = title ? ` title="${escapeHtml(decodeHtmlEntities(title))}"` : '';
+      return `<img src="${escapeHtml(href)}" alt="${escapeHtml(decodeHtmlEntities(text))}"${titleAttribute}>`;
+    },
+  },
+  extensions: [
+    {
+      name: 'bareCitation',
+      level: 'inline',
+      start(source) {
+        return source.indexOf('(');
+      },
+      tokenizer(source) {
+        if (this.lexer.state.inLink || !activeParseContext?.extractCitations) return undefined;
+        const match = BARE_CITATION_PATTERN.exec(source);
+        if (!match) return undefined;
+        return {
+          type: 'bareCitation',
+          raw: match[0],
+          text: match[1],
+          href: `https://${match[1]}`,
+        };
+      },
+      renderer(token) {
+        return renderCitationInContext(String(token.text), String(token.href));
+      },
+    },
+    {
+      // A standalone raw <img> line. Block extensions run before Marked's
+      // block-HTML rule (which would swallow the following lines into one
+      // escaped token) but after fences and indented code have claimed their
+      // regions, so an <img> inside a code block stays literal.
+      // Deliberately no `start`: <img> does not interrupt a paragraph, so
+      // prose followed by an image stays one paragraph and a heading after
+      // the image still lexes as a heading.
+      name: 'rawImageBlock',
+      level: 'block',
+      tokenizer(source) {
+        if (!/^<img\b/i.test(source)) return undefined;
+        const tag = approvedRawImageTag(source);
+        if (!tag) return undefined;
+        const lineEnd = /^[ \t]*(?:\n|$)/.exec(source.slice(tag.raw.length));
+        if (!lineEnd) return undefined;
+        return {
+          type: 'paragraph',
+          raw: tag.raw + lineEnd[0],
+          text: tag.raw,
+          tokens: [{ type: 'image', raw: tag.raw, href: tag.href, title: null, text: tag.alt }],
+        };
+      },
+    },
+    {
+      name: 'rawImageInline',
+      level: 'inline',
+      start(source) {
+        const index = source.search(/<img\b/i);
+        return index < 0 ? undefined : index;
+      },
+      tokenizer(source) {
+        if (!/^<img\b/i.test(source)) return undefined;
+        const tag = approvedRawImageTag(source);
+        if (!tag) return undefined;
+        return { type: 'image', raw: tag.raw, href: tag.href, title: null, text: tag.alt };
+      },
+    },
+    {
+      // A balanced <a …>…</a>. Emitting a native link token routes it through
+      // link() above, so it inherits href vetting, target/rel, and citation
+      // extraction. An unbalanced or nested anchor is rejected outright.
+      name: 'rawAnchor',
+      level: 'inline',
+      start(source) {
+        const index = source.search(RAW_ANCHOR_OPEN_AHEAD);
+        return index < 0 ? undefined : index;
+      },
+      tokenizer(source) {
+        if (this.lexer.state.inLink) return undefined;
+        const open = RAW_ANCHOR_TAG.exec(source);
+        if (!open) return undefined;
+        const attributes = parseTagAttributes(open[1]);
+        const href = attributes.get('href');
+        if (href === undefined || !isSafeLink(href)) return undefined;
+
+        const rest = source.slice(open[0].length);
+        const closeIndex = rest.search(RAW_ANCHOR_CLOSE);
+        if (closeIndex < 0) return undefined;
+        const label = rest.slice(0, closeIndex);
+        if (RAW_ANCHOR_OPEN_AHEAD.test(label)) return undefined;
+        const close = RAW_ANCHOR_CLOSE_AT_START.exec(rest.slice(closeIndex));
+        if (!close) return undefined;
+
+        this.lexer.state.inLink = true;
+        const tokens = this.lexer.inlineTokens(label);
+        this.lexer.state.inLink = false;
+
+        return {
+          type: 'link',
+          raw: source.slice(0, open[0].length + closeIndex + close[0].length),
+          href,
+          title: attributes.get('title') ?? null,
+          text: label,
+          tokens,
+        };
+      },
+    },
+    {
+      name: 'rawFormat',
+      level: 'inline',
+      start(source) {
+        const index = source.search(/<(?:b|code|del|em|i|strong)\s*>/i);
+        return index < 0 ? undefined : index;
+      },
+      tokenizer(source) {
+        const open = RAW_FORMAT_OPEN.exec(source);
+        if (!open) return undefined;
+        const tag = open[1].toLowerCase();
+        const patterns = RAW_FORMAT_PATTERNS[tag];
+        if (!patterns) return undefined;
+        const rest = source.slice(open[0].length);
+        const closeIndex = rest.search(patterns.close);
+        if (closeIndex < 0) return undefined;
+        const inner = rest.slice(0, closeIndex);
+        if (patterns.nested.test(inner)) return undefined;
+        const close = patterns.closeAtStart.exec(rest.slice(closeIndex));
+        if (!close) return undefined;
+
+        const raw = source.slice(0, open[0].length + closeIndex + close[0].length);
+        const type = RAW_FORMAT_TOKENS[tag];
+        if (type === 'codespan') return { type, raw, text: inner };
+        return { type, raw, text: inner, tokens: this.lexer.inlineTokens(inner) };
+      },
+    },
+    {
+      name: 'rawBr',
+      level: 'inline',
+      start(source) {
+        const index = source.search(/<br\b/i);
+        return index < 0 ? undefined : index;
+      },
+      tokenizer(source) {
+        const match = RAW_BR_TAG.exec(source);
+        if (!match) return undefined;
+        return { type: 'br', raw: match[0] };
+      },
+    },
+    {
+      // A balanced <ul>/<ol> whose body is nothing but <li> items. Any stray
+      // content between the items rejects the whole block, so a list is never
+      // a vehicle for markup that would otherwise be escaped.
+      name: 'rawList',
+      level: 'block',
+      tokenizer(source) {
+        const match = RAW_LIST_BLOCK.exec(source);
+        if (!match) return undefined;
+        const body = match[2];
+        RAW_LIST_ITEM.lastIndex = 0;
+        const items = [...body.matchAll(RAW_LIST_ITEM)];
+        if (items.length === 0) return undefined;
+        if (body.replace(RAW_LIST_ITEM, '').trim() !== '') return undefined;
+
+        return {
+          type: 'list',
+          raw: match[0],
+          ordered: match[1].toLowerCase() === 'ol',
+          start: 1,
+          loose: false,
+          items: items.map(item => ({
+            type: 'list_item',
+            raw: item[0],
+            task: false,
+            checked: undefined,
+            loose: false,
+            text: item[1],
+            tokens: [{
+              type: 'text',
+              raw: item[1],
+              text: item[1],
+              tokens: this.lexer.inlineTokens(item[1].trim()),
+            }],
+          })),
+        };
+      },
+    },
+  ],
+});
+
+const MARKDOWN_PURIFY_CONFIG = {
+  ALLOWED_TAGS: ALLOWED_MARKDOWN_TAGS,
+  ALLOWED_ATTR: ALLOWED_MARKDOWN_ATTRIBUTES,
+  ALLOW_ARIA_ATTR: false,
+  ALLOW_DATA_ATTR: false,
+  FORBID_ATTR: ['style'],
+  FORBID_TAGS: ['button', 'form', 'iframe', 'input', 'object', 'style', 'svg'],
+};
+
+const renderMarkdownRaw = (content: string, extractCitations: boolean): string => {
+  const normalized = normalizeAssistantMarkup(content);
+  const previousContext = activeParseContext;
+  const context: ParseContext = {
+    extractCitations,
+    citations: [],
+    citationIndexes: new Map<string, number>(),
+  };
+  activeParseContext = context;
+  let rendered: string;
+  try {
+    rendered = sharedMarkdown.parse(normalized, { async: false });
+  } finally {
+    activeParseContext = previousContext;
+  }
+
+  if (context.citations.length > 0) {
+    const citationList = context.citations.map(c =>
+      `<small>[${c.index}] <a ${linkAttributes(c.url)}>${escapeHtml(c.text)}</a></small>`
+    ).join('<br>');
+    rendered += `<hr><p><small>Sources:</small><br>${citationList}</p>`;
+  }
+  return rendered;
+};
+
 /**
  * Renders untrusted markdown/HTML to sanitized markup.
  *
@@ -326,261 +613,46 @@ export const sanitizeAndParse = (
 ): string => {
   const extractCitations = options.extractCitations ?? true;
   if (!content) return content;
-  content = normalizeAssistantMarkup(content);
 
-  const citations: Citation[] = [];
-  const citationIndexes = new Map<string, number>();
-
-  const renderCitation = (text: string, url: string): string => {
-    const parsedUrl = parseHttpUrl(url);
-    if (!parsedUrl) return escapeHtml(text);
-
-    const key = canonicalHttpUrlKey(parsedUrl.href) ?? parsedUrl.href;
-    let index = citationIndexes.get(key);
-    if (index === undefined) {
-      index = citations.length + 1;
-      citationIndexes.set(key, index);
-      citations.push({ text, url, index });
-    }
-    return `<sup>[${index}]</sup>`;
-  };
-
-  const markdown = new Marked({
-    renderer: {
-      html({ text }) {
-        // Raw HTML never renders. The tags we do honor are recognized earlier,
-        // by the tokenizer extensions below; anything reaching here (scripts,
-        // forms, iframes, comments, unbalanced tags) is inert text.
-        return escapeHtml(text);
-      },
-      link({ href, title, text, tokens }) {
-        if (isApprovedAiImage(href) && href === text) {
-          return `<img src="${escapeHtml(href)}" alt="Windows screenshot">`;
-        }
-
-        const label = this.parser.parseInline(tokens);
-        if (!isSafeLink(href)) return label;
-        // Only a plain-text label can be a citation. `text` is the label's raw
-        // source, so a link wrapping an image would otherwise match on the URL
-        // inside it and collapse the image into a bogus citation.
-        const isPlainTextLabel = tokens.length === 1 && tokens[0].type === 'text';
-        if (
-          extractCitations
-          && isPlainTextLabel
-          && text.length <= CITATION_LABEL_MAX_LENGTH
-          && parseHttpUrl(href)
-          && CITATION_LABEL_PATTERN.test(text)
-        ) {
-          return renderCitation(text, href);
-        }
-        return `<a ${linkAttributes(href, title)}>${label}</a>`;
-      },
-      image({ href, text, title }) {
-        if (!isApprovedAiImage(href)) return escapeHtml(text || href);
-        const titleAttribute = title ? ` title="${escapeHtml(decodeHtmlEntities(title))}"` : '';
-        return `<img src="${escapeHtml(href)}" alt="${escapeHtml(decodeHtmlEntities(text))}"${titleAttribute}>`;
-      },
-    },
-    extensions: [
-      {
-        name: 'bareCitation',
-        level: 'inline',
-        start(source) {
-          return source.indexOf('(');
-        },
-        tokenizer(source) {
-          if (this.lexer.state.inLink || !extractCitations) return undefined;
-          const match = BARE_CITATION_PATTERN.exec(source);
-          if (!match) return undefined;
-          return {
-            type: 'bareCitation',
-            raw: match[0],
-            text: match[1],
-            href: `https://${match[1]}`,
-          };
-        },
-        renderer(token) {
-          return renderCitation(String(token.text), String(token.href));
-        },
-      },
-      {
-        // A standalone raw <img> line. Block extensions run before Marked's
-        // block-HTML rule (which would swallow the following lines into one
-        // escaped token) but after fences and indented code have claimed their
-        // regions, so an <img> inside a code block stays literal.
-        // Deliberately no `start`: <img> does not interrupt a paragraph, so
-        // prose followed by an image stays one paragraph and a heading after
-        // the image still lexes as a heading.
-        name: 'rawImageBlock',
-        level: 'block',
-        tokenizer(source) {
-          if (!/^<img\b/i.test(source)) return undefined;
-          const tag = approvedRawImageTag(source);
-          if (!tag) return undefined;
-          const lineEnd = /^[ \t]*(?:\n|$)/.exec(source.slice(tag.raw.length));
-          if (!lineEnd) return undefined;
-          return {
-            type: 'paragraph',
-            raw: tag.raw + lineEnd[0],
-            text: tag.raw,
-            tokens: [{ type: 'image', raw: tag.raw, href: tag.href, title: null, text: tag.alt }],
-          };
-        },
-      },
-      {
-        name: 'rawImageInline',
-        level: 'inline',
-        start(source) {
-          const index = source.search(/<img\b/i);
-          return index < 0 ? undefined : index;
-        },
-        tokenizer(source) {
-          if (!/^<img\b/i.test(source)) return undefined;
-          const tag = approvedRawImageTag(source);
-          if (!tag) return undefined;
-          return { type: 'image', raw: tag.raw, href: tag.href, title: null, text: tag.alt };
-        },
-      },
-      {
-        // A balanced <a …>…</a>. Emitting a native link token routes it through
-        // link() above, so it inherits href vetting, target/rel, and citation
-        // extraction. An unbalanced or nested anchor is rejected outright.
-        name: 'rawAnchor',
-        level: 'inline',
-        start(source) {
-          const index = source.search(RAW_ANCHOR_OPEN_AHEAD);
-          return index < 0 ? undefined : index;
-        },
-        tokenizer(source) {
-          if (this.lexer.state.inLink) return undefined;
-          const open = RAW_ANCHOR_TAG.exec(source);
-          if (!open) return undefined;
-          const attributes = parseTagAttributes(open[1]);
-          const href = attributes.get('href');
-          if (href === undefined || !isSafeLink(href)) return undefined;
-
-          const rest = source.slice(open[0].length);
-          const closeIndex = rest.search(RAW_ANCHOR_CLOSE);
-          if (closeIndex < 0) return undefined;
-          const label = rest.slice(0, closeIndex);
-          if (RAW_ANCHOR_OPEN_AHEAD.test(label)) return undefined;
-          const close = RAW_ANCHOR_CLOSE_AT_START.exec(rest.slice(closeIndex));
-          if (!close) return undefined;
-
-          this.lexer.state.inLink = true;
-          const tokens = this.lexer.inlineTokens(label);
-          this.lexer.state.inLink = false;
-
-          return {
-            type: 'link',
-            raw: source.slice(0, open[0].length + closeIndex + close[0].length),
-            href,
-            title: attributes.get('title') ?? null,
-            text: label,
-            tokens,
-          };
-        },
-      },
-      {
-        name: 'rawFormat',
-        level: 'inline',
-        start(source) {
-          const index = source.search(/<(?:b|code|del|em|i|strong)\s*>/i);
-          return index < 0 ? undefined : index;
-        },
-        tokenizer(source) {
-          const open = RAW_FORMAT_OPEN.exec(source);
-          if (!open) return undefined;
-          const tag = open[1].toLowerCase();
-          const rest = source.slice(open[0].length);
-          const closeIndex = rest.search(new RegExp(`</${tag}\\s*>`, 'i'));
-          if (closeIndex < 0) return undefined;
-          const inner = rest.slice(0, closeIndex);
-          if (new RegExp(`<${tag}[\\s>]`, 'i').test(inner)) return undefined;
-          const close = new RegExp(`^</${tag}\\s*>`, 'i').exec(rest.slice(closeIndex));
-          if (!close) return undefined;
-
-          const raw = source.slice(0, open[0].length + closeIndex + close[0].length);
-          const type = RAW_FORMAT_TOKENS[tag];
-          if (type === 'codespan') return { type, raw, text: inner };
-          return { type, raw, text: inner, tokens: this.lexer.inlineTokens(inner) };
-        },
-      },
-      {
-        name: 'rawBr',
-        level: 'inline',
-        start(source) {
-          const index = source.search(/<br\b/i);
-          return index < 0 ? undefined : index;
-        },
-        tokenizer(source) {
-          const match = RAW_BR_TAG.exec(source);
-          if (!match) return undefined;
-          return { type: 'br', raw: match[0] };
-        },
-      },
-      {
-        // A balanced <ul>/<ol> whose body is nothing but <li> items. Any stray
-        // content between the items rejects the whole block, so a list is never
-        // a vehicle for markup that would otherwise be escaped.
-        name: 'rawList',
-        level: 'block',
-        tokenizer(source) {
-          const match = RAW_LIST_BLOCK.exec(source);
-          if (!match) return undefined;
-          const body = match[2];
-          RAW_LIST_ITEM.lastIndex = 0;
-          const items = [...body.matchAll(RAW_LIST_ITEM)];
-          if (items.length === 0) return undefined;
-          if (body.replace(RAW_LIST_ITEM, '').trim() !== '') return undefined;
-
-          return {
-            type: 'list',
-            raw: match[0],
-            ordered: match[1].toLowerCase() === 'ol',
-            start: 1,
-            loose: false,
-            items: items.map(item => ({
-              type: 'list_item',
-              raw: item[0],
-              task: false,
-              checked: undefined,
-              loose: false,
-              text: item[1],
-              tokens: [{
-                type: 'text',
-                raw: item[1],
-                text: item[1],
-                tokens: this.lexer.inlineTokens(item[1].trim()),
-              }],
-            })),
-          };
-        },
-      },
-    ],
-  });
-
-  let rendered = markdown.parse(content, { async: false });
-
-  if (citations.length > 0) {
-    const citationList = citations.map(c =>
-      `<small>[${c.index}] <a ${linkAttributes(c.url)}>${escapeHtml(c.text)}</a></small>`
-    ).join('<br>');
-    rendered += `<hr><p><small>Sources:</small><br>${citationList}</p>`;
-  }
-
-  let sanitized = DOMPurify.sanitize(rendered, {
-    ALLOWED_TAGS: ALLOWED_MARKDOWN_TAGS,
-    ALLOWED_ATTR: ALLOWED_MARKDOWN_ATTRIBUTES,
-    ALLOW_ARIA_ATTR: false,
-    ALLOW_DATA_ATTR: false,
-    FORBID_ATTR: ['style'],
-    FORBID_TAGS: ['button', 'form', 'iframe', 'input', 'object', 'style', 'svg'],
-  });
+  const rendered = renderMarkdownRaw(content, extractCitations);
+  let sanitized = DOMPurify.sanitize(rendered, MARKDOWN_PURIFY_CONFIG);
   if (sanitized.trim() === '<p>▍</p>') {
     sanitized = '<p><span aria-hidden="true">▍</span></p>';
   }
   return sanitized;
+};
+
+/**
+ * Fragment-returning variant for callers that enhance the sanitized DOM
+ * directly before running `sanitizeEnhancedHtml`, avoiding an intermediate
+ * string serialization and `<template>` re-parse.
+ */
+export const sanitizeAndParseToFragment = (
+  content: string,
+  options: { extractCitations?: boolean } = {},
+): DocumentFragment | string => {
+  const extractCitations = options.extractCitations ?? true;
+  if (!content || typeof document === 'undefined') return content;
+
+  const rendered = renderMarkdownRaw(content, extractCitations);
+  const fragment = DOMPurify.sanitize(rendered, {
+    ...MARKDOWN_PURIFY_CONFIG,
+    RETURN_DOM_FRAGMENT: true,
+  });
+  if (!fragment) return '';
+  if (
+    fragment.childElementCount === 1
+    && fragment.firstElementChild?.tagName === 'P'
+    && fragment.firstElementChild.childElementCount === 0
+    && fragment.firstElementChild.textContent === '▍'
+    && fragment.textContent?.trim() === '▍'
+  ) {
+    const span = document.createElement('span');
+    span.setAttribute('aria-hidden', 'true');
+    span.textContent = '▍';
+    fragment.firstElementChild.replaceChildren(span);
+  }
+  return fragment;
 };
 
 const ENHANCED_HTML_TAGS = [...ALLOWED_MARKDOWN_TAGS, 'button', 'div'];

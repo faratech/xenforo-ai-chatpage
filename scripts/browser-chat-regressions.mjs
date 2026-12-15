@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
-import { composer, fixtureId, histories, launch, prepare, serve } from './browser-chat-fixture.mjs';
+import { composer, fixtureId, histories, launch, prepare, savedHistories, serve } from './browser-chat-fixture.mjs';
 
-const server = await serve('dist');
+const server = await serve('dist', { preload: true });
+// In headless WebKit a new context can report an offline system interface
+// even while loopback works. Force an actual state transition in that case.
+const ensureOnline = async page => {
+  if (await page.evaluate(() => globalThis.navigator.onLine)) return;
+  await page.context().setOffline(true);
+  await page.context().setOffline(false);
+  await page.waitForFunction(() => globalThis.navigator.onLine);
+};
 const open = async (context, id) => {
   const page = await context.newPage();
   page.setDefaultTimeout(8_000);
@@ -183,17 +191,188 @@ async function earlyAttachment(browser) {
   }
 }
 
+async function embeddedStartup(browser, stale) {
+  const { context, errors } = await prepare(browser, { member: true, holdIdentity: true });
+  const cached = stale ? await serve('dist', { preload: 'stale' }) : null;
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(8_000);
+    const scripts = [];
+    page.on('request', request => {
+      if (request.url().endsWith('.chunk.js')) scripts.push(request.url());
+    });
+    await page.goto((cached ?? server).origin + '/pages/ai/');
+    await page.waitForFunction(() => !!globalThis.chatLab.releaseIdentity);
+    await ensureOnline(page);
+    const hints = await page.locator('link[rel=modulepreload]').evaluateAll(links => links.map(link => link.href));
+    assert(hints.some(href => href.includes('/ChatWindow-')));
+    assert.equal(hints.some(href => href.includes('stale123')), stale);
+    assert.equal(await page.locator(composer).count(), 0);
+    assert.equal(await page.evaluate(() => globalThis.chatLab.requests.includes('listSavedConversations')), false);
+    await page.evaluate(() => globalThis.chatLab.releaseIdentity());
+    await page.locator(composer).waitFor();
+    await page.getByRole('button', { name: 'History status: Synced' }).waitFor();
+    assert.equal(await page.evaluate(() => globalThis.chatLab.requests.filter(r => r === 'getUserData').length), 1);
+    assert.equal(await page.evaluate(() => globalThis.chatLab.events.some(e => e.event === 'app_error')), false);
+    if (!stale) {
+      for (const href of hints) assert.equal(scripts.filter(url => url === href).length, 1, href);
+    } else {
+      assert(scripts.some(url => url.includes('/app-') && !url.includes('stale123')));
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    cached?.close();
+    await context.close();
+  }
+}
+
+async function usageBreakpoint(browser) {
+  const { context, errors } = await prepare(browser, { member: true });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(8_000);
+    await context.setOffline(false);
+    const resize = width => page.setViewportSize({ width, height: 844 });
+    const count = () => page.evaluate(() => globalThis.chatLab.requests.filter(r => r === 'getUsage').length);
+    await resize(390);
+    await page.goto(server.origin + '/pages/ai/');
+    await ensureOnline(page);
+    const input = page.locator(composer);
+    await input.fill('Test narrow usage');
+    await input.press('Enter');
+    await page.getByText('Success 🌍', { exact: true }).waitFor();
+    await resize(599);
+    await input.fill('/usage');
+    assert.equal(await count(), 0);
+    await input.press('Enter');
+    await page.getByText('Messages today:', { exact: true }).waitFor();
+    assert.equal(await count(), 1);
+    assert.equal(await page.evaluate(() => globalThis.chatLab.tokens.length), 1);
+    const badge = page.getByText('0 / 10 today', { exact: true });
+    await resize(600);
+    await badge.waitFor();
+    await page.waitForFunction(() => globalThis.chatLab.requests.filter(r => r === 'getUsage').length === 2);
+    await page.evaluate(() => { globalThis.chatLab.failUsage = true; });
+    await input.fill('Test visible usage');
+    await input.press('Enter');
+    await badge.waitFor({ state: 'detached' });
+    assert.equal(await count(), 3);
+    await page.evaluate(() => {
+      const media = globalThis.matchMedia('(max-width: 599px)');
+      globalThis.chatLab.narrow = new Promise(resolve => {
+        media.addEventListener('change', () => resolve(media.matches), { once: true });
+      });
+    });
+    await resize(599);
+    assert(await page.evaluate(() => globalThis.chatLab.narrow));
+    await page.evaluate(() => { globalThis.chatLab.failUsage = false; });
+    await resize(600);
+    await badge.waitFor();
+    assert.equal(await count(), 4);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
+async function requestedHistory(browser) {
+  const saved = savedHistories();
+  const { context, errors } = await prepare(browser, { member: true, saved, detailDelays: { [fixtureId(0)]: 'hold' } });
+  try {
+    await context.setOffline(false);
+    const page = await open(context, fixtureId(8));
+    await ensureOnline(page);
+    await page.waitForFunction(() => !!globalThis.chatLab.releaseDetail);
+    const loading = page.getByText(/Loading history… Search/);
+    await loading.waitFor();
+    await page.getByRole('log').getByText('Hello in conversation 8').waitFor();
+    const input = page.locator(composer);
+    await input.fill('Keep the work in this chat');
+    await page.evaluate(() => globalThis.chatLab.releaseDetail());
+    await loading.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'History status: Synced' }).waitFor();
+    assert.equal(await input.inputValue(), 'Keep the work in this chat');
+    assert(await input.evaluate(element => element === globalThis.document.activeElement));
+    assert.equal(await page.evaluate(() => globalThis.chatLab.details.length), saved.length);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
+async function stopFormattedReply(browser) {
+  const chunks = [
+    '### Before you start\n\nOpen **Settings**.\n\n',
+    '### Instructions\n\n~~~txt\none\n\ntwo\n~~~\n\nSee (example.org).\n\n',
+    'This must never be displayed.',
+  ];
+  const { context, errors } = await prepare(browser, { conversations: histories(33), streaming: chunks });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(8_000);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(server.origin + '/chatpage/?conversation=' + fixtureId(0));
+    await ensureOnline(page);
+    const input = page.locator(composer);
+    const controls = page.locator('button[aria-label="Regenerate response"]');
+    await controls.nth(15).waitFor({ state: 'attached' });
+    await page.evaluate(() => { globalThis.chatLab.pauseBefore = 1; });
+    await input.fill('Show the steps');
+    await input.press('Enter');
+    await page.waitForFunction(() => !!globalThis.chatLab.resume);
+    const heading = page.getByRole('heading', { name: 'Before you start' });
+    await heading.waitFor();
+    assert.equal(await controls.count(), 0);
+    await heading.evaluate(node => { globalThis.chatLab.firstHeading = node; });
+    const pane = page.locator('.chat-messages-container');
+    // Establish the reader's position before releasing another section.
+    // The scroll event and layout of previously skipped rows run on frames.
+    const position = () => pane.evaluate(node => ({
+      top: node.scrollTop, scrollable: node.scrollHeight > node.clientHeight,
+    }));
+    await pane.evaluate(async node => {
+      node.scrollTop = 0;
+      await new Promise(resolve => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve)));
+    });
+    const before = await position();
+    assert(before.scrollable && before.top <= 2, 'reader must reach the start of the history');
+    await page.evaluate(() => {
+      globalThis.chatLab.pauseBefore = 2;
+      globalThis.chatLab.resume();
+    });
+    await page.waitForFunction(() => !!globalThis.chatLab.resume);
+    await page.getByRole('button', { name: 'Copy code', exact: true }).waitFor();
+    assert(await heading.evaluate(node => node === globalThis.chatLab.firstHeading));
+    const after = await position();
+    assert(after.scrollable && after.top <= 2, 'new answer moved the reader to ' + after.top);
+    await page.getByRole('button', { name: 'Stop generation' }).click();
+    await page.getByText('Generation stopped.', { exact: true }).waitFor();
+    await page.waitForFunction(() => globalThis.chatLab.streamCancellations === 1);
+    await page.evaluate(() => {
+      delete globalThis.chatLab.pauseBefore;
+      globalThis.chatLab.resume();
+    });
+    const last = page.locator('[role=log] article').last();
+    assert.equal((await last.locator('pre code').textContent()).trim(), 'one\n\ntwo');
+    assert.equal(await last.locator('sup').count(), 1);
+    assert.equal(await controls.count(), 17);
+    assert.equal(await page.locator('.wf-streaming-plain').count(), 0);
+    assert.equal(await page.getByText(chunks.at(-1)).count(), 0);
+    assert.equal(await page.evaluate(() => globalThis.chatLab.tokens.length), 1);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
 async function restoreProvider(browser) {
   const conversations = histories(5, 9);
-  const saved = Object.values(conversations).map(row => {
+  const saved = savedHistories(conversations);
+  for (const row of Object.values(conversations)) {
     Object.assign(row, {
       cloudRevision: 2, metadataRevision: 1, cloudUpdatedAt: row.updatedAt, cloudSyncedLocalUpdatedAt: row.updatedAt,
     });
-    return {
-      id: row.id, title: row.title, mode: 'chat', messages: row.messages, revision: 2, metadata_revision: 1,
-      updated_at: row.updatedAt, created_at: row.createdAt, pinned_at: null, archived_at: null,
-    };
-  });
+  }
   const { context, errors } = await prepare(browser, { member: true, conversations, saved });
   try {
     const page = await open(context, fixtureId(0));
@@ -549,6 +728,11 @@ try {
   for (const name of process.argv.length > 2 ? process.argv.slice(2) : ['chromium']) {
     const browser = await launch(name);
     try {
+      await embeddedStartup(browser, false);
+      await embeddedStartup(browser, true);
+      await requestedHistory(browser);
+      await usageBreakpoint(browser);
+      await stopFormattedReply(browser);
       await dismissDelayedControls(browser);
       if (name === 'chromium') {
         await swipeHistory(browser, false);
@@ -569,7 +753,7 @@ try {
       await pinnedOverflow(browser);
       await challenge(browser);
       await restoreHistory(browser);
-      console.log(name, browser.version(), 'delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus and history restore passed');
+      console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus and history restore passed');
     } finally {
       await browser.close();
     }

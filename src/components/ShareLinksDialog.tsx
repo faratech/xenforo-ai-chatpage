@@ -86,10 +86,12 @@ const statusRailColor = (status: ShareStatus): string => {
   return 'text.disabled';
 };
 
-const formatDateTime = (timestamp: number): string => new Intl.DateTimeFormat(undefined, {
+const DATE_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
   dateStyle: 'medium',
   timeStyle: 'short',
-}).format(timestamp);
+});
+
+const formatDateTime = (timestamp: number): string => DATE_TIME_FORMATTER.format(timestamp);
 
 const mergeSharePages = (
   current: readonly ManagedConversationShare[],

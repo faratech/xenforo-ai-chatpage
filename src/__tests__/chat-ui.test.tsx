@@ -1589,6 +1589,148 @@ describe('authenticated history, feedback, and sharing', () => {
     expect(new URL(window.location.href).searchParams.get('conversation')).toBe('conv_cloud');
   });
 
+  it('does not roll a synchronized record back to an older revision with a later timestamp', async () => {
+    const remote = savedConversation();
+    const local = {
+      id: remote.id, title: 'Saved from this device', createdAt: 1000, updatedAt: 2000,
+      cloudRevision: 4, cloudUpdatedAt: 2000, cloudSyncedLocalUpdatedAt: 2000,
+      messages: [remote.messages[0], { ...remote.messages[1], rawContent: 'Already synchronized reply' }],
+    };
+    window.localStorage.setItem('chat_store:v5:42', JSON.stringify({
+      version: 5, conversations: { [remote.id]: local }, tombstones: {}, pendingServerDeletions: {},
+    }));
+    window.localStorage.setItem('current_conversation_id:v5:42', remote.id);
+    mockCloudList(remote);
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    await screen.findByLabelText('History status: Synced');
+    expect(apiMocks.getSavedConversation).toHaveBeenCalledOnce();
+    expect(await screen.findByText('Already synchronized reply')).toBeInTheDocument();
+    expect(screen.queryByText('Cloud answer')).toBeNull();
+    expect(apiMocks.upsertSavedConversation).not.toHaveBeenCalled();
+  });
+
+  it('shows the requested chat before slower peers and refills at most five detail slots', async () => {
+    window.history.replaceState(null, '', '/?conversation=conv_remote_8');
+    const rows = Array.from({ length: 9 }, (_, i) => savedConversation({
+      id: 'conv_remote_' + i, title: 'Remote chat ' + i, updated_at: 5000 - i,
+      messages: [{ id: 'answer_' + i, role: 'ai', rawContent: 'Distinct answer ' + i, timestamp: 3000 }],
+    }));
+    apiMocks.listSavedConversations.mockResolvedValue({
+      success: true, conversations: rows.map(({ messages, ...r }) => ({ ...r, message_count: messages.length })),
+      next_cursor: null,
+    });
+    const pending = new Map<string, () => void>();
+    let peak = 0;
+    apiMocks.getSavedConversation.mockImplementation((id: string) => new Promise(resolve => {
+      pending.set(id, () => {
+        pending.delete(id);
+        resolve({ success: true, conversation: rows.find(r => r.id === id) });
+      });
+      peak = Math.max(peak, pending.size);
+    }));
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    await waitFor(() => expect(pending.size).toBe(5));
+    expect(apiMocks.getSavedConversation.mock.calls[0][0]).toBe('conv_remote_8');
+    await act(async () => { pending.get('conv_remote_8')!(); });
+    expect(await screen.findByText('Distinct answer 8')).toBeInTheDocument();
+    expect(apiMocks.getSavedConversation).toHaveBeenCalledTimes(6);
+    expect(await screen.findByText(/Search and selection cover loaded chats/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Type your message'), { target: { value: 'Editing while the other chats load' } });
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'Distinct answer 6' } });
+    expect(screen.queryByText(/No chats match/)).toBeNull();
+    while (pending.size) {
+      await act(async () => { for (const done of [...pending.values()]) done(); });
+    }
+    await screen.findByLabelText('History status: Synced');
+    expect(screen.queryByText(/Search and selection cover loaded chats/)).toBeNull();
+    expect(screen.getByText('Remote chat 6')).toBeInTheDocument();
+    expect(screen.getByText('Distinct answer 8')).toBeInTheDocument();
+    expect(screen.getByLabelText('Type your message')).toHaveValue('Editing while the other chats load');
+    expect(peak).toBe(5);
+    expect(apiMocks.getSavedConversation).toHaveBeenCalledTimes(9);
+    expect(apiMocks.upsertSavedConversation).not.toHaveBeenCalled();
+  });
+
+  const openWhileRestoring = async () => {
+    window.history.replaceState(null, '', '/?conversation=conv_cloud');
+    const first = savedConversation();
+    const other = savedConversation({
+      id: 'conv_other', title: 'Other chat', updated_at: 4_000,
+      messages: [{ id: 'other_answer', role: 'ai', rawContent: 'Other reply', timestamp: 4_000 }],
+    });
+    apiMocks.listSavedConversations.mockResolvedValue({
+      success: true, next_cursor: null,
+      conversations: [other, first].map(({ messages, ...row }) => ({ ...row, message_count: messages.length })),
+    });
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    apiMocks.getSavedConversation.mockImplementation(async id => {
+      if (id === other.id) await pending;
+      return { success: true, conversation: id === other.id ? other : first };
+    });
+    const { unmount } = renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    await screen.findByText('Cloud answer');
+    const signal = apiMocks.getSavedConversation.mock.calls[1][1].signal as AbortSignal;
+    return { unmount, signal, release: () => act(async () => { finish(); }) };
+  };
+
+  it('keeps an active turn out of bootstrap uploads and avoids a false deletion warning', async () => {
+    const { release } = await openWhileRestoring();
+    let finish!: () => void;
+    const turn = new Promise<void>(resolve => { finish = resolve; });
+    apiMocks.sendMessage.mockImplementationOnce(async () => {
+      await turn;
+      return { text: 'Finished during restore', annotations: [] };
+    });
+    fireEvent.change(screen.getByLabelText('Type your message'), { target: { value: 'Continue now' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByRole('button', { name: 'Stop generation' });
+    await release();
+    expect(apiMocks.upsertSavedConversation).not.toHaveBeenCalled();
+    expect(screen.queryByText(/cloud deletion is still pending/i)).toBeNull();
+    expect(screen.getByLabelText('History status: Saving…')).toBeInTheDocument();
+    await act(async () => { finish(); });
+    expect(await screen.findByText('Finished during restore')).toBeInTheDocument();
+    await waitFor(() => expect(apiMocks.upsertSavedConversation).toHaveBeenCalledOnce(), { timeout: 2500 });
+    expect(apiMocks.upsertSavedConversation.mock.calls[0][0].messages.at(-1).rawContent).toBe('Finished during restore');
+    expect(await screen.findByLabelText('History status: Synced')).toBeInTheDocument();
+  });
+
+  it('honors another tab deleting the early selection before the remaining details arrive', async () => {
+    const { release } = await openWhileRestoring();
+    const key = 'chat_store:v5:42';
+    const newValue = JSON.stringify({
+      version: 5, conversations: {}, tombstones: { conv_cloud: Date.now() },
+      explicitDeletions: { conv_cloud: Date.now() }, pendingServerDeletions: {}, trimmed: {},
+    });
+    act(() => {
+      window.localStorage.setItem(key, newValue);
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+    });
+    await release();
+    await screen.findByLabelText('History status: Synced');
+    expect(screen.queryByText('Cloud answer')).toBeNull();
+    expect(await screen.findByText('Other chat')).toBeInTheDocument();
+    expect(new URL(window.location.href).searchParams.get('conversation')).not.toBe('conv_cloud');
+    expect(apiMocks.upsertSavedConversation).not.toHaveBeenCalled();
+  });
+
+  it('cancels remaining detail requests as the identity changes and ignores a late success', async () => {
+    const { unmount, signal, release } = await openWhileRestoring();
+    expect(signal.aborted).toBe(false);
+    unmount();
+    expect(signal.aborted).toBe(true);
+    window.history.replaceState(null, '', '/');
+    apiMocks.listSavedConversations.mockResolvedValue({ success: true, conversations: [], next_cursor: null });
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Next member" userId="91" />);
+    await release();
+    await screen.findByLabelText('History status: Synced');
+    expect(screen.queryByText('Cloud answer')).toBeNull();
+    expect(screen.queryByText('Other chat')).toBeNull();
+    expect(window.localStorage.getItem('chat_store:v5:91') ?? '').not.toMatch(/conv_cloud|conv_other/);
+  });
+
   it('does not replace a fallback chat when the user types during initial cloud hydration', async () => {
     const remote = savedConversation();
     apiMocks.listSavedConversations.mockResolvedValue({

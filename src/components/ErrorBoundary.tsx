@@ -1,10 +1,4 @@
 import { Component, ReactNode, ErrorInfo } from 'react';
-import Box from '@mui/material/Box';
-import Typography from '@mui/material/Typography';
-import Button from '@mui/material/Button';
-import Paper from '@mui/material/Paper';
-import WarningIcon from '@mui/icons-material/Warning';
-import RefreshIcon from '@mui/icons-material/Refresh';
 import { reportClientEvent } from '../services/telemetry';
 
 interface Props {
@@ -21,7 +15,7 @@ interface State {
 /**
  * ErrorBoundary Component
  * Catches JavaScript errors anywhere in the child component tree
- * and displays a fallback UI instead of crashing the whole app
+ * and displays a fallback UI without depending on MUI or Emotion.
  */
 export class ErrorBoundary extends Component<Props, State> {
   constructor(props: Props) {
@@ -34,7 +28,6 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   static getDerivedStateFromError(error: Error): Partial<State> {
-    // Update state so the next render will show the fallback UI
     return {
       hasError: true,
       error,
@@ -42,87 +35,82 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
-    // Log error details to console for debugging
     console.error('ErrorBoundary caught an error:', error, errorInfo);
     reportClientEvent('app_error', { errorCode: error.name || 'react_error' });
 
-    // Update state with error info
     this.setState({
       error,
       errorInfo,
     });
-
-    // You can also log the error to an error reporting service here
-    // Example: logErrorToService(error, errorInfo);
   }
 
   handleReset = (): void => {
-    // Reset the error boundary state
     this.setState({
       hasError: false,
       error: null,
       errorInfo: null,
     });
 
-    // Optionally reload the page to ensure clean state
     window.location.reload();
   };
 
   render(): ReactNode {
     if (this.state.hasError) {
-      // Custom fallback UI provided by parent
       if (this.props.fallback) {
         return this.props.fallback;
       }
 
-      // Default fallback UI
       return (
-        <Box
-          sx={{
+        <div
+          style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             minHeight: '100vh',
-            bgcolor: '#f5f5f5',
-            p: 3,
+            backgroundColor: '#f5f5f5',
+            padding: 24,
+            fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
           }}
         >
-          <Paper
-            elevation={3}
-            sx={{
+          <div
+            style={{
               maxWidth: 600,
-              p: 4,
+              padding: 32,
               textAlign: 'center',
+              backgroundColor: '#ffffff',
+              color: '#1a1b1b',
+              borderRadius: 8,
+              boxShadow: '0 3px 12px rgba(0, 0, 0, 0.14)',
             }}
           >
-            <Box sx={{ mb: 3 }}>
-              <WarningIcon sx={{ fontSize: 64, color: '#f44336' }} />
-            </Box>
+            <div style={{ marginBottom: 24 }}>
+              <svg width="64" height="64" viewBox="0 0 24 24" fill="#f44336" aria-hidden="true">
+                <path d="M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z" />
+              </svg>
+            </div>
 
-            <Typography variant="h5" gutterBottom sx={{ fontWeight: 600 }}>
+            <h1 style={{ margin: '0 0 8px', fontSize: '1.5rem', fontWeight: 600 }}>
               Oops! Something went wrong
-            </Typography>
+            </h1>
 
-            <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
+            <p style={{ margin: '0 0 24px', color: '#5f6060', fontSize: '1rem', lineHeight: 1.5 }}>
               We're sorry for the inconvenience. The application encountered an unexpected error.
-            </Typography>
+            </p>
 
             {import.meta.env.DEV && this.state.error && (
-              <Box
-                sx={{
-                  mb: 3,
-                  p: 2,
-                  bgcolor: '#fff3e0',
-                  borderRadius: 1,
+              <div
+                style={{
+                  marginBottom: 24,
+                  padding: 16,
+                  backgroundColor: '#fff3e0',
+                  borderRadius: 6,
                   textAlign: 'left',
                   overflow: 'auto',
                   maxHeight: 200,
                 }}
               >
-                <Typography
-                  variant="body2"
-                  component="pre"
-                  sx={{
+                <pre
+                  style={{
                     fontFamily: 'monospace',
                     fontSize: '0.75rem',
                     margin: 0,
@@ -132,44 +120,55 @@ export class ErrorBoundary extends Component<Props, State> {
                 >
                   {this.state.error.toString()}
                   {this.state.errorInfo?.componentStack}
-                </Typography>
-              </Box>
+                </pre>
+              </div>
             )}
 
-            <Box sx={{ display: 'flex', gap: 2, justifyContent: 'center' }}>
-              <Button
-                variant="contained"
-                startIcon={<RefreshIcon />}
+            <div style={{ display: 'flex', gap: 16, justifyContent: 'center' }}>
+              <button
+                type="button"
                 onClick={this.handleReset}
-                sx={{
-                  textTransform: 'none',
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '8px 16px',
+                  border: 0,
+                  borderRadius: 8,
+                  backgroundColor: '#0f6cbd',
+                  color: '#ffffff',
+                  font: 'inherit',
                   fontWeight: 600,
+                  cursor: 'pointer',
                 }}
               >
                 Reload Application
-              </Button>
+              </button>
 
-              <Button
-                variant="outlined"
+              <button
+                type="button"
                 onClick={() => window.history.back()}
-                sx={{
-                  textTransform: 'none',
+                style={{
+                  padding: '8px 16px',
+                  border: '1px solid #d5d8dc',
+                  borderRadius: 8,
+                  backgroundColor: '#ffffff',
+                  color: '#1a1b1b',
+                  font: 'inherit',
+                  fontWeight: 600,
+                  cursor: 'pointer',
                 }}
               >
                 Go Back
-              </Button>
-            </Box>
+              </button>
+            </div>
 
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ display: 'block', mt: 3 }}
-            >
+            <p style={{ display: 'block', margin: '24px 0 0', fontSize: '0.75rem', color: '#5f6060' }}>
               If this problem persists, please contact support at{' '}
               <a href="mailto:admin@windowsforum.com">admin@windowsforum.com</a>
-            </Typography>
-          </Paper>
-        </Box>
+            </p>
+          </div>
+        </div>
       );
     }
 
