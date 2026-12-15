@@ -1,7 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
 import axe from 'axe-core';
 
 const apiMocks = vi.hoisted(() => ({
@@ -30,7 +29,6 @@ import {
   createAccountDataArtifact,
 } from '../components/managementDialogHelpers';
 
-const theme = createTheme();
 const generatedAt = 1_787_123_456_000;
 let mobileViewport = false;
 let createObjectURL: ReturnType<typeof vi.fn>;
@@ -59,7 +57,7 @@ const deleteResult = {
 };
 
 const renderDialog = (props: Partial<React.ComponentProps<typeof AccountDataDialog>> = {}) => render(
-  <ThemeProvider theme={theme}>
+  <>
     <AccountDataDialog
       open
       onClose={vi.fn()}
@@ -67,7 +65,7 @@ const renderDialog = (props: Partial<React.ComponentProps<typeof AccountDataDial
       onDeleteAllSucceeded={vi.fn()}
       {...props}
     />
-  </ThemeProvider>,
+  </>,
 );
 
 beforeAll(() => {

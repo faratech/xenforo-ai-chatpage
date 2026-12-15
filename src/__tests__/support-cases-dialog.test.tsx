@@ -1,7 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 const apiMocks = vi.hoisted(() => ({
   listSupportCases: vi.fn(),
@@ -29,7 +28,6 @@ import type { SupportCase } from '../services/api';
 import { SupportCasesDialog } from '../components/SupportCasesDialog';
 import { buildSupportCaseBBCode } from '../components/supportCaseFormat';
 
-const theme = createTheme();
 const writeText = vi.fn();
 let mobileViewport = false;
 const mediaQueryLists: Array<MediaQueryList & {
@@ -60,7 +58,7 @@ const supportCase = (overrides: Partial<SupportCase> = {}): SupportCase => ({
 });
 
 const renderDialog = (props: Partial<React.ComponentProps<typeof SupportCasesDialog>> = {}) => render(
-  <ThemeProvider theme={theme}>
+  <>
     <SupportCasesDialog
       open
       onClose={vi.fn()}
@@ -69,7 +67,7 @@ const renderDialog = (props: Partial<React.ComponentProps<typeof SupportCasesDia
       attachmentIds={['att_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']}
       {...props}
     />
-  </ThemeProvider>,
+  </>,
 );
 
 beforeAll(() => {
@@ -258,9 +256,9 @@ describe('SupportCasesDialog', () => {
       attachmentIds: ['att_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'],
     };
     const { rerender } = render(
-      <ThemeProvider theme={theme}>
+      <>
         <SupportCasesDialog open {...props} />
-      </ThemeProvider>,
+      </>,
     );
     expect(await screen.findByText(/Revision 3/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Case title/), { target: { value: 'Edited title' } });
@@ -269,14 +267,14 @@ describe('SupportCasesDialog', () => {
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
 
     rerender(
-      <ThemeProvider theme={theme}>
+      <>
         <SupportCasesDialog open={false} {...props} />
-      </ThemeProvider>,
+      </>,
     );
     rerender(
-      <ThemeProvider theme={theme}>
+      <>
         <SupportCasesDialog open {...props} />
-      </ThemeProvider>,
+      </>,
     );
 
     expect(await screen.findByText(/Revision 3/)).toBeInTheDocument();

@@ -1,7 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
 import type { ChatStoreV5 } from '../types';
 
 const apiMocks = vi.hoisted(() => ({
@@ -91,13 +90,11 @@ import {
 import { ChatWindow } from '../components/ChatWindow';
 import { Message } from '../components/Message';
 
-const theme = createTheme();
 // jsdom evaluates CSS at 1024 px. Match the sidebar tests by raising md for
 // the mobile case so the CSS and mocked media query select the same drawer.
-const mobileTheme = createTheme({ breakpoints: { values: { ...theme.breakpoints.values, md: 1100 } } });
 let mobileViewport = false;
 const renderThemed = (node: React.ReactNode) =>
-  render(<ThemeProvider theme={mobileViewport ? mobileTheme : theme}>{node}</ThemeProvider>);
+  render(<>{node}</>);
 
 const readStore = (userId: string): ChatStoreV5 => {
   const raw = window.localStorage.getItem(`chat_store:v5:${userId}`);
@@ -949,11 +946,11 @@ describe('citation rendering', () => {
   );
 
   const view = (rawContent: string, streaming = true, id = 'growing') => (
-    <ThemeProvider theme={theme}>
+    <>
       <Message msg={{ id, role: 'ai', rawContent, timestamp: 1 }}
         userAvatar="" userName="Member" onEdit={vi.fn()} onRegenerate={vi.fn()} onRetry={vi.fn()}
         isLastMessage isStreaming={streaming} />
-    </ThemeProvider>
+    </>
   );
 
   it('keeps formatted sections mounted while appending blocks and reconciles a changed prefix', () => {

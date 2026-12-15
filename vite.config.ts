@@ -190,7 +190,6 @@ export default defineConfig(({ command, mode }) => {
               },
               // The file picker and upload cancellation work before dialogs arrive.
               { name: 'AttachmentTray', priority: 4, test: /\/src\/components\/AttachmentTray\.tsx$/ },
-              { name: 'mui', priority: 6, test: /node_modules\/(@mui|@emotion)\// },
               // Compress related dialogs together. Keep their dependencies in
               // shared chunks so these optional routes stay off the startup path.
               {

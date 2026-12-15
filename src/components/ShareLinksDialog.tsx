@@ -1,28 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Alert from '@mui/material/Alert';
-import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
-import Chip from '@mui/material/Chip';
-import CircularProgress from '@mui/material/CircularProgress';
-import Dialog from '@mui/material/Dialog';
-import DialogActions from '@mui/material/DialogActions';
-import DialogContent from '@mui/material/DialogContent';
-import DialogTitle from '@mui/material/DialogTitle';
-import Divider from '@mui/material/Divider';
-import IconButton from '@mui/material/IconButton';
-import MenuItem from '@mui/material/MenuItem';
-import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import { Tooltip } from './Tooltip';
-import Typography from '@mui/material/Typography';
-import useMediaQuery from '@mui/material/useMediaQuery';
-import { useTheme } from '@mui/material/styles';
-import AddLinkIcon from '@mui/icons-material/AddLink';
-import BlockOutlinedIcon from '@mui/icons-material/BlockOutlined';
-import CloseIcon from '@mui/icons-material/Close';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
-import LinkOutlinedIcon from '@mui/icons-material/LinkOutlined';
-import RefreshIcon from '@mui/icons-material/Refresh';
+import { BannerAlert, Spinner, useCompactLayout } from './StartupPrimitives';
+import {
+  NativeChip,
+  NativeDialog,
+  NativeDialogActions,
+  NativeDialogContent,
+  NativeDialogTitle,
+  NativeSelect,
+  NativeTextField,
+} from './NativeDialog';
 import { APIError, ChatAPI } from '../services/api';
 import {
   canonicalConversationShareUrl,
@@ -37,6 +24,11 @@ const SHARE_LIFETIMES = [
   { label: '7 days', seconds: 604_800 },
   { label: '30 days', seconds: 2_592_000 },
 ] as const;
+
+const SHARE_LIFETIME_OPTIONS = SHARE_LIFETIMES.map(item => ({
+  value: String(item.seconds),
+  label: item.label,
+}));
 
 export type ManagedConversationShare = Awaited<
   ReturnType<typeof ChatAPI.listConversationShares>
@@ -55,12 +47,10 @@ export interface ShareLinksDialogProps {
   open: boolean;
   onClose: () => void;
   signedIn: boolean;
-  /** Only cloud-synced conversations can produce immutable share snapshots. */
   conversationId?: string;
   conversationTitle?: string;
   conversationRevision?: number;
   onSharesChange?: (shares: readonly ManagedConversationShare[]) => void;
-  /** Contains no token; the URL remains a one-time disclosure inside this dialog. */
   onShareCreated?: (shareId: string) => void;
 }
 
@@ -74,16 +64,16 @@ const statusLabel = (status: ShareStatus): string => (
   status === 'active' ? 'Active' : status === 'expired' ? 'Expired' : 'Revoked'
 );
 
-const statusColor = (status: ShareStatus): 'success' | 'warning' | 'default' => {
+const statusTone = (status: ShareStatus): 'success' | 'warning' | 'default' => {
   if (status === 'active') return 'success';
   if (status === 'expired') return 'warning';
   return 'default';
 };
 
 const statusRailColor = (status: ShareStatus): string => {
-  if (status === 'active') return 'success.main';
-  if (status === 'expired') return 'warning.main';
-  return 'text.disabled';
+  if (status === 'active') return '#2e7d32';
+  if (status === 'expired') return '#ed6c02';
+  return 'var(--wf-border)';
 };
 
 const DATE_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
@@ -107,7 +97,14 @@ const errorText = (error: unknown, fallback: string): string => {
   return fallback;
 };
 
-/** Owner-only inventory for immutable public snapshots of one saved chat. */
+const svg = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': true as const, focusable: 'false' as const, style: { flexShrink: 0 } };
+const LinkIcon = () => <svg {...svg} style={{ flexShrink: 0, color: 'var(--wf-primary)' }}><path d="M17 7h-4v2h4c1.65 0 3 1.35 3 3s-1.35 3-3 3h-4v2h4c2.76 0 5-2.24 5-5s-2.24-5-5-5zm-6 8H7c-1.65 0-3-1.35-3-3s1.35-3 3-3h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-2zm-3-4h8v2H8z" /></svg>;
+const AddLinkIcon = () => <svg {...svg}><path d="M8 11h8v2H8v-2zm12.1 1H22c0-2.76-2.24-5-5-5h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1zM3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM19 12h-2v3h-3v2h3v3h2v-3h3v-2h-3v-3z" /></svg>;
+const BlockIcon = () => <svg {...svg}><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9C4.63 15.55 4 13.85 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1C19.37 8.45 20 10.15 20 12c0 4.42-3.58 8-8 8z" /></svg>;
+const CopyIcon = () => <svg {...svg}><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z" /></svg>;
+const RefreshIcon = () => <svg {...svg}><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" /></svg>;
+const CloseIcon = () => <svg {...svg}><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>;
+
 export const ShareLinksDialog = ({
   open,
   onClose,
@@ -118,8 +115,7 @@ export const ShareLinksDialog = ({
   onSharesChange,
   onShareCreated,
 }: ShareLinksDialogProps) => {
-  const theme = useTheme();
-  const mobile = useMediaQuery(theme.breakpoints.down('sm'));
+  const mobile = useCompactLayout();
   const listControllerRef = useRef<AbortController | null>(null);
   const mutationControllerRef = useRef<AbortController | null>(null);
   const sharesRef = useRef<ManagedConversationShare[]>([]);
@@ -342,9 +338,9 @@ export const ShareLinksDialog = ({
       if (newLink?.shareId === target.id) setNewLink(null);
       setRevokeCandidate(null);
       setAnnouncement('Share link revoked.');
-    } catch (revokeError) {
+    } catch (revokeErr) {
       if (!controller.signal.aborted) {
-        setRevokeError(errorText(revokeError, 'The share link could not be revoked.'));
+        setRevokeError(errorText(revokeErr, 'The share link could not be revoked.'));
       }
     } finally {
       if (mutationControllerRef.current === controller) mutationControllerRef.current = null;
@@ -359,7 +355,7 @@ export const ShareLinksDialog = ({
 
   return (
     <>
-      <Dialog
+      <NativeDialog
         open={open}
         onClose={requestClose}
         fullScreen={mobile}
@@ -367,278 +363,247 @@ export const ShareLinksDialog = ({
         maxWidth="sm"
         aria-labelledby="share-links-title"
       >
-        <DialogTitle id="share-links-title" sx={{ pr: 7 }}>
-          <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
-            <LinkOutlinedIcon color="primary" />
-            <Box sx={{ minWidth: 0 }}>
-              <Typography component="span" variant="h6">Share links</Typography>
-              <Typography variant="body2" color="text.secondary" noWrap>
+        <NativeDialogTitle id="share-links-title" style={{ position: 'relative', paddingRight: 52 }}>
+          <div className="wf-row" style={{ alignItems: 'center', gap: 10 }}>
+            <LinkIcon />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>Share links</div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 400, color: 'var(--wf-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {conversationTitle?.trim() || 'Current conversation'}
-              </Typography>
-            </Box>
-          </Stack>
+              </div>
+            </div>
+          </div>
           <Tooltip title="Close">
             <span>
-              <IconButton
+              <button
+                type="button"
+                className="wf-icon-btn"
                 aria-label="Close share links"
                 onClick={requestClose}
                 disabled={mutation !== null}
-                sx={{ position: 'absolute', right: 12, top: 12 }}
+                style={{ position: 'absolute', right: 12, top: 12 }}
               >
                 <CloseIcon />
-              </IconButton>
+              </button>
             </span>
           </Tooltip>
-        </DialogTitle>
+        </NativeDialogTitle>
 
-        <DialogContent dividers sx={{ px: { xs: 2, sm: 3 } }}>
-          <Stack spacing={2.25}>
+        <NativeDialogContent dividers>
+          <div className="wf-stack" style={{ gap: 16 }}>
             {!signedIn ? (
-              <Alert severity="info">Sign in to create and manage share links.</Alert>
+              <BannerAlert severity="info">Sign in to create and manage share links.</BannerAlert>
             ) : !conversationId ? (
-              <Alert severity="info">
-                Save this conversation before managing public snapshots.
-              </Alert>
+              <BannerAlert severity="info">Save this conversation before managing public snapshots.</BannerAlert>
             ) : (
               <>
-                <Alert severity="info" icon={<LinkOutlinedIcon />}>
+                <BannerAlert severity="info">
                   Anyone with an active link can read its snapshot. Existing token URLs are never shown again and cannot be recovered; revoke a lost link and create a new one.
-                </Alert>
+                </BannerAlert>
 
                 {canCreate ? (
-                  <Box
-                    component="section"
-                    aria-labelledby="create-share-heading"
-                    sx={{
-                      border: '1px solid',
-                      borderColor: 'divider',
-                      borderRadius: 2,
-                      p: { xs: 1.5, sm: 2 },
-                      bgcolor: 'action.hover',
-                    }}
-                  >
-                    <Typography component="h3" id="create-share-heading" variant="subtitle1" sx={{ fontWeight: 700 }}>
+                  <section aria-labelledby="create-share-heading" className="wf-card">
+                    <h3 id="create-share-heading" style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>
                       Create a fresh snapshot
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1.5 }}>
+                    </h3>
+                    <p style={{ margin: '4px 0 12px', fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
                       The link captures revision {conversationRevision}. Later chat edits do not change it.
-                    </Typography>
-                    <Stack
-                      direction={{ xs: 'column', sm: 'row' }}
-                      spacing={1.25}
-                      sx={{ alignItems: { sm: 'flex-end' } }}
-                    >
-                      <TextField
-                        select
-                        fullWidth
-                        size="small"
-                        label="Link expires after"
-                        value={expirySeconds}
-                        disabled={mutation !== null}
-                        onChange={event => setExpirySeconds(Number(event.target.value))}
-                      >
-                        {SHARE_LIFETIMES.map(option => (
-                          <MenuItem key={option.seconds} value={option.seconds}>{option.label}</MenuItem>
-                        ))}
-                      </TextField>
-                      <Button
-                        variant="contained"
+                    </p>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-end' }}>
+                      <div style={{ flex: '1 1 200px' }}>
+                        <NativeSelect
+                          label="Link expires after"
+                          value={String(expirySeconds)}
+                          options={SHARE_LIFETIME_OPTIONS}
+                          disabled={mutation !== null}
+                          onChange={value => setExpirySeconds(Number(value))}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className="wf-btn wf-btn-contained"
                         aria-busy={mutation === 'create'}
-                        startIcon={mutation === 'create' ? <CircularProgress color="inherit" size={16} aria-hidden /> : <AddLinkIcon />}
                         onClick={() => { void createShare(); }}
                         disabled={mutation !== null}
-                        sx={{ whiteSpace: 'nowrap', minHeight: 40 }}
+                        style={{ whiteSpace: 'nowrap', minHeight: 38 }}
                       >
+                        {mutation === 'create' ? <Spinner size={16} aria-hidden /> : <AddLinkIcon />}
                         Create link
-                      </Button>
-                    </Stack>
-                  </Box>
+                      </button>
+                    </div>
+                  </section>
                 ) : (
-                  <Alert severity="info">
+                  <BannerAlert severity="info">
                     Existing links remain manageable while this conversation syncs. Create a new link after sync finishes.
-                  </Alert>
+                  </BannerAlert>
                 )}
 
                 {newLink && (
-                  <Alert
+                  <BannerAlert
                     severity="success"
                     action={(
-                      <Button color="inherit" size="small" onClick={() => setNewLink(null)}>
+                      <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={() => setNewLink(null)}>
                         Dismiss
-                      </Button>
+                      </button>
                     )}
                   >
-                    <Typography component="p" variant="subtitle2">
+                    <div style={{ fontWeight: 700 }}>
                       {newLink.copied ? 'New link copied' : 'New link created'}
-                    </Typography>
-                    <Typography variant="body2" sx={{ mt: 0.25 }}>
+                    </div>
+                    <p style={{ margin: '4px 0 10px', fontSize: '0.85rem' }}>
                       This URL is disclosed only now. Copy it before dismissing this notice. It expires {formatDateTime(newLink.expiresAt)}.
-                    </Typography>
-                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 1.25 }}>
-                      <TextField
-                        fullWidth
-                        size="small"
-                        label="New share URL"
-                        value={newLink.url}
-                        slotProps={{ htmlInput: { readOnly: true } }}
-                      />
-                      <Button
-                        variant="outlined"
-                        startIcon={<ContentCopyIcon />}
+                    </p>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end' }}>
+                      <div style={{ flex: '1 1 200px' }}>
+                        <NativeTextField
+                          label="New share URL"
+                          value={newLink.url}
+                          onChange={() => {}}
+                          readOnly
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className="wf-btn wf-btn-outlined wf-btn-sm"
                         onClick={() => { void copyNewLink(newLink); }}
-                        sx={{ whiteSpace: 'nowrap' }}
+                        style={{ whiteSpace: 'nowrap', minHeight: 36 }}
                       >
+                        <CopyIcon />
                         Copy link
-                      </Button>
-                    </Stack>
-                  </Alert>
+                      </button>
+                    </div>
+                  </BannerAlert>
                 )}
 
                 {error && (
-                  <Alert
+                  <BannerAlert
                     severity="error"
                     role="alert"
                     action={errorCanReload ? (
-                      <Button color="inherit" size="small" onClick={() => { void loadFirstPage(); }}>
+                      <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={() => { void loadFirstPage(); }}>
                         Reload
-                      </Button>
+                      </button>
                     ) : undefined}
                   >
                     {error}
-                  </Alert>
+                  </BannerAlert>
                 )}
 
-                <Box component="section" aria-labelledby="existing-shares-heading">
-                  <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Box>
-                      <Typography component="h3" id="existing-shares-heading" variant="subtitle1" sx={{ fontWeight: 700 }}>
+                <section aria-labelledby="existing-shares-heading">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <div>
+                      <h3 id="existing-shares-heading" style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>
                         Snapshot history
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary">
+                      </h3>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
                         Token URLs are intentionally absent from this inventory.
-                      </Typography>
-                    </Box>
+                      </div>
+                    </div>
                     <Tooltip title="Reload links">
                       <span>
-                        <IconButton
+                        <button
+                          type="button"
+                          className="wf-icon-btn"
                           aria-label="Reload share links"
                           onClick={() => { void loadFirstPage(); }}
                           disabled={listLoading || mutation !== null}
                         >
                           <RefreshIcon />
-                        </IconButton>
+                        </button>
                       </span>
                     </Tooltip>
-                  </Stack>
+                  </div>
 
-                  <Divider sx={{ my: 1.25 }} />
+                  <hr style={{ margin: '10px 0', border: 'none', borderTop: '1px solid var(--wf-border)' }} />
                   {listLoading && shares.length === 0 ? (
-                    <Stack spacing={1} sx={{ py: 4, alignItems: 'center' }} role="status">
-                      <CircularProgress size={26} aria-hidden />
-                      <Typography variant="body2" color="text.secondary">Loading share links…</Typography>
-                    </Stack>
+                    <div className="wf-stack-sm" style={{ padding: '24px 0', alignItems: 'center' }} role="status">
+                      <Spinner size={24} aria-hidden />
+                      <span style={{ fontSize: '0.875rem', color: 'var(--wf-muted)' }}>Loading share links…</span>
+                    </div>
                   ) : shares.length === 0 ? (
-                    <Box sx={{ py: 3, textAlign: 'center' }}>
-                      <Typography sx={{ fontWeight: 650 }}>No share links yet</Typography>
-                      <Typography variant="body2" color="text.secondary">
+                    <div style={{ padding: '20px 0', textAlign: 'center' }}>
+                      <div style={{ fontWeight: 650 }}>No share links yet</div>
+                      <div style={{ fontSize: '0.875rem', color: 'var(--wf-muted)', marginTop: 4 }}>
                         Create one when you want to show a read-only snapshot.
-                      </Typography>
-                    </Box>
+                      </div>
+                    </div>
                   ) : (
-                    <Stack component="ul" spacing={1} sx={{ p: 0, m: 0, listStyle: 'none' }}>
+                    <ul className="wf-stack-sm" style={{ padding: 0, margin: 0, listStyle: 'none' }}>
                       {shares.map(share => {
                         const status = shareStatus(share, now);
                         return (
-                          <Box
-                            component="li"
+                          <li
                             key={share.id}
-                            sx={{
-                              position: 'relative',
-                              overflow: 'hidden',
-                              border: '1px solid',
-                              borderColor: 'divider',
-                              borderRadius: 1.5,
-                              pl: 2,
-                              pr: 1.25,
-                              py: 1.25,
-                              '&::before': {
-                                content: '""',
-                                position: 'absolute',
-                                inset: '0 auto 0 0',
-                                width: 4,
-                                bgcolor: statusRailColor(status),
-                              },
+                            className="wf-card"
+                            style={{
+                              borderLeftWidth: 4,
+                              borderLeftColor: statusRailColor(status),
+                              padding: '10px 12px',
                             }}
                           >
-                            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ justifyContent: 'space-between' }}>
-                              <Box sx={{ minWidth: 0 }}>
-                                <Stack
-                                  direction="row"
-                                  spacing={0.75}
-                                  sx={{ alignItems: 'center', flexWrap: 'wrap' }}
-                                  useFlexGap
-                                >
-                                  <Chip size="small" label={statusLabel(status)} color={statusColor(status)} />
-                                  <Typography variant="caption" color="text.secondary">
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', alignItems: 'center' }}>
+                              <div style={{ minWidth: 0 }}>
+                                <div className="wf-row">
+                                  <NativeChip label={statusLabel(status)} tone={statusTone(status)} />
+                                  <span style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
                                     Revision {share.source_revision}
-                                  </Typography>
-                                </Stack>
-                                <Typography variant="body2" sx={{ mt: 0.75 }}>
+                                  </span>
+                                </div>
+                                <div style={{ marginTop: 6, fontSize: '0.875rem' }}>
                                   Created {formatDateTime(share.created_at)}
-                                </Typography>
-                                <Typography variant="caption" color="text.secondary">
+                                </div>
+                                <div style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
                                   {status === 'revoked' && share.revoked_at !== null
                                     ? `Revoked ${formatDateTime(share.revoked_at)}`
                                     : `${status === 'expired' ? 'Expired' : 'Expires'} ${formatDateTime(share.expires_at)}`}
-                                </Typography>
-                              </Box>
+                                </div>
+                              </div>
                               {status === 'active' && (
-                                <Button
-                                  color="error"
-                                  size="small"
-                                  startIcon={<BlockOutlinedIcon />}
+                                <button
+                                  type="button"
+                                  className="wf-btn wf-btn-error wf-btn-sm"
                                   onClick={() => {
                                     setRevokeError(null);
                                     setRevokeCandidate(share);
                                   }}
                                   disabled={mutation !== null}
-                                  sx={{ alignSelf: { xs: 'stretch', sm: 'center' } }}
                                 >
+                                  <BlockIcon />
                                   Revoke
-                                </Button>
+                                </button>
                               )}
-                            </Stack>
-                          </Box>
+                            </div>
+                          </li>
                         );
                       })}
-                    </Stack>
+                    </ul>
                   )}
 
                   {nextCursor && (
-                    <Button
-                      fullWidth
-                      variant="text"
+                    <button
+                      type="button"
+                      className="wf-btn wf-btn-sm"
+                      style={{ width: '100%', marginTop: 8 }}
                       onClick={() => { void loadMore(); }}
                       disabled={listLoading || mutation !== null}
-                      sx={{ mt: 1 }}
                     >
                       {listLoading ? 'Loading…' : 'Load older links'}
-                    </Button>
+                    </button>
                   )}
-                </Box>
+                </section>
               </>
             )}
-          </Stack>
-          <Box role="status" aria-live="polite" className="wf-sr-only">
+          </div>
+          <div role="status" aria-live="polite" className="wf-sr-only">
             {announcement}
-          </Box>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={requestClose} disabled={mutation !== null}>Done</Button>
-        </DialogActions>
-      </Dialog>
+          </div>
+        </NativeDialogContent>
+        <NativeDialogActions>
+          <button type="button" className="wf-btn" onClick={requestClose} disabled={mutation !== null}>Done</button>
+        </NativeDialogActions>
+      </NativeDialog>
 
-      <Dialog
+      <NativeDialog
         open={revokeCandidate !== null}
         onClose={() => {
           if (mutation === null) {
@@ -650,17 +615,19 @@ export const ShareLinksDialog = ({
         maxWidth="xs"
         aria-labelledby="revoke-share-title"
       >
-        <DialogTitle id="revoke-share-title">Revoke this share link?</DialogTitle>
-        <DialogContent>
-          <Stack spacing={1.5}>
-            <Typography>
+        <NativeDialogTitle id="revoke-share-title">Revoke this share link?</NativeDialogTitle>
+        <NativeDialogContent>
+          <div className="wf-stack">
+            <p style={{ margin: 0 }}>
               The snapshot will stop opening immediately. The old token URL cannot be recovered or reactivated.
-            </Typography>
-            {revokeError && <Alert severity="error" role="alert">{revokeError}</Alert>}
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button
+            </p>
+            {revokeError && <BannerAlert severity="error" role="alert">{revokeError}</BannerAlert>}
+          </div>
+        </NativeDialogContent>
+        <NativeDialogActions>
+          <button
+            type="button"
+            className="wf-btn"
             onClick={() => {
               setRevokeCandidate(null);
               setRevokeError(null);
@@ -668,19 +635,19 @@ export const ShareLinksDialog = ({
             disabled={mutation !== null}
           >
             Keep link
-          </Button>
-          <Button
-            color="error"
-            variant="contained"
+          </button>
+          <button
+            type="button"
+            className="wf-btn wf-btn-error"
             onClick={() => { void revokeShare(); }}
             disabled={mutation !== null}
             aria-busy={mutation === 'revoke'}
-            startIcon={mutation === 'revoke' ? <CircularProgress color="inherit" size={16} aria-hidden /> : <BlockOutlinedIcon />}
           >
+            {mutation === 'revoke' ? <Spinner size={16} aria-hidden /> : <BlockIcon />}
             Revoke link
-          </Button>
-        </DialogActions>
-      </Dialog>
+          </button>
+        </NativeDialogActions>
+      </NativeDialog>
     </>
   );
 };

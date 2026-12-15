@@ -1,19 +1,14 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { useCallback, useRef, useState } from 'react';
 import axe from 'axe-core';
 import { ConversationSidebar } from '../components/ConversationSidebar';
 import type { Conversation, ConversationSidebarProps } from '../types';
 
-const theme = createTheme();
 // jsdom 31 evaluates stylesheet media queries against a fixed 1024x768 viewport that a test
 // cannot resize, so mobile cases also move the md breakpoint above it: the drawers'
 // `display: { xs: ..., md: ... }` rules then agree with the mocked matchMedia.
-const mobileTheme = createTheme({
-  breakpoints: { values: { ...theme.breakpoints.values, md: 1100, lg: 1200, xl: 1536 } },
-});
 let mobileViewport = false;
 
 const conversation = (
@@ -76,7 +71,7 @@ const Harness = ({
   const onToggleDesktopCollapsed = useCallback(() => setCollapsed(value => !value), []);
 
   return (
-    <ThemeProvider theme={mobileViewport ? mobileTheme : theme}>
+    <>
       <div id="wf-chat-window">
         <ConversationSidebar
           open={open}
@@ -100,7 +95,7 @@ const Harness = ({
           onSearchResultOpened={onSearchResultOpened}
         />
       </div>
-    </ThemeProvider>
+    </>
   );
 };
 
@@ -142,9 +137,9 @@ describe('ConversationSidebar search', () => {
       onDeleteConversation: vi.fn(), onNewConversation: vi.fn(),
     };
     const rail = (chat: Conversation, select = actions.onSelectConversation) => (
-      <ThemeProvider theme={theme}>
+      <>
         <ConversationSidebar {...actions} conversations={[chat]} onSelectConversation={select} />
-      </ThemeProvider>
+      </>
     );
     const { container, rerender } = render(rail(row));
     const desktop = within(container.querySelector<HTMLElement>('.MuiDrawer-docked')!);
@@ -489,7 +484,7 @@ describe('ConversationSidebar library organization', () => {
       const [open, setOpen] = useState(false);
       const openerRef = useRef<HTMLButtonElement | null>(null);
       return (
-        <ThemeProvider theme={mobileTheme}>
+        <>
           <div id="wf-chat-window">
             <button ref={openerRef} type="button" onClick={() => setOpen(true)}>Open chat history</button>
             <ConversationSidebar
@@ -505,7 +500,7 @@ describe('ConversationSidebar library organization', () => {
               onBulkArchive={mode === 'bulk' ? () => setOpen(false) : undefined}
             />
           </div>
-        </ThemeProvider>
+        </>
       );
     };
 

@@ -1,15 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
-import Chip from '@mui/material/Chip';
-import IconButton from '@mui/material/IconButton';
-import Stack from '@mui/material/Stack';
 import { Tooltip } from './Tooltip';
-import Typography from '@mui/material/Typography';
-import Alert from '@mui/material/Alert';
-import AttachFileIcon from '@mui/icons-material/AttachFile';
-import CloudUploadIcon from '@mui/icons-material/CloudUpload';
-import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
+import { AttachFileOutlinedIcon, BannerAlert } from './StartupPrimitives';
+import { NativeChip } from './NativeDialog';
 import { APIError, ChatAPI } from '../services/api';
 import type { ChatAttachment } from '../services/api';
 import { useChatDialogs } from '../services/chatPanels';
@@ -552,37 +544,42 @@ export const AttachmentTray = ({
   const reviewDialog = !dialogs ? review && (
     // Keep the notice off the textarea row. Shrinking the autosizing input
     // during review can retrigger resize observers in the same frame.
-    <Alert severity="info" role="status" sx={compact ? { order: 1, flex: '1 0 100%' } : undefined}
-      action={<Button onClick={cancelReview}>Cancel review</Button>}>
+    <BannerAlert
+      severity="info"
+      role="status"
+      style={compact ? { order: 1, flex: '1 0 100%' } : undefined}
+      action={<button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={cancelReview}>Cancel review</button>}
+    >
       Loading diagnostic review…
-    </Alert>
+    </BannerAlert>
   ) : (
     <dialogs.Dialog open={review !== null && signedIn} onClose={cancelReview} fullWidth maxWidth="md" aria-labelledby={`${inputId}-review-title`}>
       <dialogs.DialogTitle id={`${inputId}-review-title`}>Review diagnostic files</dialogs.DialogTitle>
       <dialogs.DialogContent dividers>
-        <Stack spacing={2}>
-          <Alert severity="info" role="note">
+        <div className="wf-stack">
+          <BannerAlert severity="info" role="note">
             Originals stay on your device during review. Only included files and the edited UTF-8 text below will be uploaded after you approve.
             Diagnostic line references will refer to the uploaded text. Automated redaction suggestions can miss private information; check the text yourself.
-          </Alert>
-          {review?.omissions.map((omission, index) => <Alert severity="warning" key={index}>{omission}</Alert>)}
+          </BannerAlert>
+          {review?.omissions.map((omission, index) => <BannerAlert severity="warning" key={index}>{omission}</BannerAlert>)}
           {review?.files.map(({ file, text, included }, index) => {
             const suggestion = text === undefined ? null : suggestDiagnosticRedactions(text);
             return (
-              <Box key={index} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 1.5 }}>
-                <dialogs.FormControlLabel
-                  control={<dialogs.Checkbox checked={included} onChange={event => setReview(current => current && ({
+              <div key={index} className="wf-card">
+                <dialogs.Checkbox
+                  checked={included}
+                  onChange={event => setReview(current => current && ({
                     ...current,
                     files: current.files.map((item, fileIndex) => fileIndex === index ? { ...item, included: event.target.checked } : item),
-                  }))} />}
+                  }))}
                   label={`Include ${file.name}`}
                 />
-                {!included && <Typography role="status" variant="body2">{file.name} will be excluded.</Typography>}
+                {!included && <p role="status" style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--wf-muted)' }}>{file.name} will be excluded.</p>}
                 {text !== undefined ? (
-                  <Stack spacing={1}>
-                    <Typography variant="caption">
+                  <div className="wf-stack-sm" style={{ marginTop: 8 }}>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
                       Uploaded name: {file.name}.reviewed.txt · {utf8Size(text).toLocaleString()} UTF-8 bytes · {text.split('\n').length} lines
-                    </Typography>
+                    </span>
                     <dialogs.TextField
                       label={`Reviewed text for ${file.name}`}
                       value={text}
@@ -590,180 +587,234 @@ export const AttachmentTray = ({
                         ...current,
                         files: current.files.map((item, fileIndex) => fileIndex === index ? { ...item, text: event.target.value } : item),
                       }))}
-                      multiline minRows={4} maxRows={12} fullWidth disabled={!included}
+                      multiline
+                      minRows={4}
+                      disabled={!included}
+                      spellCheck={false}
+                      monospace
                       helperText="Edit or remove private and irrelevant text. Nothing is automatically truncated."
-                      slotProps={{ htmlInput: { spellCheck: false }, input: { sx: { fontFamily: 'monospace', fontSize: '0.85rem' } } }}
                     />
                     {suggestion !== null && suggestion.count > 0 && (
-                      <Button size="small" sx={{ alignSelf: 'flex-start' }} disabled={!included} onClick={() => setReview(current => current && ({
-                        ...current,
-                        files: current.files.map((item, fileIndex) => fileIndex === index ? { ...item, text: suggestion.text } : item),
-                      }))}>
+                      <button
+                        type="button"
+                        className="wf-btn wf-btn-outlined wf-btn-sm"
+                        style={{ alignSelf: 'flex-start' }}
+                        disabled={!included}
+                        onClick={() => setReview(current => current && ({
+                          ...current,
+                          files: current.files.map((item, fileIndex) => fileIndex === index ? { ...item, text: suggestion.text } : item),
+                        }))}
+                      >
                         Apply {suggestion.count} suggested redactions to {file.name}
-                      </Button>
+                      </button>
                     )}
-                    <Box component="details">
-                      <Typography component="summary" variant="body2" sx={{ cursor: 'pointer' }}>Preview numbered uploaded lines for {file.name}</Typography>
-                      <Box component="pre" aria-label={`Numbered uploaded lines for ${file.name}`} sx={{ maxHeight: 200, overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: '0.8rem' }}>
+                    <details>
+                      <summary style={{ cursor: 'pointer', fontSize: '0.85rem', color: 'var(--wf-muted)' }}>
+                        Preview numbered uploaded lines for {file.name}
+                      </summary>
+                      <pre aria-label={`Numbered uploaded lines for ${file.name}`} className="wf-pre-box">
                         {text.split('\n').map((line, lineIndex) => `${lineIndex + 1}  ${line}`).join('\n')}
-                      </Box>
-                    </Box>
-                  </Stack>
-                ) : <Typography variant="body2">Image · {formatAttachmentSize(file.size)}</Typography>}
-              </Box>
+                      </pre>
+                    </details>
+                  </div>
+                ) : <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--wf-muted)' }}>Image · {formatAttachmentSize(file.size)}</p>}
+              </div>
             );
           })}
-          <Typography variant="body2" role="status">
+          <p role="status" style={{ margin: 0, fontSize: '0.85rem', color: 'var(--wf-muted)' }}>
             {selectedReviewFiles.length} files selected; {review ? review.files.length - selectedReviewFiles.length : 0} excluded.
             {' '}Existing attachments also count toward message limits.
-          </Typography>
-          {reviewErrors.map((reviewError, index) => <Alert key={index} severity="warning" role="alert">{reviewError}</Alert>)}
-        </Stack>
+          </p>
+          {reviewErrors.map((reviewError, index) => <BannerAlert key={index} severity="warning" role="alert">{reviewError}</BannerAlert>)}
+        </div>
       </dialogs.DialogContent>
       <dialogs.DialogActions>
-        <Button onClick={cancelReview}>Cancel review</Button>
-        <Button onClick={approveReview} disabled={reviewErrors.length > 0 || disabled || !capability} variant="contained">Upload reviewed selection</Button>
+        <button type="button" className="wf-btn" onClick={cancelReview}>Cancel review</button>
+        <button type="button" className="wf-btn wf-btn-contained" onClick={approveReview} disabled={reviewErrors.length > 0 || disabled || !capability}>
+          Upload reviewed selection
+        </button>
       </dialogs.DialogActions>
     </dialogs.Dialog>
   );
 
   if (!signedIn) {
     return (
-      <Alert severity="info" variant="outlined" icon={<AttachFileIcon fontSize="inherit" />}>
+      <BannerAlert severity="info" variant="outlined">
         Sign in to attach screenshots, logs, or text files to this chat.
-      </Alert>
+      </BannerAlert>
     );
   }
 
+  const fileIcon = (
+    <svg width={15} height={15} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+      <path d="M6 2c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6H6zm7 7V3.5L18.5 9H13z" />
+    </svg>
+  );
+
+  const cloudUploadIcon = (
+    <svg width={22} height={22} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false" style={{ flexShrink: 0, color: dragActive ? 'var(--wf-primary)' : 'inherit' }}>
+      <path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z" />
+    </svg>
+  );
+
   const percent = progress ? Math.round(100 * progress.completed / progress.total) : 0;
   const uploadProgress = busy && progress && (
-    <Box aria-live="polite" sx={compact ? { order: 1, flex: '1 0 100%' } : undefined}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, mb: 0.5 }}>
-        <Typography variant="caption" noWrap>
+    <div aria-live="polite" style={compact ? { order: 1, flex: '1 0 100%' } : undefined}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 4, fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           Uploading {Math.min(progress.completed + 1, progress.total)} of {progress.total}: {progress.fileName}
-        </Typography>
-        {!compact && <Typography variant="caption">{percent}%</Typography>}
-      </Box>
-      <Box
-        component="progress"
+        </span>
+        {!compact && <span>{percent}%</span>}
+      </div>
+      <progress
         max={100}
         value={percent}
         aria-valuenow={percent}
         aria-label="Attachment upload progress"
-        sx={{ display: 'block', width: '100%', height: 4, accentColor: theme => theme.palette.primary.main }}
+        style={{ display: 'block', width: '100%', height: 4, accentColor: 'var(--wf-primary)' }}
       />
-    </Box>
+    </div>
   );
 
   if (compact) {
     return (
-      <Stack sx={{ display: 'contents' }} aria-busy={busy}>
+      <div style={{ display: 'contents' }} aria-busy={busy}>
         {reviewDialog}
-        <Box
+        <div
           ref={compactTriggerRef}
           id={`${inputId}-compact-trigger`}
           role="region"
           aria-label="File attachment drop zone"
           aria-describedby={`${inputId}-guidance`}
-          sx={{
+          style={{
             minHeight: 34,
             display: 'flex',
             alignItems: 'center',
-            gap: 0.65,
+            gap: 5,
             flex: '0 0 auto',
-            borderRadius: 1.5,
-            bgcolor: dragActive ? 'action.hover' : 'transparent',
-            outline: dragActive ? '1px dashed' : 'none',
-            outlineColor: 'primary.main',
+            borderRadius: 10,
+            background: dragActive ? 'var(--wf-hover)' : 'transparent',
+            outline: dragActive ? '1px dashed var(--wf-primary)' : 'none',
           }}
         >
           <Tooltip title={remaining === 0 ? 'Attachment limit reached' : 'Attach screenshots or files'}>
             <span>
-              <IconButton
-                component="label"
-                htmlFor={inputId}
-                size="small"
+              <button
+                type="button"
+                className="wf-icon-btn"
                 disabled={unavailable || remaining === 0}
                 aria-label="Attach screenshots or files"
-                sx={{ color: 'text.secondary' }}
+                style={{ color: 'var(--wf-muted)', padding: 6 }}
+                onClick={() => inputRef.current?.click()}
               >
-                <AttachFileIcon fontSize="small" />
-                <input
-                  ref={inputRef}
-                  id={inputId}
-                  type="file"
-                  accept={accept}
-                  multiple
-                  hidden
-                  onChange={handleFileInput}
-                />
-              </IconButton>
+                <AttachFileOutlinedIcon size={18} />
+              </button>
+              <input
+                ref={inputRef}
+                id={inputId}
+                type="file"
+                accept={accept}
+                multiple
+                hidden
+                onChange={handleFileInput}
+              />
             </span>
           </Tooltip>
-          <Typography
+          <span
             id={`${inputId}-guidance`}
-            variant="caption"
-            noWrap
-            sx={{ display: attachments.length ? 'none' : { xs: 'none', sm: 'block' }, color: 'text.secondary' }}
+            className="wf-attach-guidance"
+            style={attachments.length ? { display: 'none' } : undefined}
           >
             Add a screenshot, log, or text file · {remaining} slots available
-          </Typography>
-        </Box>
+          </span>
+        </div>
 
         {attachments.length > 0 && (
-          <Stack
-            direction="row"
-            useFlexGap
-            spacing={0.5}
+          <div
             aria-label="Attached files"
-            sx={{ order: -1, flex: '1 0 100%', width: '100%', minWidth: 0, flexWrap: 'nowrap', overflowX: 'auto', overscrollBehaviorX: 'contain', pb: 0.25 }}
+            style={{
+              order: -1,
+              flex: '1 0 100%',
+              width: '100%',
+              minWidth: 0,
+              display: 'flex',
+              flexWrap: 'nowrap',
+              gap: 4,
+              overflowX: 'auto',
+              overscrollBehaviorX: 'contain',
+              paddingBottom: 2,
+            }}
           >
             {attachments.map(attachment => (
-              <Chip
+              <NativeChip
                 key={attachment.id}
-                icon={<InsertDriveFileIcon />}
+                icon={fileIcon}
                 label={`${attachment.name} · ${formatAttachmentSize(attachment.size)}`}
-                size="small"
-                variant="outlined"
                 disabled={disabled}
                 onDelete={busy ? undefined : () => void removeAttachment(attachment)}
-                deleteIcon={<span aria-label={`Remove ${attachment.name}`}>×</span>}
-                sx={{ flex: '0 0 auto', maxWidth: { xs: 180, sm: 280 }, '& .MuiChip-label': { overflow: 'hidden', textOverflow: 'ellipsis' } }}
+                deleteLabel={`Remove ${attachment.name}`}
+                className="wf-attach-chip-compact"
               />
             ))}
-          </Stack>
+          </div>
         )}
 
         {uploadProgress}
-        {preparing && <Typography role="status" variant="caption" sx={{ flex: '1 0 100%' }}>Preparing local diagnostic preview…</Typography>}
+        {preparing && <span role="status" style={{ flex: '1 0 100%', fontSize: '0.75rem', color: 'var(--wf-muted)' }}>Preparing local diagnostic preview…</span>}
 
         {pastedDraft && capability && !busy && (
-          <Alert severity="info" onClose={() => setPastedDraft(null)} sx={{ order: 1, flex: '1 0 100%' }}>
+          <BannerAlert
+            severity="info"
+            style={{ order: 1, flex: '1 0 100%' }}
+            action={(
+              <>
+                <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={reviewPastedText} disabled={unavailable || remaining === 0}>
+                  Review pasted text
+                </button>
+                <button type="button" className="wf-icon-btn" aria-label="Close" onClick={() => setPastedDraft(null)}>×</button>
+              </>
+            )}
+          >
             This draft exceeds the message limit. You can review the pasted text as a diagnostic attachment.
-            {' '}<Button size="small" onClick={reviewPastedText} disabled={unavailable || remaining === 0}>Review pasted text</Button>
-          </Alert>
+          </BannerAlert>
         )}
 
         {uploadedPaste && capability && !busy && (
-          <Alert severity="success" role="status" onClose={() => setUploadedPaste(null)} sx={{ order: 1, flex: '1 0 100%' }}>
+          <BannerAlert
+            severity="success"
+            role="status"
+            style={{ order: 1, flex: '1 0 100%' }}
+            action={(
+              <>
+                <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={selectUploadedPaste}>
+                  Select pasted text
+                </button>
+                <button type="button" className="wf-icon-btn" aria-label="Close" onClick={() => setUploadedPaste(null)}>×</button>
+              </>
+            )}
+          >
             Diagnostic attached. The original text remains in your draft; remove it if you do not want to send it as a message.
-            {' '}<Button size="small" onClick={selectUploadedPaste}>Select pasted text</Button>
-          </Alert>
+          </BannerAlert>
         )}
 
         {error && (
-          <Alert severity="error" onClose={() => setError(null)} role="alert" sx={{ order: 1, flex: '1 0 100%' }}>
+          <BannerAlert
+            severity="error"
+            role="alert"
+            style={{ order: 1, flex: '1 0 100%' }}
+            action={<button type="button" className="wf-icon-btn" aria-label="Close" onClick={() => setError(null)}>×</button>}
+          >
             {error}
-          </Alert>
+          </BannerAlert>
         )}
-      </Stack>
+      </div>
     );
   }
 
   return (
-    <Stack spacing={1} aria-busy={busy}>
+    <div className="wf-stack-sm" aria-busy={busy}>
       {reviewDialog}
-      <Box
+      <div
         role="region"
         tabIndex={unavailable ? -1 : 0}
         aria-label="File attachment drop zone"
@@ -776,90 +827,83 @@ export const AttachmentTray = ({
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         onPaste={handlePaste}
-        sx={{
+        style={{
           display: 'flex',
-          alignItems: { xs: 'flex-start', sm: 'center' },
-          flexDirection: { xs: 'column', sm: 'row' },
-          gap: 1.25,
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 10,
           minHeight: 64,
-          px: 1.5,
-          py: 1.1,
-          border: '1px dashed',
-          borderColor: dragActive ? 'primary.main' : 'divider',
-          borderRadius: 2,
-          color: disabled ? 'text.disabled' : 'text.secondary',
-          bgcolor: dragActive ? 'action.hover' : 'transparent',
+          padding: '9px 12px',
+          border: `1px dashed ${dragActive ? 'var(--wf-primary)' : 'var(--wf-border)'}`,
+          borderRadius: 12,
+          color: disabled ? 'var(--wf-muted)' : 'var(--wf-muted)',
+          background: dragActive ? 'var(--wf-hover)' : 'transparent',
           transition: 'border-color 120ms ease, background-color 120ms ease',
-          '&:focus-visible': {
-            outline: '3px solid',
-            outlineColor: 'primary.light',
-            outlineOffset: 2,
-          },
         }}
       >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, flex: 1 }}>
-          <CloudUploadIcon color={dragActive ? 'primary' : 'inherit'} />
-          <Box sx={{ minWidth: 0 }}>
-            <Typography variant="body2" sx={{ color: 'text.primary', fontWeight: 700 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+          {cloudUploadIcon}
+          <div style={{ minWidth: 0 }}>
+            <div style={{ color: 'var(--wf-text)', fontWeight: 700, fontSize: '0.875rem' }}>
               Drop or paste files here
-            </Typography>
-            <Typography id={`${inputId}-guidance`} variant="caption" component="p">
+            </div>
+            <p id={`${inputId}-guidance`} style={{ margin: '2px 0 0', fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
               {capability
                 ? `JPG, PNG, WebP up to ${formatAttachmentSize(capability.maxImageBytes)}; review UTF-8 or BOM-marked UTF-16 TXT, CSV, JSON, LOG, XML, text NFO. ${formatAttachmentSize(capability.maxTotalTextBytes)} combined text per message.`
                 : 'JPG, PNG, WebP up to 8 MB; UTF-8 TXT, CSV, JSON up to 1 MB.'}
               {' '}{remaining} of {limit} slots available.
-            </Typography>
-          </Box>
-        </Box>
-        <Button
-          component="label"
-          htmlFor={inputId}
-          variant="outlined"
-          size="small"
-          startIcon={<AttachFileIcon />}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="wf-btn wf-btn-outlined wf-btn-sm"
           disabled={unavailable || remaining === 0}
-          sx={{ flexShrink: 0 }}
+          style={{ flexShrink: 0 }}
+          onClick={() => inputRef.current?.click()}
         >
+          <AttachFileOutlinedIcon size={16} />
           Add files
-          <input
-            ref={inputRef}
-            id={inputId}
-            type="file"
-            accept={accept}
-            multiple
-            hidden
-            onChange={handleFileInput}
-          />
-        </Button>
-      </Box>
+        </button>
+        <input
+          ref={inputRef}
+          id={inputId}
+          type="file"
+          accept={accept}
+          multiple
+          hidden
+          onChange={handleFileInput}
+        />
+      </div>
 
-      {preparing && <Typography role="status" variant="caption">Preparing local diagnostic preview…</Typography>}
+      {preparing && <span role="status" style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>Preparing local diagnostic preview…</span>}
 
       {uploadProgress}
 
       {error && (
-        <Alert severity="error" onClose={() => setError(null)} role="alert">
+        <BannerAlert
+          severity="error"
+          role="alert"
+          action={<button type="button" className="wf-icon-btn" aria-label="Close" onClick={() => setError(null)}>×</button>}
+        >
           {error}
-        </Alert>
+        </BannerAlert>
       )}
 
       {attachments.length > 0 && (
-        <Stack direction="row" useFlexGap spacing={0.75} aria-label="Attached files" sx={{ flexWrap: 'wrap' }}>
+        <div className="wf-row" aria-label="Attached files">
           {attachments.map(attachment => (
-            <Chip
+            <NativeChip
               key={attachment.id}
-              icon={<InsertDriveFileIcon />}
+              icon={fileIcon}
               label={`${attachment.name} · ${formatAttachmentSize(attachment.size)}`}
-              size="small"
-              variant="outlined"
               disabled={disabled}
               onDelete={busy ? undefined : () => void removeAttachment(attachment)}
-              deleteIcon={<span aria-label={`Remove ${attachment.name}`}>×</span>}
-              sx={{ maxWidth: '100%', '& .MuiChip-label': { overflow: 'hidden', textOverflow: 'ellipsis' } }}
+              deleteLabel={`Remove ${attachment.name}`}
             />
           ))}
-        </Stack>
+        </div>
       )}
-    </Stack>
+    </div>
   );
 };

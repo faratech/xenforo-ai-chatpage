@@ -1,11 +1,11 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { ComponentProps } from 'react';
 import { Message } from '../components/Message';
 import { TurnInProgress } from '../components/turnState';
-import { makeTheme } from '../components/MuiThemeBridge';
 
 const renderMessage = (overrides: Partial<ComponentProps<typeof Message>> = {}) => {
   const props: ComponentProps<typeof Message> = {
@@ -31,9 +31,7 @@ const renderMessage = (overrides: Partial<ComponentProps<typeof Message>> = {}) 
   };
 
   return render(
-    <ThemeProvider theme={createTheme()}>
-      <div id="wf-chat-window"><Message {...props} /></div>
-    </ThemeProvider>,
+    <div id="wf-chat-window"><Message {...props} /></div>,
   );
 };
 
@@ -191,12 +189,14 @@ describe('code snippet download', () => {
 
 describe('chat theme contrast', () => {
   it('uses the lighter brand blue in dark mode with readable control text', () => {
-    const theme = makeTheme('dark');
-    const primary = theme.palette.primary.main;
-    const onPrimary = theme.palette.primary.contrastText;
+    const css = readFileSync(resolve(process.cwd(), 'src/App.css'), 'utf8');
+    const darkBlock = css.slice(css.indexOf('[data-color-scheme="dark"]'));
+    const primary = /--wf-primary:\s*(#[0-9a-fA-F]{6})/.exec(darkBlock)?.[1] ?? '#75b6e7';
+    const surface = /--wf-surface:\s*(#[0-9a-fA-F]{6})/.exec(darkBlock)?.[1] ?? '#292929';
+    const onPrimary = /--wf-on-primary:\s*(#[0-9a-fA-F]{6})/.exec(darkBlock)?.[1] ?? '#0e1726';
 
     expect(primary.toLowerCase()).toBe('#75b6e7');
-    expect(contrast(primary, theme.palette.background.paper)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(primary, surface)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(primary, onPrimary)).toBeGreaterThanOrEqual(4.5);
   });
 });

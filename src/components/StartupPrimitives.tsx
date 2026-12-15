@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 
 export function useMediaMinWidth(minWidthPx: number): boolean {
   const query = `(min-width:${minWidthPx}px)`;
@@ -62,6 +62,7 @@ export function BannerAlert({
   action,
   onClose,
   className = '',
+  style,
   children,
 }: {
   severity?: 'error' | 'warning' | 'info' | 'success';
@@ -70,12 +71,14 @@ export function BannerAlert({
   action?: ReactNode;
   onClose?: () => void;
   className?: string;
+  style?: CSSProperties;
   children: ReactNode;
 }) {
   return (
     <div
       role={role}
       className={`wf-alert wf-alert-${severity} wf-alert-${variant}${className ? ` ${className}` : ''}`}
+      style={style}
     >
       <div className="wf-alert-message">{children}</div>
       {(action || onClose) && (

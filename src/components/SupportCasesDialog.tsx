@@ -1,41 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Accordion from '@mui/material/Accordion';
-import AccordionDetails from '@mui/material/AccordionDetails';
-import AccordionSummary from '@mui/material/AccordionSummary';
-import Alert from '@mui/material/Alert';
-import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
-import Chip from '@mui/material/Chip';
-import CircularProgress from '@mui/material/CircularProgress';
-import Dialog from '@mui/material/Dialog';
-import DialogActions from '@mui/material/DialogActions';
-import DialogContent from '@mui/material/DialogContent';
-import DialogTitle from '@mui/material/DialogTitle';
-import Divider from '@mui/material/Divider';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import IconButton from '@mui/material/IconButton';
-import List from '@mui/material/List';
-import ListItemButton from '@mui/material/ListItemButton';
-import ListItemText from '@mui/material/ListItemText';
-import MenuItem from '@mui/material/MenuItem';
-import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import { Tooltip } from './Tooltip';
-import Typography from '@mui/material/Typography';
-import useMediaQuery from '@mui/material/useMediaQuery';
-import { useTheme } from '@mui/material/styles';
-import AddIcon from '@mui/icons-material/Add';
-import ArchiveOutlinedIcon from '@mui/icons-material/ArchiveOutlined';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
-import CloseIcon from '@mui/icons-material/Close';
-import ComputerOutlinedIcon from '@mui/icons-material/ComputerOutlined';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
-import DeleteIcon from '@mui/icons-material/Delete';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import RefreshIcon from '@mui/icons-material/Refresh';
-import SaveIcon from '@mui/icons-material/Save';
-import SupportAgentIcon from '@mui/icons-material/SupportAgent';
+import { AddIcon, BannerAlert, ExpandMoreIcon, Spinner, useCompactLayout } from './StartupPrimitives';
+import {
+  NativeCheckbox,
+  NativeChip,
+  NativeDialog,
+  NativeDialogActions,
+  NativeDialogContent,
+  NativeDialogTitle,
+  NativeSelect,
+  NativeTextField,
+} from './NativeDialog';
 import { APIError, ChatAPI } from '../services/api';
 import { reportClientEvent } from '../services/telemetry';
 import type {
@@ -52,6 +27,12 @@ import {
 
 const CASE_PAGE_SIZE = 40;
 const MAX_LINKED_ITEMS = 20;
+
+const STATUS_OPTIONS = [
+  { value: 'open', label: 'Open' },
+  { value: 'resolved', label: 'Resolved' },
+  { value: 'archived', label: 'Archived' },
+] as const;
 
 type PCProfileForm = Partial<Record<keyof PCProfile, string>>;
 
@@ -77,12 +58,9 @@ export interface SupportCasesDialogProps {
   open: boolean;
   onClose: () => void;
   signedIn: boolean;
-  /** Current chat, offered as an explicit link in the case editor. */
   currentConversationId?: string;
-  /** Parent-controlled upload handles available to link to a case. */
   attachmentIds: readonly string[];
   onCasesChange?: (cases: readonly SupportCase[]) => void;
-  /** Fires only after the reviewed BBCode has been copied successfully. */
   onForumHandoffCopied?: (supportCase: SupportCase, bbcode: string) => void;
 }
 
@@ -163,9 +141,9 @@ const mergeCasePages = (current: readonly SupportCase[], incoming: readonly Supp
 };
 
 const statusRailColor = (status: SupportCaseStatus): string => {
-  if (status === 'resolved') return 'success.main';
-  if (status === 'archived') return 'text.disabled';
-  return 'primary.main';
+  if (status === 'resolved') return '#2e7d32';
+  if (status === 'archived') return 'var(--wf-border)';
+  return 'var(--wf-primary)';
 };
 
 const UPDATED_THIS_YEAR_FORMATTER = new Intl.DateTimeFormat(undefined, {
@@ -201,10 +179,23 @@ const writeClipboard = async (text: string): Promise<void> => {
   if (!copied) throw new Error('Clipboard access is unavailable. Select the BBCode and copy it manually.');
 };
 
-/**
- * Private support-case workspace. It persists only through ChatAPI and the
- * forum handoff is intentionally copy-only: this component has no post action.
- */
+const svg = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': true as const, focusable: 'false' as const, style: { flexShrink: 0 } };
+const SupportIcon = ({ size = 20, color = 'var(--wf-primary)' }: { size?: number; color?: string }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false" style={{ flexShrink: 0, color }}>
+    <path d="M21 12.22C21 6.73 16.74 3 12 3c-4.69 0-9 3.65-9 9.28-.6.34-1 .98-1 1.72v2c0 1.1.9 2 2 2h1v-6.1c0-3.87 3.13-7 7-7s7 3.13 7 7V19h-8v2h8c1.1 0 2-.9 2-2v-1.22c.59-.31 1-.92 1-1.64v-2.3c0-.7-.41-1.31-1-1.62z" />
+    <circle cx="9" cy="13" r="1" />
+    <circle cx="15" cy="13" r="1" />
+  </svg>
+);
+const CloseIcon = () => <svg {...svg}><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>;
+const BackIcon = () => <svg {...svg}><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" /></svg>;
+const RefreshIcon = () => <svg {...svg}><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" /></svg>;
+const ComputerIcon = () => <svg {...svg}><path d="M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z" /></svg>;
+const CopyIcon = () => <svg {...svg}><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z" /></svg>;
+const DeleteIcon = () => <svg {...svg}><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" /></svg>;
+const ArchiveIcon = () => <svg {...svg}><path d="m20.54 5.23-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27M6.24 5h11.52l.81.97H5.44zM5 19V8h14v11zm8.45-9h-2.9v3H8l4 4 4-4h-2.55z" /></svg>;
+const SaveIcon = () => <svg {...svg}><path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z" /></svg>;
+
 export const SupportCasesDialog = ({
   open,
   onClose,
@@ -214,8 +205,7 @@ export const SupportCasesDialog = ({
   onCasesChange,
   onForumHandoffCopied,
 }: SupportCasesDialogProps) => {
-  const theme = useTheme();
-  const mobile = useMediaQuery(theme.breakpoints.down('sm'));
+  const mobile = useCompactLayout();
   const mobileRef = useRef(mobile);
   const listControllerRef = useRef<AbortController | null>(null);
   const mutationControllerRef = useRef<AbortController | null>(null);
@@ -232,6 +222,8 @@ export const SupportCasesDialog = ({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [discardIntent, setDiscardIntent] = useState<DiscardIntent | null>(null);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(false);
 
   useEffect(() => { mobileRef.current = mobile; }, [mobile]);
 
@@ -454,13 +446,13 @@ export const SupportCasesDialog = ({
         setSavedCase(null);
         setDirty(false);
       }
-    } catch (deleteError) {
+    } catch (deleteErr) {
       if (controller.signal.aborted) return;
-      if (deleteError instanceof APIError && deleteError.code === 'revision_conflict') {
+      if (deleteErr instanceof APIError && deleteErr.code === 'revision_conflict') {
         setConflict(true);
         setError('This case changed before it could be deleted. Reload the latest version, then review it again.');
       } else {
-        setError(errorMessage(deleteError, 'The support case could not be deleted.'));
+        setError(errorMessage(deleteErr, 'The support case could not be deleted.'));
       }
     } finally {
       if (!controller.signal.aborted) setBusy(false);
@@ -509,446 +501,493 @@ export const SupportCasesDialog = ({
 
   return (
     <>
-      <Dialog
+      <NativeDialog
         open={open}
         onClose={() => requestIntent({ kind: 'close' })}
         fullWidth
         maxWidth="lg"
         fullScreen={mobile}
         aria-labelledby="support-cases-title"
-        slotProps={{ paper: { sx: { height: { sm: 'min(820px, calc(100dvh - 48px))' } } } }}
+        className="wf-support-cases-dialog"
       >
-        <DialogTitle id="support-cases-title" sx={{ pr: 7, py: 1.5 }}>
-          <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
-            <SupportAgentIcon color="primary" />
-            <Box>
-              <Typography component="span" sx={{ display: 'block', fontSize: 18, fontWeight: 800 }}>
-                Support cases
-              </Typography>
-              <Typography component="span" variant="caption" color="text.secondary">
+        <NativeDialogTitle id="support-cases-title" style={{ position: 'relative', paddingRight: 52, borderBottom: '1px solid var(--wf-border)' }}>
+          <div className="wf-row" style={{ alignItems: 'center', gap: 10 }}>
+            <SupportIcon />
+            <div>
+              <div style={{ fontSize: 18, fontWeight: 800 }}>Support cases</div>
+              <div style={{ fontSize: 12, fontWeight: 400, color: 'var(--wf-muted)' }}>
                 Keep diagnostics, AI chats, and files together before asking the forum.
-              </Typography>
-            </Box>
-          </Stack>
+              </div>
+            </div>
+          </div>
           <Tooltip title="Close support cases">
-            <IconButton
+            <button
+              type="button"
+              className="wf-icon-btn"
               aria-label="Close support cases"
               onClick={() => requestIntent({ kind: 'close' })}
-              sx={{ position: 'absolute', right: 12, top: 12 }}
+              style={{ position: 'absolute', right: 12, top: 12 }}
             >
               <CloseIcon />
-            </IconButton>
+            </button>
           </Tooltip>
-        </DialogTitle>
-        <Divider />
+        </NativeDialogTitle>
 
         {!signedIn ? (
-          <DialogContent sx={{ display: 'grid', placeItems: 'center' }}>
-            <Alert severity="info" variant="outlined" sx={{ maxWidth: 520 }}>
-              Sign in to create private support cases and link your saved AI conversations.
-            </Alert>
-          </DialogContent>
+          <NativeDialogContent style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
+            <div style={{ maxWidth: 520 }}>
+              <BannerAlert severity="info" variant="outlined">
+                Sign in to create private support cases and link your saved AI conversations.
+              </BannerAlert>
+            </div>
+          </NativeDialogContent>
         ) : (
-          <DialogContent sx={{ p: 0, minHeight: 0, display: 'flex' }}>
-            <Box
-              sx={{
+          <NativeDialogContent style={{ padding: 0, minHeight: 0, display: 'flex' }}>
+            <div
+              style={{
                 display: 'grid',
-                gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: '280px minmax(0, 1fr)' },
+                gridTemplateColumns: mobile ? 'minmax(0, 1fr)' : '280px minmax(0, 1fr)',
                 flex: 1,
                 minWidth: 0,
                 minHeight: 0,
               }}
             >
               {showListPane && (
-                <Box
-                  component="nav"
+                <nav
                   aria-label="Support case list"
-                  sx={{
+                  style={{
                     minWidth: 0,
                     minHeight: 0,
                     display: 'flex',
                     flexDirection: 'column',
-                    borderRight: { sm: `1px solid ${theme.palette.divider}` },
-                    bgcolor: 'action.hover',
+                    borderRight: mobile ? 'none' : '1px solid var(--wf-border)',
+                    background: 'var(--wf-bg)',
                   }}
                 >
-                  <Box sx={{ p: 1.5 }}>
-                    <Button
-                      fullWidth
-                      variant="contained"
-                      startIcon={<AddIcon />}
+                  <div style={{ padding: 12, borderBottom: '1px solid var(--wf-border)' }}>
+                    <button
+                      type="button"
+                      className="wf-btn wf-btn-contained"
+                      style={{ width: '100%' }}
                       onClick={() => requestIntent({ kind: 'new' })}
                     >
+                      <AddIcon size={18} />
                       New support case
-                    </Button>
-                  </Box>
-                  <Divider />
+                    </button>
+                  </div>
 
                   {error && !editor && (
-                    <Alert
-                      severity="error"
-                      action={(
-                        <IconButton aria-label="Retry loading support cases" size="small" onClick={() => void loadFirstPage()}>
-                          <RefreshIcon fontSize="small" />
-                        </IconButton>
-                      )}
-                      sx={{ m: 1 }}
-                    >
-                      {error}
-                    </Alert>
+                    <div style={{ margin: 8 }}>
+                      <BannerAlert
+                        severity="error"
+                        action={(
+                          <button type="button" className="wf-icon-btn" aria-label="Retry loading support cases" onClick={() => void loadFirstPage()}>
+                            <RefreshIcon />
+                          </button>
+                        )}
+                      >
+                        {error}
+                      </BannerAlert>
+                    </div>
                   )}
 
                   {listLoading && cases.length === 0 ? (
-                    <Box sx={{ display: 'grid', placeItems: 'center', flex: 1, p: 3 }}>
-                      <CircularProgress size={28} aria-label="Loading support cases" />
-                    </Box>
+                    <div style={{ display: 'grid', placeItems: 'center', flex: 1, padding: 24 }}>
+                      <Spinner size={28} aria-label="Loading support cases" />
+                    </div>
                   ) : cases.length === 0 ? (
-                    <Box sx={{ p: 2.5 }}>
-                      <Typography sx={{ fontWeight: 700, mb: 0.5 }}>No support cases yet</Typography>
-                      <Typography variant="body2" color="text.secondary">
+                    <div style={{ padding: 20 }}>
+                      <div style={{ fontWeight: 700, marginBottom: 4 }}>No support cases yet</div>
+                      <div style={{ fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
                         Create one when a problem needs more than a single chat.
-                      </Typography>
-                    </Box>
+                      </div>
+                    </div>
                   ) : (
-                    <List disablePadding sx={{ overflowY: 'auto', flex: 1 }}>
-                      {cases.map(supportCase => (
-                        <ListItemButton
-                          key={supportCase.id}
-                          selected={editor?.id === supportCase.id}
-                          onClick={() => requestIntent({ kind: 'case', supportCase })}
-                          sx={{
-                            alignItems: 'flex-start',
-                            borderLeft: '4px solid',
-                            borderLeftColor: statusRailColor(supportCase.status),
-                            py: 1.2,
-                          }}
-                        >
-                          <ListItemText
-                            primary={(
-                              <Typography component="span" noWrap sx={{ display: 'block', fontWeight: 700, fontSize: 14 }}>
+                    <ul style={{ margin: 0, padding: 0, listStyle: 'none', overflowY: 'auto', flex: 1 }}>
+                      {cases.map(supportCase => {
+                        const selected = editor?.id === supportCase.id;
+                        return (
+                          <li key={supportCase.id} style={{ borderBottom: '1px solid var(--wf-border)' }}>
+                            <button
+                              type="button"
+                              onClick={() => requestIntent({ kind: 'case', supportCase })}
+                              style={{
+                                width: '100%',
+                                display: 'block',
+                                textAlign: 'left',
+                                border: 'none',
+                                borderLeft: `4px solid ${statusRailColor(supportCase.status)}`,
+                                padding: '10px 12px',
+                                background: selected ? 'var(--wf-hover)' : 'transparent',
+                                color: 'var(--wf-text)',
+                                cursor: 'pointer',
+                                font: 'inherit',
+                              }}
+                            >
+                              <span style={{ display: 'block', fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {supportCase.title}
-                              </Typography>
-                            )}
-                            secondary={(
-                              <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 0.5 }}>
-                                <Chip
-                                  component="span"
-                                  label={SUPPORT_STATUS_LABELS[supportCase.status]}
-                                  size="small"
-                                  variant="outlined"
-                                  sx={{ height: 20, fontSize: 11 }}
-                                />
-                                <Typography component="span" variant="caption" color="text.secondary">
+                              </span>
+                              <span style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                                <NativeChip label={SUPPORT_STATUS_LABELS[supportCase.status]} />
+                                <span style={{ fontSize: 11.5, color: 'var(--wf-muted)' }}>
                                   {formatUpdatedAt(supportCase.updated_at)}
-                                </Typography>
-                              </Box>
-                            )}
-                          />
-                        </ListItemButton>
-                      ))}
-                    </List>
+                                </span>
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
                   )}
 
                   {nextCursor && (
-                    <Box sx={{ p: 1, borderTop: `1px solid ${theme.palette.divider}` }}>
-                      <Button
-                        fullWidth
-                        size="small"
+                    <div style={{ padding: 8, borderTop: '1px solid var(--wf-border)' }}>
+                      <button
+                        type="button"
+                        className="wf-btn wf-btn-sm"
+                        style={{ width: '100%' }}
                         onClick={() => void loadMore()}
                         disabled={listLoading}
                       >
                         {listLoading ? 'Loading…' : 'Load older cases'}
-                      </Button>
-                    </Box>
+                      </button>
+                    </div>
                   )}
-                </Box>
+                </nav>
               )}
 
               {showEditorPane && (
-                <Box sx={{ minWidth: 0, minHeight: 0, overflowY: 'auto', p: { xs: 1.5, sm: 2.5 } }}>
+                <div style={{ minWidth: 0, minHeight: 0, overflowY: 'auto', padding: mobile ? 14 : 20 }}>
                   {!editor ? (
-                    <Box sx={{ minHeight: '100%', display: 'grid', placeItems: 'center', textAlign: 'center', p: 3 }}>
-                      <Box>
-                        <SupportAgentIcon color="disabled" sx={{ fontSize: 46, mb: 1 }} />
-                        <Typography sx={{ fontWeight: 800 }}>Choose a case to review</Typography>
-                        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 2 }}>
+                    <div style={{ minHeight: '100%', display: 'grid', placeItems: 'center', textAlign: 'center', padding: 24 }}>
+                      <div>
+                        <SupportIcon size={44} color="var(--wf-muted)" />
+                        <div style={{ fontWeight: 800, marginTop: 8 }}>Choose a case to review</div>
+                        <p style={{ margin: '4px 0 16px', fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
                           Or start a new case for a problem you want to track.
-                        </Typography>
-                        <Button variant="outlined" startIcon={<AddIcon />} onClick={() => startNewCase()}>
+                        </p>
+                        <button type="button" className="wf-btn wf-btn-outlined" onClick={() => startNewCase()}>
+                          <AddIcon size={18} />
                           New support case
-                        </Button>
-                      </Box>
-                    </Box>
+                        </button>
+                      </div>
+                    </div>
                   ) : (
-                    <Box component="form" onSubmit={(event) => { event.preventDefault(); void persistCase(); }}>
-                      <Stack spacing={2}>
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                    <form onSubmit={(event) => { event.preventDefault(); void persistCase(); }}>
+                      <div className="wf-stack" style={{ gap: 16 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                           {mobile && (
-                            <IconButton
+                            <button
+                              type="button"
+                              className="wf-icon-btn"
                               aria-label="Back to support case list"
                               onClick={() => requestIntent({ kind: 'list' })}
-                              edge="start"
                             >
-                              <ArrowBackIcon />
-                            </IconButton>
+                              <BackIcon />
+                            </button>
                           )}
-                          <Box sx={{ minWidth: 0, flex: 1 }}>
-                            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                              <Typography variant="h6" component="h2" noWrap sx={{ fontWeight: 800 }}>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div className="wf-row">
+                              <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800 }}>
                                 {editor.id ? 'Case details' : 'New support case'}
-                              </Typography>
-                              {dirty && <Chip label="Unsaved" color="warning" size="small" />}
-                            </Stack>
+                              </h2>
+                              {dirty && <NativeChip label="Unsaved" tone="warning" />}
+                            </div>
                             {editor.id && (
-                              <Typography variant="caption" color="text.secondary">
+                              <div style={{ fontSize: 12, color: 'var(--wf-muted)' }}>
                                 Revision {editor.revision} · {editor.id}
-                              </Typography>
+                              </div>
                             )}
-                          </Box>
-                        </Box>
+                          </div>
+                        </div>
 
                         {error && (
-                          <Alert
+                          <BannerAlert
                             severity={conflict ? 'warning' : 'error'}
                             role="alert"
                             action={conflict ? (
-                              <Button color="inherit" size="small" startIcon={<RefreshIcon />} onClick={() => void reloadLatest()}>
+                              <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={() => void reloadLatest()}>
+                                <RefreshIcon />
                                 Reload latest
-                              </Button>
+                              </button>
                             ) : undefined}
                           >
                             {error}
-                          </Alert>
+                          </BannerAlert>
                         )}
 
-                        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'minmax(0, 1fr) 160px' }, gap: 1.5 }}>
-                          <TextField
+                        <div style={{ display: 'grid', gridTemplateColumns: mobile ? '1fr' : 'minmax(0, 1fr) 160px', gap: 12 }}>
+                          <NativeTextField
                             label="Case title"
+                            aria-label="Case title"
                             value={editor.title}
                             onChange={event => changeEditor({ title: event.target.value })}
                             required
-                            fullWidth
                             autoFocus={!editor.id}
-                            slotProps={{ htmlInput: { maxLength: 255, 'aria-label': 'Case title' } }}
+                            maxLength={255}
                           />
-                          <TextField
-                            select
+                          <NativeSelect
                             label="Status"
                             value={editor.status}
-                            onChange={event => changeEditor({ status: event.target.value as SupportCaseStatus })}
-                          >
-                            <MenuItem value="open">Open</MenuItem>
-                            <MenuItem value="resolved">Resolved</MenuItem>
-                            <MenuItem value="archived">Archived</MenuItem>
-                          </TextField>
-                        </Box>
+                            options={STATUS_OPTIONS}
+                            onChange={value => changeEditor({ status: value as SupportCaseStatus })}
+                          />
+                        </div>
 
-                        <TextField
+                        <NativeTextField
                           label="Problem description"
+                          aria-label="Problem description"
                           value={editor.description}
                           onChange={event => changeEditor({ description: event.target.value })}
                           required
                           multiline
                           minRows={5}
-                          fullWidth
+                          maxLength={8000}
                           helperText={`${editor.description.length.toLocaleString()} / 8,000 characters`}
-                          slotProps={{ htmlInput: { maxLength: 8000, 'aria-label': 'Problem description' } }}
                         />
 
-                        <Accordion variant="outlined" disableGutters>
-                          <AccordionSummary expandIcon={<ExpandMoreIcon />} aria-controls="pc-profile-content" id="pc-profile-header">
-                            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                              <ComputerOutlinedIcon fontSize="small" />
-                              <Typography sx={{ fontWeight: 700 }}>PC profile</Typography>
-                              <Typography variant="caption" color="text.secondary">Optional</Typography>
-                            </Stack>
-                          </AccordionSummary>
-                          <AccordionDetails id="pc-profile-content">
-                            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.25 }}>
+                        <div className="wf-card" style={{ padding: 0, overflow: 'hidden' }}>
+                          <button
+                            type="button"
+                            id="pc-profile-header"
+                            aria-expanded={profileOpen}
+                            aria-controls="pc-profile-content"
+                            onClick={() => setProfileOpen(current => !current)}
+                            style={{
+                              width: '100%',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              padding: '10px 14px',
+                              border: 'none',
+                              background: 'transparent',
+                              color: 'var(--wf-text)',
+                              font: 'inherit',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <span className="wf-row">
+                              <ComputerIcon />
+                              <strong>PC profile</strong>
+                              <span style={{ fontSize: 12, color: 'var(--wf-muted)' }}>Optional</span>
+                            </span>
+                            <span style={{ display: 'inline-flex', transform: profileOpen ? 'rotate(180deg)' : undefined, transition: 'transform 150ms ease' }}>
+                              <ExpandMoreIcon size={18} />
+                            </span>
+                          </button>
+                          {profileOpen && (
+                            <div
+                              id="pc-profile-content"
+                              style={{
+                                padding: 14,
+                                borderTop: '1px solid var(--wf-border)',
+                                display: 'grid',
+                                gridTemplateColumns: mobile ? '1fr' : 'repeat(2, minmax(0, 1fr))',
+                                gap: 10,
+                              }}
+                            >
                               {PC_PROFILE_FIELDS.map(field => (
-                                <TextField
+                                <NativeTextField
                                   key={field.key}
                                   label={field.label}
                                   placeholder={field.placeholder}
                                   value={editor.profile[field.key] ?? ''}
                                   onChange={event => changeProfileField(field.key, event.target.value)}
                                   type={field.numeric ? 'number' : 'text'}
-                                  size="small"
-                                  slotProps={{
-                                    htmlInput: field.numeric
-                                      ? { min: 0, max: 16384, step: 0.25 }
-                                      : { maxLength: 255 },
-                                  }}
+                                  min={field.numeric ? 0 : undefined}
+                                  max={field.numeric ? 16384 : undefined}
+                                  step={field.numeric ? 0.25 : undefined}
+                                  maxLength={field.numeric ? undefined : 255}
                                 />
                               ))}
-                            </Box>
-                          </AccordionDetails>
-                        </Accordion>
+                            </div>
+                          )}
+                        </div>
 
-                        <Box sx={{ border: `1px solid ${theme.palette.divider}`, borderRadius: 1.5, p: 1.5 }}>
-                          <Typography sx={{ fontWeight: 700, mb: 0.5 }}>Case links</Typography>
-                          <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 0.5 }}>
+                        <div className="wf-card">
+                          <div style={{ fontWeight: 700, marginBottom: 4 }}>Case links</div>
+                          <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--wf-muted)' }}>
                             Links stay private inside this case. File handles expire unless a saved case retains them.
-                          </Typography>
-                          {currentConversationId ? (
-                            <FormControlLabel
-                              control={(
-                                <Checkbox
-                                  checked={editor.conversationIds.includes(currentConversationId)}
-                                  onChange={event => toggleCurrentConversation(event.target.checked)}
-                                />
-                              )}
-                              label="Link the current AI conversation"
-                            />
-                          ) : (
-                            <Typography variant="body2" color="text.secondary">No current conversation is available to link.</Typography>
-                          )}
-                          {availableAttachmentIds.length > 0 ? (
-                            <FormControlLabel
-                              control={(
-                                <Checkbox
-                                  checked={allAvailableAttachmentsLinked}
-                                  indeterminate={availableLinkedCount > 0 && !allAvailableAttachmentsLinked}
-                                  onChange={event => toggleAvailableAttachments(event.target.checked)}
-                                />
-                              )}
-                              label={`Link ${availableAttachmentIds.length} current ${availableAttachmentIds.length === 1 ? 'attachment' : 'attachments'}`}
-                            />
-                          ) : (
-                            <Typography variant="body2" color="text.secondary">No uploaded files are available to link.</Typography>
-                          )}
+                          </p>
+                          <div className="wf-stack-sm">
+                            {currentConversationId ? (
+                              <NativeCheckbox
+                                checked={editor.conversationIds.includes(currentConversationId)}
+                                onChange={event => toggleCurrentConversation(event.target.checked)}
+                                label="Link the current AI conversation"
+                              />
+                            ) : (
+                              <div style={{ fontSize: '0.875rem', color: 'var(--wf-muted)' }}>No current conversation is available to link.</div>
+                            )}
+                            {availableAttachmentIds.length > 0 ? (
+                              <NativeCheckbox
+                                checked={allAvailableAttachmentsLinked}
+                                indeterminate={availableLinkedCount > 0 && !allAvailableAttachmentsLinked}
+                                onChange={event => toggleAvailableAttachments(event.target.checked)}
+                                label={`Link ${availableAttachmentIds.length} current ${availableAttachmentIds.length === 1 ? 'attachment' : 'attachments'}`}
+                              />
+                            ) : (
+                              <div style={{ fontSize: '0.875rem', color: 'var(--wf-muted)' }}>No uploaded files are available to link.</div>
+                            )}
+                          </div>
                           {editor.attachmentIds.length > 0 && (
-                            <Stack direction="row" useFlexGap spacing={0.5} sx={{ mt: 0.75, flexWrap: 'wrap' }} aria-label="Linked attachment handles">
-                              {editor.attachmentIds.map(id => <Chip key={id} label={id} size="small" variant="outlined" />)}
-                            </Stack>
+                            <div className="wf-row" style={{ marginTop: 8 }} aria-label="Linked attachment handles">
+                              {editor.attachmentIds.map(id => <NativeChip key={id} label={id} />)}
+                            </div>
                           )}
-                        </Box>
+                        </div>
 
                         {savedCase && (
-                          <Accordion variant="outlined" disableGutters>
-                            <AccordionSummary expandIcon={<ExpandMoreIcon />} aria-controls="forum-handoff-content" id="forum-handoff-header">
-                              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                                <ContentCopyIcon fontSize="small" />
-                                <Typography sx={{ fontWeight: 700 }}>Review forum handoff</Typography>
-                              </Stack>
-                            </AccordionSummary>
-                            <AccordionDetails id="forum-handoff-content">
-                              <Alert severity="info" variant="outlined" sx={{ mb: 1.25 }}>
-                                This only copies a BBCode draft. Review it here, then paste and post it to the forum yourself.
-                              </Alert>
-                              {dirty && (
-                                <Alert severity="warning" sx={{ mb: 1.25 }}>
-                                  Save your changes before copying so the handoff matches this case.
-                                </Alert>
-                              )}
-                              <TextField
-                                value={bbcodePreview}
-                                multiline
-                                minRows={7}
-                                fullWidth
-                                slotProps={{ htmlInput: { readOnly: true, 'aria-label': 'Forum BBCode preview' } }}
-                              />
-                              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 1.25, alignItems: { sm: 'center' } }}>
-                                <Button
-                                  variant="outlined"
-                                  startIcon={<ContentCopyIcon />}
-                                  disabled={dirty}
-                                  onClick={() => void copyForumHandoff()}
-                                >
-                                  Copy reviewed BBCode
-                                </Button>
-                                <Typography variant="caption" color={copyState === 'failed' ? 'error' : 'text.secondary'} aria-live="polite">
-                                  {copyState === 'copied' && 'Copied. Nothing was posted automatically.'}
-                                  {copyState === 'failed' && 'Clipboard access failed. Select the preview and copy it manually.'}
-                                </Typography>
-                              </Stack>
-                            </AccordionDetails>
-                          </Accordion>
+                          <div className="wf-card" style={{ padding: 0, overflow: 'hidden' }}>
+                            <button
+                              type="button"
+                              id="forum-handoff-header"
+                              aria-expanded={handoffOpen}
+                              aria-controls="forum-handoff-content"
+                              onClick={() => setHandoffOpen(current => !current)}
+                              style={{
+                                width: '100%',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 8,
+                                padding: '10px 14px',
+                                border: 'none',
+                                background: 'transparent',
+                                color: 'var(--wf-text)',
+                                font: 'inherit',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <span className="wf-row">
+                                <CopyIcon />
+                                <strong>Review forum handoff</strong>
+                              </span>
+                              <span style={{ display: 'inline-flex', transform: handoffOpen ? 'rotate(180deg)' : undefined, transition: 'transform 150ms ease' }}>
+                                <ExpandMoreIcon size={18} />
+                              </span>
+                            </button>
+                            {handoffOpen && (
+                              <div id="forum-handoff-content" className="wf-stack-sm" style={{ padding: 14, borderTop: '1px solid var(--wf-border)' }}>
+                                <BannerAlert severity="info" variant="outlined">
+                                  This only copies a BBCode draft. Review it here, then paste and post it to the forum yourself.
+                                </BannerAlert>
+                                {dirty && (
+                                  <BannerAlert severity="warning">
+                                    Save your changes before copying so the handoff matches this case.
+                                  </BannerAlert>
+                                )}
+                                <NativeTextField
+                                  aria-label="Forum BBCode preview"
+                                  value={bbcodePreview}
+                                  onChange={() => {}}
+                                  multiline
+                                  minRows={7}
+                                  readOnly
+                                  monospace
+                                />
+                                <div className="wf-row">
+                                  <button
+                                    type="button"
+                                    className="wf-btn wf-btn-outlined wf-btn-sm"
+                                    disabled={dirty}
+                                    onClick={() => void copyForumHandoff()}
+                                  >
+                                    <CopyIcon />
+                                    Copy reviewed BBCode
+                                  </button>
+                                  <span style={{ fontSize: 12, color: copyState === 'failed' ? 'var(--wf-error)' : 'var(--wf-muted)' }} aria-live="polite">
+                                    {copyState === 'copied' && 'Copied. Nothing was posted automatically.'}
+                                    {copyState === 'failed' && 'Clipboard access failed. Select the preview and copy it manually.'}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         )}
 
-                        <Divider />
-                        <Stack
-                          direction={{ xs: 'column-reverse', sm: 'row' }}
-                          spacing={1}
-                          sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' } }}
-                        >
-                          <Box>
+                        <hr style={{ margin: 0, border: 'none', borderTop: '1px solid var(--wf-border)' }} />
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', alignItems: 'center' }}>
+                          <div>
                             {editor.id && (
-                              <Button
-                                color="error"
-                                startIcon={<DeleteIcon />}
+                              <button
+                                type="button"
+                                className="wf-btn wf-btn-error"
                                 onClick={() => setDeleteConfirmOpen(true)}
                                 disabled={busy || conflict}
                               >
+                                <DeleteIcon />
                                 Delete case
-                              </Button>
+                              </button>
                             )}
-                          </Box>
-                          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                          </div>
+                          <div className="wf-row">
                             {editor.id && editor.status !== 'archived' && (
-                              <Button
-                                variant="outlined"
-                                startIcon={<ArchiveOutlinedIcon />}
+                              <button
+                                type="button"
+                                className="wf-btn wf-btn-outlined"
                                 onClick={() => void persistCase('archived')}
                                 disabled={busy || conflict}
                               >
+                                <ArchiveIcon />
                                 Archive case
-                              </Button>
+                              </button>
                             )}
-                            <Button
+                            <button
                               type="submit"
-                              variant="contained"
+                              className="wf-btn wf-btn-contained"
                               aria-busy={busy}
-                              startIcon={busy ? <CircularProgress size={16} color="inherit" aria-hidden /> : <SaveIcon />}
                               disabled={busy || conflict || !editor.title.trim() || !editor.description.trim()}
                             >
+                              {busy ? <Spinner size={16} aria-hidden /> : <SaveIcon />}
                               {editor.id ? 'Save changes' : 'Create case'}
-                            </Button>
-                          </Stack>
-                        </Stack>
-                      </Stack>
-                    </Box>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </form>
                   )}
-                </Box>
+                </div>
               )}
-            </Box>
-          </DialogContent>
+            </div>
+          </NativeDialogContent>
         )}
-      </Dialog>
+      </NativeDialog>
 
-      <Dialog
+      <NativeDialog
         open={deleteConfirmOpen}
         onClose={() => setDeleteConfirmOpen(false)}
         aria-labelledby="delete-support-case-title"
       >
-        <DialogTitle id="delete-support-case-title">Delete this support case?</DialogTitle>
-        <DialogContent>
-          <Typography variant="body2">
+        <NativeDialogTitle id="delete-support-case-title">Delete this support case?</NativeDialogTitle>
+        <NativeDialogContent>
+          <p style={{ margin: 0 }}>
             This removes the case record and its links. It does not delete the original AI conversation.
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDeleteConfirmOpen(false)}>Keep case</Button>
-          <Button color="error" variant="contained" onClick={() => void deleteCase()}>Delete case</Button>
-        </DialogActions>
-      </Dialog>
+          </p>
+        </NativeDialogContent>
+        <NativeDialogActions>
+          <button type="button" className="wf-btn" onClick={() => setDeleteConfirmOpen(false)}>Keep case</button>
+          <button type="button" className="wf-btn wf-btn-error" onClick={() => void deleteCase()}>Delete case</button>
+        </NativeDialogActions>
+      </NativeDialog>
 
-      <Dialog
+      <NativeDialog
         open={discardIntent !== null}
         onClose={() => setDiscardIntent(null)}
         aria-labelledby="discard-support-changes-title"
       >
-        <DialogTitle id="discard-support-changes-title">Discard unsaved changes?</DialogTitle>
-        <DialogContent>
-          <Typography variant="body2">Your latest edits to this case have not been saved.</Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDiscardIntent(null)}>Keep editing</Button>
-          <Button color="warning" variant="contained" onClick={() => discardIntent && applyDiscardIntent(discardIntent)}>
+        <NativeDialogTitle id="discard-support-changes-title">Discard unsaved changes?</NativeDialogTitle>
+        <NativeDialogContent>
+          <p style={{ margin: 0 }}>Your latest edits to this case have not been saved.</p>
+        </NativeDialogContent>
+        <NativeDialogActions>
+          <button type="button" className="wf-btn" onClick={() => setDiscardIntent(null)}>Keep editing</button>
+          <button type="button" className="wf-btn wf-btn-contained" onClick={() => discardIntent && applyDiscardIntent(discardIntent)}>
             Discard changes
-          </Button>
-        </DialogActions>
-      </Dialog>
+          </button>
+        </NativeDialogActions>
+      </NativeDialog>
     </>
   );
 };

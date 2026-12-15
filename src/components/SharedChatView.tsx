@@ -1,11 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import Alert from '@mui/material/Alert';
-import Avatar from '@mui/material/Avatar';
-import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
-import CircularProgress from '@mui/material/CircularProgress';
-import Typography from '@mui/material/Typography';
-import { useTheme } from '@mui/material/styles';
+import { BannerAlert, Spinner } from './StartupPrimitives';
 import type { Conversation } from '../types';
 import type { MessageView } from '../services/chatPanels';
 import { APIError, ChatAPI } from '../services/api';
@@ -28,7 +22,6 @@ export const SharedChatView: React.FC<SharedChatViewProps> = ({
   retainShareTokenInHistory,
 }) => {
   const MessageComponent = messageView ?? PendingMessage;
-  const theme = useTheme();
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [error, setError] = useState('');
@@ -56,8 +49,6 @@ export const SharedChatView: React.FC<SharedChatViewProps> = ({
   }, []);
 
   useEffect(() => {
-    // replaceState is synchronous, so even a legacy query bearer is gone
-    // before the same-origin API request can emit a Referer.
     retainShareTokenInHistory(token);
     const controller = new AbortController();
     void ChatAPI.getConversationShare(token, { signal: controller.signal })
@@ -98,32 +89,47 @@ export const SharedChatView: React.FC<SharedChatViewProps> = ({
   }, [retainShareTokenInHistory, token]);
 
   return (
-    <Box
-      component="main"
+    <main
       id="wf-chat-window"
       className="wf-chat-window"
-      sx={{ display: 'flex', flexDirection: 'column', bgcolor: theme.palette.background.paper }}
+      style={{ display: 'flex', flexDirection: 'column', background: 'var(--wf-surface)' }}
     >
-      <Box className="wf-chat-header" sx={{ minHeight: 62, px: { xs: 1.5, sm: 3 }, py: 1, borderBottom: '1px solid', borderColor: 'divider', display: 'flex', alignItems: 'center', gap: 1.25 }}>
-        <Avatar src={BOT_AVATAR} alt={ASSISTANT_NAME} sx={{ width: 36, height: 36, bgcolor: '#0a2c4d' }} />
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography component="h1" variant="h6" noWrap>{conversation?.title ?? 'Shared AI chat'}</Typography>
-          <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>
+      <div className="wf-chat-header">
+        <img
+          className="wf-header-avatar"
+          src={BOT_AVATAR}
+          alt={ASSISTANT_NAME}
+          width={36}
+          height={36}
+        />
+        <div className="wf-header-title-wrap">
+          <h1 className="wf-header-title">{conversation?.title ?? 'Shared AI chat'}</h1>
+          <div className="wf-header-subtitle">
             Read-only snapshot{expiresAt ? ` · expires ${new Date(expiresAt).toLocaleDateString()}` : ''}
-          </Typography>
-        </Box>
-        <Button component="a" href="/pages/ai/" size="small" variant="outlined">Open AI chat</Button>
-      </Box>
-      <Box className="chat-messages-container" role="region" aria-label="Shared chat messages" sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+          </div>
+        </div>
+        <a className="wf-btn wf-btn-outlined wf-btn-sm" href="/pages/ai/" style={{ textDecoration: 'none' }}>
+          Open AI chat
+        </a>
+      </div>
+      <div className="chat-messages-container" role="region" aria-label="Shared chat messages" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         {!conversation && !error && (
-          <Box role="status" sx={{ minHeight: 220, display: 'grid', placeItems: 'center' }}>
-            <Box sx={{ textAlign: 'center' }}><CircularProgress size={24} aria-hidden /><Typography sx={{ mt: 1, color: 'text.secondary' }}>Loading shared chat…</Typography></Box>
-          </Box>
+          <div role="status" style={{ minHeight: 220, display: 'grid', placeItems: 'center' }}>
+            <div style={{ textAlign: 'center', color: 'var(--wf-muted)' }}>
+              <Spinner size={24} aria-hidden />
+              <p style={{ margin: '8px 0 0' }}>Loading shared chat…</p>
+            </div>
+          </div>
         )}
         {error && (
-          <Alert severity="warning" sx={{ m: 2 }} action={<Button color="inherit" size="small" onClick={() => window.location.reload()}>Retry</Button>}>
-            {error}
-          </Alert>
+          <div style={{ margin: 16 }}>
+            <BannerAlert
+              severity="warning"
+              action={<button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={() => window.location.reload()}>Retry</button>}
+            >
+              {error}
+            </BannerAlert>
+          </div>
         )}
         {conversation?.messages.map(message => (
           <React.Fragment key={message.id}>
@@ -140,7 +146,7 @@ export const SharedChatView: React.FC<SharedChatViewProps> = ({
             />
           </React.Fragment>
         ))}
-      </Box>
-    </Box>
+      </div>
+    </main>
   );
 };

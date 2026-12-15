@@ -355,7 +355,11 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
   // A breakpoint change can unmount the menu anchor or an open drawer.
   useLayoutEffect(() => {
     if (!mobileLayout && open) onClose();
-    if (menuState && !menuState.anchor.isConnected) setMenuState(null);
+    if (menuState && !menuState.anchor.isConnected) {
+      queueMicrotask(() => {
+        setMenuState(current => (current && !current.anchor.isConnected ? null : current));
+      });
+    }
   }, [mobileLayout, menuState, onClose, open]);
 
   const normalizedQuery = normalizeSearchText(query).toLocaleLowerCase();
@@ -484,7 +488,6 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
   useEffect(() => {
     if (!normalizedQuery || historyLoading) {
       searchSessionReportedRef.current = false;
-      setSearchAnnouncement('');
       return;
     }
 
@@ -760,7 +763,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
             aria-atomic="true"
             className="wf-sr-only"
           >
-            {searchAnnouncement}
+            {normalizedQuery && !historyLoading ? searchAnnouncement : ''}
           </div>
         </div>
       )}

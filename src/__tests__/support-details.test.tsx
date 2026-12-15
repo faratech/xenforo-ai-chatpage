@@ -1,14 +1,12 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { SupportResponseDetails } from '../components/SupportResponseDetails';
 import type { ChatResponseDetails, SupportCard } from '../services/supportContracts';
 
-const theme = createTheme();
 const card: SupportCard = { id: 'step_1', check: 'Check your Windows build', explanation: 'Read the version first.', expected_result: 'A build number', evidence_ids: ['ev_1'], command: 'winver' };
 const show = (details: ChatResponseDetails, props: Partial<React.ComponentProps<typeof SupportResponseDetails>> = {}) => render(
-  <ThemeProvider theme={theme}><SupportResponseDetails details={details} {...props} /></ThemeProvider>,
+  <><SupportResponseDetails details={details} {...props} /></>,
 );
 beforeAll(() => Object.defineProperty(window, 'matchMedia', { configurable: true, value: vi.fn().mockImplementation((query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })) }));
 afterEach(() => cleanup());
@@ -61,7 +59,7 @@ describe('support response details', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save result to case' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Case revision conflict');
     expect(screen.getByLabelText('What happened?')).toHaveValue('My unsaved observation');
-    rerender(<ThemeProvider theme={theme}><SupportResponseDetails details={{ cards: [card] }} onOutcome={onOutcome} disabled /></ThemeProvider>);
+    rerender(<><SupportResponseDetails details={{ cards: [card] }} onOutcome={onOutcome} disabled /></>);
     expect(screen.getByRole('button', { name: 'Save result to case' })).toBeDisabled();
   });
 });

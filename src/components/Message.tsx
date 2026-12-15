@@ -14,16 +14,8 @@ import {
 import { ASSISTANT_NAME } from '../config/brand';
 import { loadLazyModule } from '../services/lazyImport';
 const SupportResponseDetails = lazy(() => loadLazyModule(async () => {
-  const [module, { MuiThemeBridge }] = await Promise.all([
-    import('./SupportResponseDetails'),
-    import('./MuiThemeBridge'),
-  ]);
-  const Wrapped = (props: React.ComponentProps<typeof module.SupportResponseDetails>) => (
-    <MuiThemeBridge>
-      <module.SupportResponseDetails {...props} />
-    </MuiThemeBridge>
-  );
-  return { default: Wrapped };
+  const module = await import('./SupportResponseDetails');
+  return { default: module.SupportResponseDetails };
 }));
 const MessageOverlays = lazy(() => loadLazyModule(async () => {
   const module = await import('./MessageOverlays');

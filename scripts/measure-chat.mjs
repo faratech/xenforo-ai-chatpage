@@ -151,7 +151,7 @@ async function firstAction(page, cdp, url, report, action) {
   if (action === 'attach') {
     // A locator waiting for a deferred control can back off by 500 ms.
     // Detect readiness every frame before asking Playwright to click.
-    await page.waitForFunction(() => globalThis.document.querySelector('label[aria-label="Attach screenshots or files"]')?.offsetWidth);
+    await page.waitForFunction(() => globalThis.document.querySelector('[aria-label="Attach screenshots or files"]')?.offsetWidth);
     const [chooser] = await Promise.all([
       page.waitForEvent('filechooser'),
       page.getByRole('button', { name: 'Attach screenshots or files' }).click(),

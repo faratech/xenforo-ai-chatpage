@@ -1,5 +1,4 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import Box from '@mui/material/Box';
 
 /**
  * The forum's breadcrumb AdSense unit, relocated into the chat shell.
@@ -177,13 +176,12 @@ export const AdSlot = memo<{ isGuest: boolean }>(({ isGuest }) => {
     // any whose unit does not fill, which extra.less then collapses. Reusing it
     // means an unfilled slot costs the conversation nothing instead of leaving
     // a dead band above the composer.
-    <Box
-      component="div"
+    <div
       ref={wrapperRef}
       className="adsense-wrapper wf-chat-ad"
       id="wf-ad-chat"
       aria-label="Advertisement"
-      sx={{ flexShrink: 0 }}
+      style={{ flexShrink: 0 }}
     >
       <ins
         className="adsbygoogle"
@@ -195,7 +193,7 @@ export const AdSlot = memo<{ isGuest: boolean }>(({ isGuest }) => {
         data-ad-format="horizontal"
         data-full-width-responsive="false"
       />
-    </Box>
+    </div>
   );
 });
 

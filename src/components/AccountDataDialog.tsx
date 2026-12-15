@@ -1,25 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import Alert from '@mui/material/Alert';
-import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
-import CircularProgress from '@mui/material/CircularProgress';
-import Dialog from '@mui/material/Dialog';
-import DialogActions from '@mui/material/DialogActions';
-import DialogContent from '@mui/material/DialogContent';
-import DialogTitle from '@mui/material/DialogTitle';
-import Divider from '@mui/material/Divider';
-import IconButton from '@mui/material/IconButton';
-import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import { Tooltip } from './Tooltip';
-import Typography from '@mui/material/Typography';
-import useMediaQuery from '@mui/material/useMediaQuery';
-import { useTheme } from '@mui/material/styles';
-import CloseIcon from '@mui/icons-material/Close';
-import DeleteSweepOutlinedIcon from '@mui/icons-material/DeleteSweepOutlined';
-import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
-import ManageAccountsOutlinedIcon from '@mui/icons-material/ManageAccountsOutlined';
-import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
+import { BannerAlert, Spinner, useCompactLayout } from './StartupPrimitives';
+import {
+  NativeDialog,
+  NativeDialogActions,
+  NativeDialogContent,
+  NativeDialogTitle,
+  NativeTextField,
+} from './NativeDialog';
 import { APIError, ChatAPI } from '../services/api';
 import type { DeleteAllSavedChatDataResponse } from '../services/api';
 import {
@@ -34,19 +22,10 @@ export interface AccountDataDialogProps {
   open: boolean;
   onClose: () => void;
   signedIn: boolean;
-  /** Quiesces background cloud work before the irreversible server request. */
   onDeleteAllStarting?: () => void | Promise<void>;
-  /**
-   * Root integration clears account-scoped browser data here. This callback is
-   * invoked only after deleteAllSavedChatData has returned success.
-   */
   onDeleteAllSucceeded: (
     result: DeleteAllSavedChatDataResponse,
   ) => void | Promise<void>;
-  /**
-   * Lets the root resume background work only when the server request failed
-   * or both the server deletion and browser reset completed successfully.
-   */
   onDeleteAllFinished?: (
     result: { serverDeleted: boolean; localResetSucceeded: boolean },
   ) => void | Promise<void>;
@@ -58,7 +37,12 @@ const errorText = (error: unknown, fallback: string): string => {
   return fallback;
 };
 
-/** Explicit export/delete controls for the signed-in member's saved chat data. */
+const svg = { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': true as const, focusable: 'false' as const, style: { flexShrink: 0 } };
+const AccountIcon = () => <svg {...svg} style={{ flexShrink: 0, color: 'var(--wf-primary)' }}><path d="M10 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0-6c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2zm-6 12v-.99c.02-.22.63-1.51 4.24-1.87.37-.04.74-.06 1.12-.07-.12-.33-.19-.68-.21-1.05C5.21 14.12 2 15.65 2 17v3h8.34c-.16-.31-.28-.64-.35-1H4z" /></svg>;
+const DownloadIcon = () => <svg {...svg}><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" /></svg>;
+const DeleteSweepIcon = () => <svg {...svg}><path d="M15 16h4v2h-4zm0-8h7v2h-7zm0 4h6v2h-6zM3 18c0 1.1.9 2 2 2h6c1.1 0 2-.9 2-2V8H3v10zM14 5h-3l-1-1H6L5 5H2v2h12z" /></svg>;
+const CloseIcon = () => <svg {...svg}><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>;
+
 export const AccountDataDialog = ({
   open,
   onClose,
@@ -68,8 +52,7 @@ export const AccountDataDialog = ({
   onDeleteAllFinished,
   onExportDownloaded,
 }: AccountDataDialogProps) => {
-  const theme = useTheme();
-  const mobile = useMediaQuery(theme.breakpoints.down('sm'));
+  const mobile = useCompactLayout();
   const operationControllerRef = useRef<AbortController | null>(null);
   const [operation, setOperation] = useState<'export' | 'delete' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -147,8 +130,6 @@ export const AccountDataDialog = ({
       if (controller.signal.aborted) return;
       serverDeleted = true;
 
-      // This flag separates a failed browser cleanup callback from an API
-      // failure: the irreversible server operation has already succeeded.
       setServerDeletionComplete(true);
       try {
         await onDeleteAllSucceeded(response);
@@ -166,9 +147,9 @@ export const AccountDataDialog = ({
       setSuccess(response.attachment_files_deferred > 0
         ? `Saved chat data was deleted. ${response.attachment_files_deferred} attachment ${response.attachment_files_deferred === 1 ? 'file is' : 'files are'} queued for secure cleanup.`
         : 'Saved chat data was deleted from the server and this browser.');
-    } catch (deleteError) {
+    } catch (deleteErr) {
       if (!controller.signal.aborted) {
-        setDeleteError(errorText(deleteError, 'Saved chat data could not be deleted. Nothing was cleared from this browser.'));
+        setDeleteError(errorText(deleteErr, 'Saved chat data could not be deleted. Nothing was cleared from this browser.'));
       }
     } finally {
       try {
@@ -188,8 +169,6 @@ export const AccountDataDialog = ({
     if (operation) return;
     setDeleteConfirmOpen(false);
     setConfirmation('');
-    // A partial delete (server gone, local cleanup failed) must stay visible
-    // in the main dialog; only clear it when a new operation starts.
     if (!serverDeletionComplete) {
       setDeleteError(null);
       setServerDeletionComplete(false);
@@ -203,7 +182,7 @@ export const AccountDataDialog = ({
 
   return (
     <>
-      <Dialog
+      <NativeDialog
         open={open}
         onClose={requestClose}
         fullScreen={mobile}
@@ -211,129 +190,104 @@ export const AccountDataDialog = ({
         maxWidth="sm"
         aria-labelledby="account-data-title"
       >
-        <DialogTitle id="account-data-title" sx={{ pr: 7 }}>
-          <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
-            <ManageAccountsOutlinedIcon color="primary" />
-            <Box>
-              <Typography component="span" variant="h6">Your AI chat data</Typography>
-              <Typography variant="body2" color="text.secondary">
+        <NativeDialogTitle id="account-data-title" style={{ position: 'relative', paddingRight: 52 }}>
+          <div className="wf-row" style={{ alignItems: 'center', gap: 10 }}>
+            <AccountIcon />
+            <div>
+              <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>Your AI chat data</div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 400, color: 'var(--wf-muted)' }}>
                 Export or remove saved product data
-              </Typography>
-            </Box>
-          </Stack>
+              </div>
+            </div>
+          </div>
           <Tooltip title="Close">
             <span>
-              <IconButton
+              <button
+                type="button"
+                className="wf-icon-btn"
                 aria-label="Close account data"
                 onClick={requestClose}
                 disabled={operation !== null}
-                sx={{ position: 'absolute', right: 12, top: 12 }}
+                style={{ position: 'absolute', right: 12, top: 12 }}
               >
                 <CloseIcon />
-              </IconButton>
+              </button>
             </span>
           </Tooltip>
-        </DialogTitle>
+        </NativeDialogTitle>
 
-        <DialogContent dividers sx={{ px: { xs: 2, sm: 3 } }}>
+        <NativeDialogContent dividers>
           {!signedIn ? (
-            <Alert severity="info">Sign in to export or delete your saved AI chat data.</Alert>
+            <BannerAlert severity="info">Sign in to export or delete your saved AI chat data.</BannerAlert>
           ) : (
-            <Stack spacing={2.25}>
-              {error && <Alert severity="error" role="alert">{error}</Alert>}
-              {success && <Alert severity="success" role="status">{success}</Alert>}
+            <div className="wf-stack" style={{ gap: 16 }}>
+              {error && <BannerAlert severity="error" role="alert">{error}</BannerAlert>}
+              {success && <BannerAlert severity="success" role="status">{success}</BannerAlert>}
               {deleteError && !deleteConfirmOpen && (
-                <Alert severity={serverDeletionComplete ? 'warning' : 'error'} role="alert">{deleteError}</Alert>
+                <BannerAlert severity={serverDeletionComplete ? 'warning' : 'error'} role="alert">{deleteError}</BannerAlert>
               )}
 
-              <Box
-                component="section"
-                aria-labelledby="account-export-heading"
-                sx={{
-                  border: '1px solid',
-                  borderColor: 'divider',
-                  borderRadius: 2,
-                  p: { xs: 1.75, sm: 2.25 },
-                }}
-              >
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ justifyContent: 'space-between' }}>
-                  <Box sx={{ maxWidth: 430 }}>
-                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                      <DownloadOutlinedIcon color="primary" />
-                      <Typography component="h3" id="account-export-heading" variant="subtitle1" sx={{ fontWeight: 700 }}>
+              <section aria-labelledby="account-export-heading" className="wf-card">
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ maxWidth: 420, flex: '1 1 240px' }}>
+                    <div className="wf-row" style={{ color: 'var(--wf-primary)' }}>
+                      <DownloadIcon />
+                      <h3 id="account-export-heading" style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: 'var(--wf-text)' }}>
                         Download a copy
-                      </Typography>
-                    </Stack>
-                    <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                      </h3>
+                    </div>
+                    <p style={{ margin: '8px 0 0', fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
                       Download JSON containing saved conversations, feedback, attachment metadata, share records, and support cases.
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary" sx={{ mt: 0.75, display: 'block' }}>
+                    </p>
+                    <p style={{ margin: '6px 0 0', fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
                       Uploaded file contents and provider conversation mappings are not embedded in this export.
-                    </Typography>
-                  </Box>
-                  <Button
-                    variant="outlined"
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="wf-btn wf-btn-outlined"
                     aria-busy={operation === 'export'}
-                    startIcon={operation === 'export'
-                      ? <CircularProgress size={16} aria-hidden />
-                      : <DownloadOutlinedIcon />}
                     onClick={() => { void exportData(); }}
                     disabled={operation !== null}
-                    sx={{ alignSelf: { xs: 'stretch', sm: 'center' }, whiteSpace: 'nowrap' }}
+                    style={{ whiteSpace: 'nowrap' }}
                   >
+                    {operation === 'export' ? <Spinner size={16} aria-hidden /> : <DownloadIcon />}
                     Download JSON
-                  </Button>
-                </Stack>
-              </Box>
+                  </button>
+                </div>
+              </section>
 
-              <Alert severity="warning" icon={<WarningAmberRoundedIcon />}>
-                <Typography component="p" variant="subtitle2">Provider mappings have a separate lifecycle</Typography>
-                <Typography variant="body2">
-                  Provider conversation mappings are not deleted by this action. They follow a separate 30-day cleanup process.
-                </Typography>
-              </Alert>
+              <BannerAlert severity="warning">
+                <div style={{ fontWeight: 700, marginBottom: 2 }}>Provider mappings have a separate lifecycle</div>
+                <div>Provider conversation mappings are not deleted by this action. They follow a separate 30-day cleanup process.</div>
+              </BannerAlert>
 
-              <Box
-                component="section"
+              <section
                 aria-labelledby="account-delete-heading"
-                sx={{
-                  position: 'relative',
-                  overflow: 'hidden',
-                  border: '1px solid',
-                  borderColor: 'error.main',
-                  borderRadius: 2,
-                  p: { xs: 1.75, sm: 2.25 },
-                  '&::before': {
-                    content: '""',
-                    position: 'absolute',
-                    inset: '0 auto 0 0',
-                    width: 5,
-                    bgcolor: 'error.main',
-                  },
-                }}
+                className="wf-card"
+                style={{ borderColor: 'var(--wf-error)', borderLeftWidth: 4 }}
               >
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ justifyContent: 'space-between' }}>
-                  <Box sx={{ maxWidth: 430 }}>
-                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                      <DeleteSweepOutlinedIcon color="error" />
-                      <Typography component="h3" id="account-delete-heading" variant="subtitle1" sx={{ fontWeight: 700 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ maxWidth: 420, flex: '1 1 240px' }}>
+                    <div className="wf-row" style={{ color: 'var(--wf-error)' }}>
+                      <DeleteSweepIcon />
+                      <h3 id="account-delete-heading" style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: 'var(--wf-text)' }}>
                         Delete all saved chat data
-                      </Typography>
-                    </Stack>
-                    <Typography variant="body2" sx={{ mt: 1 }}>
+                      </h3>
+                    </div>
+                    <p style={{ margin: '8px 0 0', fontSize: '0.875rem' }}>
                       Permanently remove saved conversations, feedback, uploads, share snapshots, support cases, and chat-app telemetry from WindowsForum.
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary" sx={{ mt: 0.75, display: 'block' }}>
+                    </p>
+                    <p style={{ margin: '6px 0 0', fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
                       After the server confirms deletion, this app will ask the parent chat surface to clear this browser’s account-scoped chat data.
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary" sx={{ mt: 0.75, display: 'block' }}>
+                    </p>
+                    <p style={{ margin: '6px 0 0', fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
                       To stop stale devices restoring deleted chats, WindowsForum retains only owner-scoped, one-way conversation ID hashes for up to 365 days. They contain no raw conversation ID, title, or message text.
-                    </Typography>
-                  </Box>
-                  <Button
-                    color="error"
-                    variant="outlined"
-                    startIcon={<DeleteSweepOutlinedIcon />}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="wf-btn wf-btn-error"
                     onClick={() => {
                       setError(null);
                       setSuccess(null);
@@ -343,75 +297,72 @@ export const AccountDataDialog = ({
                       setDeleteConfirmOpen(true);
                     }}
                     disabled={operation !== null}
-                    sx={{ alignSelf: { xs: 'stretch', sm: 'center' }, whiteSpace: 'nowrap' }}
+                    style={{ whiteSpace: 'nowrap' }}
                   >
+                    <DeleteSweepIcon />
                     Delete all data
-                  </Button>
-                </Stack>
-              </Box>
-            </Stack>
+                  </button>
+                </div>
+              </section>
+            </div>
           )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={requestClose} disabled={operation !== null}>Done</Button>
-        </DialogActions>
-      </Dialog>
+        </NativeDialogContent>
+        <NativeDialogActions>
+          <button type="button" className="wf-btn" onClick={requestClose} disabled={operation !== null}>Done</button>
+        </NativeDialogActions>
+      </NativeDialog>
 
-      <Dialog
+      <NativeDialog
         open={deleteConfirmOpen}
         onClose={closeConfirmation}
         fullWidth
         maxWidth="xs"
         aria-labelledby="confirm-account-delete-title"
       >
-        <DialogTitle id="confirm-account-delete-title">Permanently delete saved chat data?</DialogTitle>
-        <DialogContent>
-          <Stack spacing={2} sx={{ pt: 0.5 }}>
-            <Alert severity="error" icon={<WarningAmberRoundedIcon />}>
+        <NativeDialogTitle id="confirm-account-delete-title">Permanently delete saved chat data?</NativeDialogTitle>
+        <NativeDialogContent>
+          <div className="wf-stack" style={{ gap: 14 }}>
+            <BannerAlert severity="error">
               This cannot be undone. Active share links will stop working, and saved chats and support cases will be removed.
-            </Alert>
-            {deleteError && <Alert severity="error" role="alert">{deleteError}</Alert>}
-            <Typography variant="body2">
-              Type <Box component="strong" sx={{ fontFamily: 'monospace' }}>{ACCOUNT_DELETE_CONFIRMATION_PHRASE}</Box> to confirm.
-            </Typography>
-            <TextField
+            </BannerAlert>
+            {deleteError && <BannerAlert severity="error" role="alert">{deleteError}</BannerAlert>}
+            <p style={{ margin: 0, fontSize: '0.875rem' }}>
+              Type <strong style={{ fontFamily: 'monospace' }}>{ACCOUNT_DELETE_CONFIRMATION_PHRASE}</strong> to confirm.
+            </p>
+            <NativeTextField
               autoFocus
-              fullWidth
               label="Confirmation phrase"
               value={confirmation}
               onChange={event => setConfirmation(event.target.value)}
               disabled={operation !== null || serverDeletionComplete}
-              autoComplete="off"
               error={confirmation.length > 0 && !confirmationMatches}
               helperText={confirmation.length > 0 && !confirmationMatches
                 ? 'The phrase must match exactly.'
                 : 'This check is case-sensitive.'}
             />
-            <Divider />
-            <Typography variant="caption" color="text.secondary">
+            <hr style={{ margin: 0, border: 'none', borderTop: '1px solid var(--wf-border)' }} />
+            <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
               Provider conversation mappings are not part of this deletion and remain subject to their separate 30-day cleanup process.
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
+            </p>
+            <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
               A one-way, owner-scoped deletion guard may remain for up to 365 days solely to prevent stale-device restoration; it contains no transcript content.
-            </Typography>
-          </Stack>
-        </DialogContent>
-        <DialogActions sx={{ px: 3, pb: 2.5 }}>
-          <Button onClick={closeConfirmation} disabled={operation !== null}>Cancel</Button>
-          <Button
-            color="error"
-            variant="contained"
+            </p>
+          </div>
+        </NativeDialogContent>
+        <NativeDialogActions>
+          <button type="button" className="wf-btn" onClick={closeConfirmation} disabled={operation !== null}>Cancel</button>
+          <button
+            type="button"
+            className="wf-btn wf-btn-error"
             aria-busy={operation === 'delete'}
-            startIcon={operation === 'delete'
-              ? <CircularProgress color="inherit" size={16} aria-hidden />
-              : <DeleteSweepOutlinedIcon />}
             onClick={() => { void deleteAllData(); }}
             disabled={!confirmationMatches || operation !== null || serverDeletionComplete}
           >
+            {operation === 'delete' ? <Spinner size={16} aria-hidden /> : <DeleteSweepIcon />}
             Delete saved data
-          </Button>
-        </DialogActions>
-      </Dialog>
+          </button>
+        </NativeDialogActions>
+      </NativeDialog>
     </>
   );
 };

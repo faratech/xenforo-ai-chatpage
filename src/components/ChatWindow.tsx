@@ -60,6 +60,7 @@ import {
   saveStore,
   storageKeys,
 } from '../services/storage';
+import { loadTurnstile } from '../services/turnstile';
 import { ENV } from '../config/env';
 import { ASSISTANT_NAME, BOT_AVATAR, GUEST_WELCOME, MEMBER_WELCOME } from '../config/brand';
 import { CHAT_CONTENT_MAX_WIDTH } from '../config/layout';
@@ -74,36 +75,23 @@ import { writeClipboardText } from './managementDialogHelpers';
 import { DEFAULT_CHAT_CAPABILITIES, normalizeCapabilities, normalizeResponseDetails, type ChatCapabilities, type ChatResponseDetails, type SupportCard, type SupportOutcome } from '../services/supportContracts';
 import type { SupportCase } from '../services/api';
 
-// Helper that wraps a lazy MUI surface in MuiThemeBridge so @mui/material
-// and @emotion stay completely off the cold startup path.
-function lazyMui<P extends object>(load: () => Promise<React.ComponentType<P>>) {
-  return React.lazy(() => loadLazyModule(async () => {
-    const [Component, { MuiThemeBridge }] = await Promise.all([load(), import('./MuiThemeBridge')]);
-    const Wrapped = (props: P) => (
-      <MuiThemeBridge>
-        <Component {...props} />
-      </MuiThemeBridge>
-    );
-    return { default: Wrapped };
-  }));
+function lazyComponent<P extends object>(load: () => Promise<React.ComponentType<P>>) {
+  return React.lazy(() => loadLazyModule(async () => ({ default: await load() })));
 }
 
 // Management surfaces are not part of the core chat path. Load each only
 // after its menu action so new product capabilities do not tax every session's
 // initial ChatWindow chunk.
-const SupportCasesDialog = lazyMui(async () => (await import('./SupportCasesDialog')).SupportCasesDialog);
-const GuidedSupportPanel = lazyMui(async () => (await import('./GuidedSupportPanel')).GuidedSupportPanel);
-const ShareLinksDialog = lazyMui(async () => (await import('./ShareLinksDialog')).ShareLinksDialog);
-const AccountDataDialog = lazyMui(async () => (await import('./AccountDataDialog')).AccountDataDialog);
-const PreferencesDialog = lazyMui(async () => (await import('./PreferencesDialog')).PreferencesDialog);
-const ExportConversationDialog = lazyMui(async () => (await import('./ExportConversationDialog')).ExportConversationDialog);
-const ExportConversationCollectionDialog = lazyMui(async () => (await import('./ExportConversationCollectionDialog')).ExportConversationCollectionDialog);
-const AttachmentTray = lazyMui(async () => (await import('./AttachmentTray')).AttachmentTray);
-const AdSlot = React.lazy(() => loadLazyModule(async () => {
-  const module = await import('./AdSlot');
-  return { default: module.AdSlot };
-}));
-const SharedChatView = lazyMui(async () => (await import('./SharedChatView')).SharedChatView);
+const SupportCasesDialog = lazyComponent(async () => (await import('./SupportCasesDialog')).SupportCasesDialog);
+const GuidedSupportPanel = lazyComponent(async () => (await import('./GuidedSupportPanel')).GuidedSupportPanel);
+const ShareLinksDialog = lazyComponent(async () => (await import('./ShareLinksDialog')).ShareLinksDialog);
+const AccountDataDialog = lazyComponent(async () => (await import('./AccountDataDialog')).AccountDataDialog);
+const PreferencesDialog = lazyComponent(async () => (await import('./PreferencesDialog')).PreferencesDialog);
+const ExportConversationDialog = lazyComponent(async () => (await import('./ExportConversationDialog')).ExportConversationDialog);
+const ExportConversationCollectionDialog = lazyComponent(async () => (await import('./ExportConversationCollectionDialog')).ExportConversationCollectionDialog);
+const AttachmentTray = lazyComponent(async () => (await import('./AttachmentTray')).AttachmentTray);
+const AdSlot = lazyComponent(async () => (await import('./AdSlot')).AdSlot);
+const SharedChatView = lazyComponent(async () => (await import('./SharedChatView')).SharedChatView);
 
 type SpeechModule = typeof import('../services/speech');
 let speechModuleCache: SpeechModule | null = null;
@@ -116,7 +104,6 @@ const stopAudioIfLoaded = (): void => { speechModuleCache?.AudioService.stop(); 
 const syncAudioMutedIfLoaded = (muted: boolean): void => { speechModuleCache?.AudioService.setMuted(muted); };
 
 const MAX_MESSAGE_BYTES = 4096;
-const TURNSTILE_LOAD_TIMEOUT_MS = 15_000;
 const PENDING_DELETION_RETRY_MS = 60_000;
 /** One retry for transient failures that consumed no output. */
 const RETRY_BACKOFF_MS = 400;
@@ -588,64 +575,6 @@ interface PendingCaptchaTurn {
   params: TurnParams;
   userMessageId: string;
 }
-
-type TurnstileApi = NonNullable<Window['turnstile']>;
-let turnstileLoader: Promise<TurnstileApi> | null = null;
-
-/**
- * Loads the Turnstile script with a hard deadline. A script element that
- * failed or timed out is removed so the next attempt injects a fresh one —
- * a wedged element would otherwise never fire load again.
- */
-const loadTurnstile = (): Promise<TurnstileApi> => {
-  if (window.turnstile) return Promise.resolve(window.turnstile);
-  if (turnstileLoader) return turnstileLoader;
-
-  const loader = new Promise<TurnstileApi>((resolve, reject) => {
-    let settled = false;
-    let script = document.querySelector<HTMLScriptElement>('script[data-wf-turnstile]');
-
-    const settle = (callback: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      callback();
-    };
-    const failAndRecreate = (message: string) => settle(() => {
-      script?.remove();
-      reject(new Error(message));
-    });
-    const finish = () => settle(() => {
-      if (window.turnstile) {
-        resolve(window.turnstile);
-      } else {
-        script?.remove();
-        reject(new Error('Turnstile loaded without exposing its API.'));
-      }
-    });
-    const timer = setTimeout(
-      () => failAndRecreate('Turnstile script timed out.'),
-      TURNSTILE_LOAD_TIMEOUT_MS,
-    );
-
-    if (!script) {
-      script = document.createElement('script');
-      script.dataset.wfTurnstile = 'true';
-      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-      script.async = true;
-      script.defer = true;
-      document.head.appendChild(script);
-    }
-    script.addEventListener('load', finish, { once: true });
-    script.addEventListener('error', () => failAndRecreate('Turnstile failed to load.'), { once: true });
-  }).catch((error: unknown) => {
-    turnstileLoader = null;
-    throw error;
-  });
-
-  turnstileLoader = loader;
-  return loader;
-};
 
 function useInitialChat(userId: string, welcomeMessage: string) {
   return useMemo(() => {
@@ -4936,18 +4865,15 @@ const ChatSession = ({
           grew ~65px — and every one of those shifts moved the reader.
           `keepMounted` so #turnstile-container exists for api.render(). */}
       {dialogs && (
-        <dialogs.MuiThemeBridge>
+        <>
           <dialogs.Dialog
             open={showCaptcha}
             onClose={cancelPendingCaptcha}
             keepMounted
             aria-labelledby="wf-captcha-title"
-            // Portalled inside the scoped wrapper, like the history drawer, so no
-            // chat DOM or styling reaches the surrounding XenForo page.
-            container={() => document.getElementById('wf-chat-window')}
           >
-            <dialogs.DialogTitle id="wf-captcha-title" sx={{ fontSize: 16 }}>Quick security check</dialogs.DialogTitle>
-            <dialogs.DialogContent sx={{ display: 'flex', justifyContent: 'center', pb: 3 }}>
+            <dialogs.DialogTitle id="wf-captcha-title" style={{ fontSize: 16 }}>Quick security check</dialogs.DialogTitle>
+            <dialogs.DialogContent style={{ display: 'flex', justifyContent: 'center', paddingBottom: 24 }}>
               <div id="turnstile-container" aria-label="Security check" />
             </dialogs.DialogContent>
           </dialogs.Dialog>
@@ -4958,22 +4884,20 @@ const ChatSession = ({
             aria-labelledby="wf-rename-chat-title"
             fullWidth
             maxWidth="xs"
-            container={() => document.getElementById('wf-chat-window')}
           >
             <dialogs.DialogTitle id="wf-rename-chat-title">Rename chat</dialogs.DialogTitle>
             <dialogs.DialogContent>
               <dialogs.TextField
                 autoFocus
-                fullWidth
                 label="Chat name"
                 value={renameTitle}
                 onChange={(event) => setRenameTitle(event.target.value.slice(0, 80))}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && renameTitle.trim()) confirmRenameConversation();
                 }}
-                slotProps={{ htmlInput: { maxLength: 80 } }}
+                maxLength={80}
                 helperText={`${renameTitle.length} / 80`}
-                sx={{ mt: 1 }}
+                style={{ marginTop: 4 }}
               />
             </dialogs.DialogContent>
             <dialogs.DialogActions>
@@ -4986,7 +4910,6 @@ const ChatSession = ({
             open={Boolean(deleteConversationId)}
             onClose={() => setDeleteConversationId(null)}
             aria-labelledby="wf-delete-chat-title"
-            container={() => document.getElementById('wf-chat-window')}
           >
             <dialogs.DialogTitle id="wf-delete-chat-title">Delete chat?</dialogs.DialogTitle>
             <dialogs.DialogContent>
@@ -5004,7 +4927,6 @@ const ChatSession = ({
             open={Boolean(clearConversationId)}
             onClose={() => setClearConversationId(null)}
             aria-labelledby="wf-clear-chat-title"
-            container={() => document.getElementById('wf-chat-window')}
           >
             <dialogs.DialogTitle id="wf-clear-chat-title">Clear messages?</dialogs.DialogTitle>
             <dialogs.DialogContent>
@@ -5022,7 +4944,6 @@ const ChatSession = ({
             open={bulkDeleteConversationIds.length > 0}
             onClose={() => setBulkDeleteConversationIds([])}
             aria-labelledby="wf-bulk-delete-chat-title"
-            container={() => document.getElementById('wf-chat-window')}
           >
             <dialogs.DialogTitle id="wf-bulk-delete-chat-title">Delete selected chats?</dialogs.DialogTitle>
             <dialogs.DialogContent>
@@ -5040,9 +4961,17 @@ const ChatSession = ({
             <dialogs.DialogTitle id="wf-fork-files-title">Choose evidence for the alternate approach</dialogs.DialogTitle>
             <dialogs.DialogContent>
               <p style={{ margin: '0 0 8px', fontSize: '0.875rem' }}>The original chat stays saved. Only the files you select will be copied to the new branch.</p>
-              {pendingFork?.attachments.map(attachment => <dialogs.FormControlLabel key={attachment.id} sx={{ display: 'flex' }}
-                control={<dialogs.Checkbox checked={selectedForkAttachments.includes(attachment.id)} disabled={isClearing} onChange={event => setSelectedForkAttachments(previous => event.target.checked ? [...previous, attachment.id] : previous.filter(id => id !== attachment.id))} />}
-                label={`${attachment.name} (${attachment.size.toLocaleString()} bytes)`} />)}
+              <div className="wf-stack-sm">
+                {pendingFork?.attachments.map(attachment => (
+                  <dialogs.Checkbox
+                    key={attachment.id}
+                    checked={selectedForkAttachments.includes(attachment.id)}
+                    disabled={isClearing}
+                    onChange={event => setSelectedForkAttachments(previous => event.target.checked ? [...previous, attachment.id] : previous.filter(id => id !== attachment.id))}
+                    label={`${attachment.name} (${attachment.size.toLocaleString()} bytes)`}
+                  />
+                ))}
+              </div>
               {selectedForkAttachments.length > capabilities.limits.max_attachments && <BannerAlert severity="warning">Choose at most {capabilities.limits.max_attachments} files.</BannerAlert>}
             </dialogs.DialogContent>
             <dialogs.DialogActions>
@@ -5050,7 +4979,7 @@ const ChatSession = ({
               <button type="button" className="wf-btn wf-btn-contained" disabled={isClearing || selectedForkAttachments.length > capabilities.limits.max_attachments} onClick={() => { if (pendingFork) void createPreservedFork(pendingFork, selectedForkAttachments); }}>Create alternate approach</button>
             </dialogs.DialogActions>
           </dialogs.Dialog>
-        </dialogs.MuiThemeBridge>
+        </>
       )}
 
       {!isGuest && shareLinksOpen && (

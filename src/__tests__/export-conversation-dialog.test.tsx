@@ -1,7 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
 import axe from 'axe-core';
 import type { Conversation } from '../types';
 
@@ -31,7 +30,6 @@ vi.mock('../components/managementDialogHelpers', () => ({
 
 import { ExportConversationDialog } from '../components/ExportConversationDialog';
 
-const theme = createTheme();
 const conversation: Conversation = {
   id: 'conv_export',
   title: 'Printer repair',
@@ -44,14 +42,14 @@ const conversation: Conversation = {
 };
 
 const renderDialog = (props: Partial<React.ComponentProps<typeof ExportConversationDialog>> = {}) => render(
-  <ThemeProvider theme={theme}>
+  <>
     <ExportConversationDialog
       open
       onClose={vi.fn()}
       conversation={conversation}
       {...props}
     />
-  </ThemeProvider>,
+  </>,
 );
 
 beforeEach(() => {

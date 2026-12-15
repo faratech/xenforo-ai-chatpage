@@ -1,7 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { StrictMode, createRef } from 'react';
 
 const apiMocks = vi.hoisted(() => ({
@@ -102,8 +101,7 @@ import { AdSlot } from '../components/AdSlot';
 import { InputArea } from '../components/InputArea';
 import { Message } from '../components/Message';
 
-const theme = createTheme();
-const renderThemed = (node: React.ReactNode) => render(<ThemeProvider theme={theme}>{node}</ThemeProvider>);
+const renderThemed = (node: React.ReactNode) => render(<>{node}</>);
 const scrollIntoViewMock = vi.fn();
 const elementScrollToMock = vi.fn();
 const windowScrollToMock = vi.fn();
@@ -1408,10 +1406,10 @@ describe('authenticated history, feedback, and sharing', () => {
       }),
       remove: vi.fn(), reset: vi.fn(),
     };
-    const app = (generation: number) => <ThemeProvider theme={theme}>
+    const app = (generation: number) => <>
       <ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42"
         identityVerificationGeneration={generation} />
-    </ThemeProvider>;
+    </>;
     const { rerender } = render(app(1));
     await screen.findByText('Cloud answer');
     apiMocks.sendMessage.mockRejectedValueOnce(new CaptchaRequiredError());
@@ -3710,9 +3708,9 @@ describe('composer and message integrity', () => {
     expect(onSend).not.toHaveBeenCalled();
 
     rerender(
-      <ThemeProvider theme={theme}>
+      <>
         <InputArea {...commonProps} input={'é'.repeat(251)} inputBytes={502} />
-      </ThemeProvider>
+      </>
     );
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
     expect(screen.getByText('Message is 2 bytes too long')).toBeInTheDocument();

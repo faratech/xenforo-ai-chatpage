@@ -1,7 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
 import axe from 'axe-core';
 
 const apiMocks = vi.hoisted(() => ({
@@ -27,7 +26,6 @@ import { APIError } from '../services/api';
 import type { ConversationShareListItem } from '../services/api';
 import { ShareLinksDialog } from '../components/ShareLinksDialog';
 
-const theme = createTheme();
 const writeText = vi.fn();
 let mobileViewport = false;
 const now = 1_787_000_000_000;
@@ -46,7 +44,7 @@ const share = (
 });
 
 const renderDialog = (props: Partial<React.ComponentProps<typeof ShareLinksDialog>> = {}) => render(
-  <ThemeProvider theme={theme}>
+  <>
     <ShareLinksDialog
       open
       onClose={vi.fn()}
@@ -56,7 +54,7 @@ const renderDialog = (props: Partial<React.ComponentProps<typeof ShareLinksDialo
       conversationRevision={4}
       {...props}
     />
-  </ThemeProvider>,
+  </>,
 );
 
 beforeAll(() => {

@@ -1,14 +1,12 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 const mocks = vi.hoisted(() => ({ listSupportCases: vi.fn(), getSupportCase: vi.fn(), upsertSupportCase: vi.fn(), updateSupportCaseProgress: vi.fn() }));
 vi.mock('../services/api', async importOriginal => ({ ...await importOriginal<typeof import('../services/api')>(), ChatAPI: mocks }));
 import { GuidedSupportPanel } from '../components/GuidedSupportPanel';
 import type { SupportCase } from '../services/api';
 
-const theme = createTheme();
 const saved: SupportCase = {
   id: 'case_1', title: 'Wi-Fi after sleep', description: 'Network drops after wake.', status: 'open',
   pc_profile: { os_name: 'Windows 11', build: '26100' }, conversation_ids: [], attachment_ids: [],
@@ -16,7 +14,7 @@ const saved: SupportCase = {
   progress: { confirmed_facts: ['Occurs after sleep'], recent_changes: 'Driver updated', attempts: [{ id: 'step_1', check: 'Restart adapter', outcome: 'no_change', observed_result: 'Still disconnected' }] },
 };
 const show = (props: Partial<React.ComponentProps<typeof GuidedSupportPanel>> = {}) => render(
-  <ThemeProvider theme={theme}><GuidedSupportPanel onSelect={vi.fn()} onUpdated={vi.fn()} onManage={vi.fn()} disabled={false} {...props} /></ThemeProvider>,
+  <><GuidedSupportPanel onSelect={vi.fn()} onUpdated={vi.fn()} onManage={vi.fn()} disabled={false} {...props} /></>,
 );
 beforeEach(() => {
   vi.resetAllMocks();
@@ -30,7 +28,7 @@ describe('optional guided support intake', () => {
     const { rerender } = show({ ...callbacks, activeCase: saved });
     fireEvent.click(screen.getByRole('button', { name: `Troubleshooting: ${saved.title}` }));
     fireEvent.change(screen.getByLabelText('Confirmed facts (one per line)'), { target: { value: 'My unsaved correction' } });
-    rerender(<ThemeProvider theme={theme}><GuidedSupportPanel {...callbacks} activeCase={{ ...saved, revision: 4, progress: { ...saved.progress!, confirmed_facts: ['Changed on another device'] } }} /></ThemeProvider>);
+    rerender(<><GuidedSupportPanel {...callbacks} activeCase={{ ...saved, revision: 4, progress: { ...saved.progress!, confirmed_facts: ['Changed on another device'] } }} /></>);
     expect(screen.getByLabelText('Confirmed facts (one per line)')).toHaveValue('My unsaved correction');
   });
   it('loads saved cases without creating one and cancels loading on unmount', async () => {

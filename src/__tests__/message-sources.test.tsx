@@ -1,7 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 const telemetryMocks = vi.hoisted(() => ({
   reportClientEvent: vi.fn(),
@@ -15,12 +14,11 @@ vi.mock('../services/telemetry', () => ({
 
 import { Message } from '../components/Message';
 
-const theme = createTheme();
 const renderMessage = (rawContent: string, annotations = [
   { type: 'url_citation' as const, url: 'https://example.com/docs', title: 'Duplicate source' },
   { type: 'file_citation' as const, filename: 'guide.pdf' },
 ]) => render(
-  <ThemeProvider theme={theme}>
+  <>
     <Message
       msg={{
         id: 'answer-1',
@@ -39,7 +37,7 @@ const renderMessage = (rawContent: string, annotations = [
       isLastMessage
       isStreaming={false}
     />
-  </ThemeProvider>,
+  </>,
 );
 
 afterEach(() => {

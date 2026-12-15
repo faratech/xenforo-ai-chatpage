@@ -1,7 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { useState } from 'react';
 
 const apiMocks = vi.hoisted(() => ({
@@ -24,7 +23,6 @@ import type { ChatAttachment } from '../services/api';
 import type { DiagnosticAttachmentCapability } from '../services/diagnosticFiles';
 import { readDiagnosticFile } from '../services/diagnosticFiles';
 
-const theme = createTheme();
 
 interface HarnessProps {
   initial?: ChatAttachment[];
@@ -52,7 +50,7 @@ const Harness = ({
   const [attachments, setAttachments] = useState(initial);
   const [draft, setDraft] = useState(initialDraft);
   return (
-    <ThemeProvider theme={theme}>
+    <>
       <div className={compact ? 'wf-composer-shell' : undefined}>
         <AttachmentTray
           compact={compact}
@@ -67,7 +65,7 @@ const Harness = ({
         />
         {compact && <textarea aria-label="Composer text" value={draft} onChange={event => setDraft(event.target.value)} />}
       </div>
-    </ThemeProvider>
+    </>
   );
 };
 

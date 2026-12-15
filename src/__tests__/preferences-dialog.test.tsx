@@ -1,7 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 const mocks = vi.hoisted(() => ({
   configure: vi.fn(),
@@ -46,7 +45,6 @@ vi.mock('../services/completionNotifications', () => ({
 
 import { PreferencesDialog } from '../components/PreferencesDialog';
 
-const theme = createTheme();
 
 afterEach(() => {
   cleanup();
@@ -56,9 +54,9 @@ afterEach(() => {
 describe('chat preferences dialog', () => {
   it('offers explicit installation and persists read-aloud choices', async () => {
     render(
-      <ThemeProvider theme={theme}>
+      <>
         <PreferencesDialog open onClose={vi.fn()} voiceEnabled />
-      </ThemeProvider>,
+      </>,
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Install WindowsForum AI' }));
@@ -73,9 +71,9 @@ describe('chat preferences dialog', () => {
 
   it('lists the keyboard commands implemented by the chat surface', () => {
     render(
-      <ThemeProvider theme={theme}>
+      <>
         <PreferencesDialog open onClose={vi.fn()} voiceEnabled={false} />
-      </ThemeProvider>,
+      </>,
     );
 
     expect(screen.getByRole('heading', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
@@ -96,9 +94,9 @@ describe('chat preferences dialog', () => {
   it('shows an error notice when the install prompt rejects', async () => {
     mocks.prompt.mockRejectedValueOnce(new Error('prompt already showing'));
     render(
-      <ThemeProvider theme={theme}>
+      <>
         <PreferencesDialog open onClose={vi.fn()} voiceEnabled />
-      </ThemeProvider>,
+      </>,
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Install WindowsForum AI' }));
@@ -109,9 +107,9 @@ describe('chat preferences dialog', () => {
   it('shows an error notice when notification permission request rejects', async () => {
     mocks.requestNotifications.mockRejectedValueOnce(new Error('permission failed'));
     render(
-      <ThemeProvider theme={theme}>
+      <>
         <PreferencesDialog open onClose={vi.fn()} voiceEnabled={false} />
-      </ThemeProvider>,
+      </>,
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Turn on notifications' }));
@@ -120,9 +118,9 @@ describe('chat preferences dialog', () => {
 
   it('requests notification permission only from the explicit settings action', async () => {
     render(
-      <ThemeProvider theme={theme}>
+      <>
         <PreferencesDialog open onClose={vi.fn()} voiceEnabled={false} />
-      </ThemeProvider>,
+      </>,
     );
 
     expect(mocks.requestNotifications).not.toHaveBeenCalled();
