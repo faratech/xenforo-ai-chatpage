@@ -684,6 +684,14 @@ describe('ChatWindow state ownership', () => {
     expect(await screen.findByText(/removed from this browser to stay within the history limit/)).toBeInTheDocument();
   });
 
+  it('keeps the read-aloud toggle in the composer', async () => {
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_voice" />);
+    const toggle = await screen.findByRole('button', { name: 'Enable read-aloud' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(toggle);
+    expect(await screen.findByRole('button', { name: 'Mute read-aloud' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('uses capability-led starters and records only the selected action id', async () => {
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_starters" />);
 

@@ -166,9 +166,6 @@ export interface ChatActionsMenuProps {
   canBranch: boolean;
   hasCloudRevision: boolean;
   guidedSupportEnabled: boolean;
-  isMuted: boolean;
-  voiceEnabled: boolean;
-  onToggleMute: () => void;
   onSupportPost: () => void;
   onRename: () => void;
   onBranch: () => void;
@@ -194,9 +191,6 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
   canBranch,
   hasCloudRevision,
   guidedSupportEnabled,
-  isMuted,
-  voiceEnabled,
-  onToggleMute,
   onSupportPost,
   onRename,
   onBranch,
@@ -216,7 +210,7 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
 
   useEffect(() => {
     if (!anchorEl) return;
-    const first = menuRef.current?.querySelector<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)');
+    const first = menuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)');
     first?.focus();
   }, [anchorEl]);
 
@@ -225,7 +219,7 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
 
   const handleMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)') ?? []);
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)') ?? []);
     if (!items.length) return;
     event.preventDefault();
     const activeIndex = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -278,12 +272,6 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
         <Icon name="chat" />Write a support post
       </button>
       <div className="wf-menu-divider" role="separator" />
-      {voiceEnabled && (
-        <button type="button" role="menuitemcheckbox" aria-checked={!isMuted} className="wf-msg-menu-item" onClick={onToggleMute}>
-          <Icon name="volume" />Read answers aloud
-          {!isMuted && <Icon name="check" size={16} style={{ marginLeft: 'auto' }} />}
-        </button>
-      )}
       <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading || !isOnline} onClick={onUsage}>
         <Icon name="usage" />Usage
       </button>

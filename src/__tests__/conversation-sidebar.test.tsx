@@ -523,3 +523,22 @@ describe('ConversationSidebar library organization', () => {
     expect(document.activeElement?.closest('.wf-history-mobile-drawer')).toBeNull();
   });
 });
+
+describe('ConversationSidebar branding', () => {
+  it('shows the logo only when no forum header sits above the chat', () => {
+    const standalone = render(<Harness />);
+    expect(screen.getByText('WindowsForum')).toBeInTheDocument();
+    standalone.unmount();
+
+    const header = document.createElement('header');
+    header.className = 'p-header';
+    document.body.append(header);
+    try {
+      render(<Harness />);
+      expect(screen.queryByText('WindowsForum')).not.toBeInTheDocument();
+      expect(screen.getByText('Chats')).toBeInTheDocument();
+    } finally {
+      header.remove();
+    }
+  });
+});

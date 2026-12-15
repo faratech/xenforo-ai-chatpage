@@ -212,6 +212,8 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
   const [libraryView, setLibraryView] = useState<LibraryView>('all');
   const [selectionMode, setSelectionMode] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // On /pages/ai the forum header already carries the logo.
+  const [underForumHeader] = useState(() => document.querySelector('.p-header') !== null);
   const [selectedConversationIds, setSelectedConversationIds] = useState<Set<string>>(() => new Set());
   const [activeResultIndex, setActiveResultIndex] = useState(-1);
   const [menuState, setMenuState] = useState<{
@@ -655,8 +657,12 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
       <div className={collapsed ? 'wf-sidebar-header is-collapsed' : 'wf-sidebar-header'}>
         {!collapsed && (
           <div className="wf-sidebar-brand">
-            <BrandMark />
-            <span className="wf-sidebar-title">WindowsForum</span>
+            {underForumHeader ? <span className="wf-sidebar-title">Chats</span> : (
+              <>
+                <BrandMark />
+                <span className="wf-sidebar-title">WindowsForum</span>
+              </>
+            )}
           </div>
         )}
         {mobile ? (

@@ -20,6 +20,7 @@ export const InputArea = memo<InputAreaProps>(({
   isLoading,
   isListening,
   isSpeechRecognitionSupported,
+  isMuted,
   voiceEnabled,
   isOffline = false,
   placeholder = 'Reply',
@@ -29,6 +30,7 @@ export const InputArea = memo<InputAreaProps>(({
   onStop,
   onStartListening,
   onStopListening,
+  onToggleMute,
   textFieldRef,
   attachmentControls,
 }) => {
@@ -83,6 +85,19 @@ export const InputArea = memo<InputAreaProps>(({
             {attachmentControls}
 
             <div className="wf-composer-actions">
+              {voiceEnabled && (
+                <Tooltip title={isMuted ? 'Read answers aloud' : 'Stop reading answers aloud'}>
+                  <button
+                    type="button"
+                    className="wf-icon-btn"
+                    onClick={onToggleMute}
+                    aria-label={isMuted ? 'Enable read-aloud' : 'Mute read-aloud'}
+                    aria-pressed={!isMuted}
+                  >
+                    <Icon name={isMuted ? 'volumeOff' : 'volume'} />
+                  </button>
+                </Tooltip>
+              )}
               {voiceEnabled && isSpeechRecognitionSupported && (
                 <Tooltip title={isListening ? 'Stop recording' : 'Voice input'}>
                   <button

@@ -27,8 +27,9 @@ diff does not say:
   inline copy stays in the document for print; shared snapshots keep the
   inline list because they have no panel host.
 - Pinned, archived and bulk actions moved behind the filter button beside
-  search. Read-aloud, support posts and guided troubleshooting moved into the
-  chat menu.
+  search. Support posts and guided troubleshooting moved into the chat menu.
+- The rail shows the logo only on the standalone page; on `/pages/ai` the forum
+  header right above it already does.
 - The `_page_node.313` boot shell was resized to match, so the first paint
   does not jump.
 

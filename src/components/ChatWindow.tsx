@@ -755,6 +755,7 @@ interface ComposerSectionProps {
   isLoading: boolean;
   isListening: boolean;
   isSpeechRecognitionSupported: boolean;
+  isMuted: boolean;
   voiceEnabled: boolean;
   isOffline: boolean;
   maxMessageBytes: number;
@@ -762,6 +763,7 @@ interface ComposerSectionProps {
   onStop: () => void;
   onStartListening: () => void;
   onStopListening: () => void;
+  onToggleMute: () => void;
   placeholder: string;
   textFieldRef: React.RefObject<HTMLDivElement | null>;
   attachmentControls?: React.ReactNode;
@@ -4605,9 +4607,6 @@ const ChatSession = ({
               canBranch={!(capabilities.features.branches && !lastUserMessageId)}
               hasCloudRevision={Boolean(currentConversation.cloudRevision)}
               guidedSupportEnabled={capabilities.features.guided_support}
-              isMuted={isMuted}
-              voiceEnabled={ENV.ENABLE_VOICE}
-              onToggleMute={toggleMute}
               onSupportPost={() => {
                 setChatMenuAnchor(null);
                 startDraft(isNewChat ? STARTER_ACTIONS[3].prompt : SUPPORT_POST_FROM_CHAT);
@@ -4864,6 +4863,8 @@ const ChatSession = ({
           isLoading={isLoading}
           isListening={isListening}
           isSpeechRecognitionSupported={isSpeechRecognitionSupported}
+          isMuted={isMuted}
+          onToggleMute={toggleMute}
           voiceEnabled={ENV.ENABLE_VOICE}
           isOffline={!isOnline}
           maxMessageBytes={MAX_MESSAGE_BYTES}
