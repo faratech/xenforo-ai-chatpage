@@ -625,6 +625,36 @@ async function trim(browser, count) {
   }
 }
 
+// Off-screen row windowing clips each message, so a menu can be in the
+// document, pass every role query and still be hidden behind the next one.
+async function messageMenus(browser, mobile) {
+  const { context, errors } = await prepare(browser, { conversations: histories(9), mobile });
+  try {
+    const page = await open(context, fixtureId(0));
+    const triggers = page.locator('[role=log]').getByRole('button', { name: 'Message actions' });
+    await triggers.last().waitFor();
+    const count = await triggers.count();
+    for (const index of [0, 1, 4, count - 1]) {
+      const trigger = triggers.nth(index);
+      await trigger.scrollIntoViewIfNeeded();
+      await trigger.click();
+      const menu = page.getByRole('menu', { name: 'Message actions' });
+      await menu.waitFor();
+      const covered = await menu.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        return [[4, 12], [box.width - 4, 12], [4, box.height - 12], [box.width - 4, box.height - 12]]
+          .filter(([x, y]) => !element.contains(globalThis.document.elementFromPoint(box.left + x, box.top + y)));
+      });
+      assert.deepEqual(covered, [], 'message menu ' + index + ' must not be covered or cut off');
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'detached' });
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
 async function pinnedOverflow(browser) {
   const rows = histories(5, 50);
   for (const row of Object.values(rows).slice(1)) row.pinnedAt = row.updatedAt;
@@ -751,6 +781,8 @@ try {
       await trim(browser, 49);
       await trim(browser, 50);
       await pinnedOverflow(browser);
+      await messageMenus(browser, false);
+      await messageMenus(browser, true);
       await challenge(browser);
       await restoreHistory(browser);
       console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus and history restore passed');

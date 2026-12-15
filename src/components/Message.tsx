@@ -99,6 +99,8 @@ type MessageComponentProps = MessageProps & {
 };
 
 const MAX_EDIT_BYTES = 4096;
+/** Three touch-sized rows plus padding: the tallest this menu gets. */
+const MENU_HEIGHT_ESTIMATE = 160;
 const editEncoder = new TextEncoder();
 
 // Only the individual action needs to disappear during a turn. Leave the
@@ -537,6 +539,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
   const sourceTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [highlightedSourceIndex, setHighlightedSourceIndex] = useState<number | null>(null);
   const [actionsMenuAnchor, setActionsMenuAnchor] = useState<HTMLElement | null>(null);
+  const [menuOpensUp, setMenuOpensUp] = useState(false);
   // React's use(context) subscribes only while the edit menu or support
   // controls need it. Copy-only triggers stay usable during an answer.
   const needsBusyState = (isUser && (!onCopyPermalink || actionsMenuAnchor !== null))
@@ -925,6 +928,13 @@ export const Message = memo<MessageComponentProps>(({ msg,
               aria-expanded={actionsMenuAnchor ? 'true' : undefined}
               onClick={(event) => {
                 const target = event.currentTarget;
+                // The transcript clips its content, so open upwards when the
+                // menu would run off its bottom edge and there is room above.
+                const trigger = target.getBoundingClientRect();
+                const pane = target.closest('.chat-messages-container')?.getBoundingClientRect();
+                setMenuOpensUp(Boolean(pane)
+                  && trigger.bottom + MENU_HEIGHT_ESTIMATE > pane!.bottom
+                  && trigger.top - MENU_HEIGHT_ESTIMATE > pane!.top);
                 setActionsMenuAnchor(current => current ? null : target);
               }}
             >
@@ -932,7 +942,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
             </button>
           </Tooltip>
           {actionsMenuAnchor && (
-            <div id={actionsMenuId} role="menu" aria-label="Message actions" className="wf-msg-menu">
+            <div id={actionsMenuId} role="menu" aria-label="Message actions" className={menuOpensUp ? 'wf-msg-menu is-above' : 'wf-msg-menu'}>
               {onCopyPermalink && (
                 <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={() => { void handleCopyPermalink(); }}>
                   <Icon name="link" />

@@ -1479,6 +1479,18 @@
   display: flex;
   flex-direction: column;
 }
+#react-chat-container .wf-msg-menu.is-above {
+  top: auto;
+  bottom: 100%;
+  margin: 0 0 4px;
+}
+/* content-visibility clips each row and makes it its own layer, so an open menu
+   was cut off and covered by the next message. Lift that one row out. */
+#react-chat-container .chat-messages-container [role='log'] article:has(.wf-msg-menu) {
+  content-visibility: visible;
+  position: relative;
+  z-index: 5;
+}
 #react-chat-container .wf-user-row .wf-msg-menu {
   left: auto;
   right: 0;
