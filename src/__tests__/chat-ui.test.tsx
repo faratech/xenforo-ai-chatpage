@@ -687,7 +687,7 @@ describe('ChatWindow state ownership', () => {
   it('uses capability-led starters and records only the selected action id', async () => {
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_starters" />);
 
-    const starter = await screen.findByRole('button', { name: /Troubleshoot a Windows problem/ });
+    const starter = await screen.findByRole('button', { name: 'Troubleshoot a problem' });
     fireEvent.click(starter);
 
     expect(screen.getByLabelText('Type your message')).toHaveValue(
@@ -2662,8 +2662,7 @@ describe('authenticated history, feedback, and sharing', () => {
 
     const answerArticle = screen.getByText('Answer with ids').closest('article');
     expect(answerArticle).not.toBeNull();
-    fireEvent.click(within(answerArticle as HTMLElement).getByRole('button', { name: 'Message actions' }));
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Not helpful' }));
+    fireEvent.click(within(answerArticle as HTMLElement).getByRole('button', { name: 'Not helpful' }));
     fireEvent.change(await screen.findByLabelText('Reason (optional)'), { target: { value: 'Missed the key step' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send feedback' }));
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Tooltip } from './Tooltip';
-import { AttachFileOutlinedIcon, BannerAlert } from './StartupPrimitives';
+import { BannerAlert } from './StartupPrimitives';
+import { Icon } from './icons';
 import { NativeChip } from './NativeDialog';
 import { APIError, ChatAPI } from '../services/api';
 import type { ChatAttachment } from '../services/api';
@@ -707,7 +708,7 @@ export const AttachmentTray = ({
                 style={{ color: 'var(--wf-muted)', padding: 6 }}
                 onClick={() => inputRef.current?.click()}
               >
-                <AttachFileOutlinedIcon size={18} />
+                <Icon name="paperclip" size={18} />
               </button>
               <input
                 ref={inputRef}
@@ -722,7 +723,7 @@ export const AttachmentTray = ({
           </Tooltip>
           <span
             id={`${inputId}-guidance`}
-            className="wf-attach-guidance"
+            className="wf-sr-only"
             style={attachments.length ? { display: 'none' } : undefined}
           >
             Add a screenshot, log, or text file · {remaining} slots available
@@ -862,7 +863,7 @@ export const AttachmentTray = ({
           style={{ flexShrink: 0 }}
           onClick={() => inputRef.current?.click()}
         >
-          <AttachFileOutlinedIcon size={16} />
+          <Icon name="paperclip" size={16} />
           Add files
         </button>
         <input

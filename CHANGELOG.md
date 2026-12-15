@@ -12,6 +12,26 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## 2026-12-15 — quieter interface, theme switch and a sources panel
+
+The chat now reads as one calm page: flat light and dark themes, a single blue
+accent, answers as plain text and no bot avatar. Things worth knowing that the
+diff does not say:
+
+- **The theme button drives the forum's own style variation** when the chat is
+  embedded, so the header above it changes too and the choice is remembered by
+  XenForo. Only the standalone page keeps its own `wf_chat_color_mode`.
+- **The canned greeting is still message one** in every stored chat. It is
+  hidden visually, not removed, because history sync and context depend on it.
+- **Sources open in a side panel** rendered by the answer that owns them. An
+  inline copy stays in the document for print; shared snapshots keep the
+  inline list because they have no panel host.
+- Pinned, archived and bulk actions moved behind the filter button beside
+  search. Read-aloud, support posts and guided troubleshooting moved into the
+  chat menu.
+- The `_page_node.313` boot shell was resized to match, so the first paint
+  does not jump.
+
 ## 2026-08-01 (follow-up) — the last capture tool, and a tripwire
 
 `windows_screenshot` was kept on the chat page earlier today on the theory that

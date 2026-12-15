@@ -191,7 +191,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const composer = () => screen.getByPlaceholderText(/Ask about Windows/);
+const composer = () => screen.getByPlaceholderText(/Describe the problem|Reply/);
 
 /** Matches message-bubble paragraphs only; conversation titles repeat the text. */
 const messageParagraphs = (text: string) =>
@@ -206,7 +206,7 @@ const sendText = (text: string) => {
 const bootWithExchange = async (userId = '42') => {
   apiMocks.sendMessage.mockResolvedValueOnce({ text: 'First answer', annotations: [] });
   const utils = renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId={userId} />);
-  await screen.findByPlaceholderText(/Ask about Windows/);
+  await screen.findByPlaceholderText(/Describe the problem|Reply/);
   sendText('First question');
   await screen.findByText('First answer');
   // Plain text can arrive before the action controls finish downloading.
@@ -304,7 +304,7 @@ describe('transactional branch operations', () => {
       logged_in: true, tier: 'premium', used: 7, limit: 100, remaining: 93,
     });
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
-    await screen.findByPlaceholderText(/Ask about Windows/);
+    await screen.findByPlaceholderText(/Describe the problem|Reply/);
     const before = apiMocks.sendMessage.mock.calls.length;
 
     sendText('/usage');
@@ -321,7 +321,7 @@ describe('transactional branch operations', () => {
     // people who had a perfectly good quota.
     apiMocks.getUsage.mockRejectedValueOnce(new Error('badge fetch failed'));
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
-    await screen.findByPlaceholderText(/Ask about Windows/);
+    await screen.findByPlaceholderText(/Describe the problem|Reply/);
 
     apiMocks.getUsage.mockResolvedValueOnce({
       logged_in: true, tier: 'unlimited', used: 7, unlimited: true, tokens_today: 246196,
@@ -335,7 +335,7 @@ describe('transactional branch operations', () => {
 
   it('tells a guest there is no per-account quota instead of an error', async () => {
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_abc" />);
-    await screen.findByPlaceholderText(/Ask about Windows/);
+    await screen.findByPlaceholderText(/Describe the problem|Reply/);
 
     sendText('/usage');
 
@@ -507,7 +507,7 @@ describe('interrupted-turn resynchronization', () => {
       options.signal.addEventListener('abort', () => reject(new StreamCancelledError()), { once: true });
     }));
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
-    await screen.findByPlaceholderText(/Ask about Windows/);
+    await screen.findByPlaceholderText(/Describe the problem|Reply/);
     sendText('Open Notepad');
     fireEvent.click(await screen.findByLabelText('Stop generation'));
     await screen.findByText(/Generation stopped/);
@@ -522,7 +522,7 @@ describe('interrupted-turn resynchronization', () => {
   it('resynchronizes after a failure without text and retains its support reference', async () => {
     apiMocks.sendMessage.mockRejectedValue(new APIError('Lost connection', { code: 'network_error', retryable: true }));
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
-    await screen.findByPlaceholderText(/Ask about Windows/);
+    await screen.findByPlaceholderText(/Describe the problem|Reply/);
     sendText('Uncertain question');
     await screen.findByText(/Network error/, undefined, { timeout: 3000 });
     await waitFor(() => {
@@ -545,7 +545,7 @@ describe('interrupted-turn resynchronization', () => {
     }));
 
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
-    await screen.findByPlaceholderText(/Ask about Windows/);
+    await screen.findByPlaceholderText(/Describe the problem|Reply/);
     sendText('Interrupted question');
     await screen.findByText('Partial answer');
     fireEvent.click(screen.getByLabelText('Stop generation'));
@@ -719,7 +719,7 @@ describe('server deletion retries', () => {
 
     if (mobile) {
       fireEvent.click(await screen.findByRole('button', { name: 'Open chat history' }));
-      expect(document.getElementById('wf-chat-window')).toContainElement(await screen.findByText('Recent chats'));
+      expect(document.getElementById('wf-chat-window')).toContainElement(await screen.findByRole('dialog', { name: 'Chat history' }));
     }
     const history = await screen.findByRole('list', { name: 'Chat history' });
     fireEvent.click(within(history).getByRole('button', { name: /Actions for / }));

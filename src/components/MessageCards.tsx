@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import type { MessageProps } from '../types';
-import { ASSISTANT_NAME, BOT_AVATAR } from '../config/brand';
 
 const MESSAGE_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
   hour: 'numeric',
@@ -19,32 +18,18 @@ export function AssistantCard({ timestamp, editor, actions, children }: Assistan
   const time = timestamp ? MESSAGE_TIME_FORMATTER.format(timestamp) : '';
   return (
     <div className="wf-assistant-row">
-      <img
-        className="wf-assistant-avatar"
-        src={BOT_AVATAR}
-        alt={ASSISTANT_NAME}
-        width={36}
-        height={36}
-      />
-      <div className="wf-assistant-body">
-        <div className="wf-assistant-meta">
-          <span className="wf-assistant-name">{ASSISTANT_NAME}</span>
-          <span className="wf-ai-badge">AI</span>
-          {time && (
-            <time className="wf-msg-time" dateTime={new Date(timestamp).toISOString()}>
-              {time}
-            </time>
-          )}
+      {editor || (
+        <div className="wf-assistant-bubble">
+          {children}
         </div>
-
-        {editor ? (
-          editor
-        ) : (
-          <div className="wf-assistant-bubble">
-            {children}
-          </div>
-        )}
+      )}
+      <div className="wf-turn-footer">
         {actions}
+        {time && (
+          <time className="wf-msg-time" dateTime={new Date(timestamp).toISOString()}>
+            {time}
+          </time>
+        )}
       </div>
     </div>
   );
@@ -66,9 +51,9 @@ const formatAttachmentSize = (bytes: number): string => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
-type UserCardProps = Pick<MessageProps, 'msg' | 'userName' | 'userAvatar'> & Omit<AssistantCardProps, 'timestamp'>;
+type UserCardProps = Pick<MessageProps, 'msg'> & Omit<AssistantCardProps, 'timestamp'>;
 
-export function UserCard({ msg, userName, userAvatar, editor, actions, children }: UserCardProps) {
+export function UserCard({ msg, editor, actions, children }: UserCardProps) {
   const time = msg.timestamp ? MESSAGE_TIME_FORMATTER.format(msg.timestamp) : '';
   return (
     <div className="wf-user-row">
@@ -107,13 +92,6 @@ export function UserCard({ msg, userName, userAvatar, editor, actions, children 
           {actions}
         </div>
       </div>
-      <img
-        className="wf-user-avatar"
-        src={userAvatar || undefined}
-        alt={userName}
-        width={32}
-        height={32}
-      />
     </div>
   );
 }

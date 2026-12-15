@@ -6,19 +6,14 @@ import { ColorModeContext, type ColorMode } from './components/ColorModeContext'
 import { TooltipLayer } from './components/Tooltip';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { trackHostShellOffset } from './utils/hostShell';
-
-const resolveMode = (): ColorMode => {
-  const xenforoMode = document.documentElement.getAttribute('data-color-scheme');
-  if (xenforoMode === 'light' || xenforoMode === 'dark') return xenforoMode;
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-};
+import { resolveColorMode } from './utils/colorMode';
 
 const ThemedApp = (props: AppProps) => {
-  const [mode, setMode] = useState<ColorMode>(resolveMode);
+  const [mode, setMode] = useState<ColorMode>(resolveColorMode);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const refresh = () => setMode(resolveMode());
+    const refresh = () => setMode(resolveColorMode());
     const observer = new MutationObserver(refresh);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-color-scheme'] });
     media.addEventListener('change', refresh);

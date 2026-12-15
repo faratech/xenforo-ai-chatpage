@@ -1,42 +1,11 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Tooltip } from './Tooltip';
-import { AddIcon, MenuIcon, useCompactLayout } from './StartupPrimitives';
+import { useCompactLayout } from './StartupPrimitives';
+import { BrandMark, Icon } from './icons';
 import type { Conversation, ConversationSidebarProps } from '../types';
-import { ASSISTANT_NAME, BOT_AVATAR } from '../config/brand';
 
-const SidebarIcon = ({ path, size = 18, className, style, 'aria-label': ariaLabel }: {
-  path: string;
-  size?: number;
-  className?: string;
-  style?: React.CSSProperties;
-  'aria-label'?: string;
-}) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 24 24"
-    fill="currentColor"
-    aria-hidden="true"
-    aria-label={ariaLabel}
-    focusable="false"
-    className={className}
-    style={{ flexShrink: 0, ...style }}
-  >
-    <path d={path} />
-  </svg>
-);
 
-const CHAT_BUBBLE_PATH = 'M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2m0 14H6l-2 2V4h16z';
-const CLOSE_PATH = 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z';
-const DELETE_PATH = 'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z';
-const EDIT_PATH = 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34a.9959.9959 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z';
-const ARCHIVE_PATH = 'm20.54 5.23-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27M6.24 5h11.52l.81.97H5.44zM5 19V8h14v11zm8.45-9h-2.9v3H8l4 4 4-4h-2.55z';
-const DOWNLOAD_PATH = 'M18 15v3H6v-3H4v3c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2v-3zm-1-4-1.41-1.41L13 12.17V4h-2v8.17L8.41 9.59 7 11l5 5z';
-const MENU_OPEN_PATH = 'M3 18h13v-2H3zm0-5h10v-2H3zm0-7v2h13V6zm18 9.59L17.42 12 21 8.41 19.59 7l-5 5 5 5z';
-const MORE_HORIZ_PATH = 'M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2';
-const PIN_PATH = 'M14 4v5c0 1.12.37 2.16 1 3H9c.65-.86 1-1.9 1-3V4zm3-2H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3V4h1c.55 0 1-.45 1-1s-.45-1-1-1';
-const SEARCH_PATH = 'M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14';
 
 type DateGroup = 'Today' | 'Yesterday' | 'Previous 7 days' | 'Older';
 type LibraryView = 'all' | 'pinned' | 'archived';
@@ -217,6 +186,8 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
   onSearchResultOpened,
   conversations,
   currentConversationId,
+  accountName,
+  onOpenPreferences,
   onSelectConversation,
   onDeleteConversation,
   onNewConversation,
@@ -240,6 +211,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
   const [query, setQuery] = useState('');
   const [libraryView, setLibraryView] = useState<LibraryView>('all');
   const [selectionMode, setSelectionMode] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectedConversationIds, setSelectedConversationIds] = useState<Set<string>>(() => new Set());
   const [activeResultIndex, setActiveResultIndex] = useState(-1);
   const [menuState, setMenuState] = useState<{
@@ -683,21 +655,18 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
       <div className={collapsed ? 'wf-sidebar-header is-collapsed' : 'wf-sidebar-header'}>
         {!collapsed && (
           <div className="wf-sidebar-brand">
-            <img className="wf-sidebar-avatar" src={BOT_AVATAR} alt={ASSISTANT_NAME} width={30} height={30} />
-            <div style={{ minWidth: 0 }}>
-              <p className="wf-sidebar-title">{mobile ? 'Recent chats' : 'Ask the AI'}</p>
-              <p className="wf-sidebar-subtitle">{ASSISTANT_NAME}</p>
-            </div>
+            <BrandMark />
+            <span className="wf-sidebar-title">WindowsForum</span>
           </div>
         )}
         {mobile ? (
           <button type="button" className="wf-icon-btn" onClick={onClose} aria-label="Close chat history">
-            <SidebarIcon path={CLOSE_PATH} size={20} />
+            <Icon name="close" />
           </button>
         ) : (
           <Tooltip title={collapsed ? 'Expand chat history' : 'Collapse chat history'} placement="right">
             <button type="button" className="wf-icon-btn" onClick={onToggleDesktopCollapsed} aria-label={collapsed ? 'Expand chat history' : 'Collapse chat history'}>
-              {collapsed ? <MenuIcon size={20} /> : <SidebarIcon path={MENU_OPEN_PATH} size={20} />}
+              {collapsed ? <Icon name="sidebar" /> : <Icon name="sidebar" />}
             </button>
           </Tooltip>
         )}
@@ -712,17 +681,16 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
               aria-label="New chat"
               onClick={() => { onNewConversation(); if (mobile) onClose(); }}
             >
-              <AddIcon size={20} />
+              <Icon name="compose" />
             </button>
           </Tooltip>
         ) : (
           <button
             type="button"
-            className="wf-btn wf-btn-contained"
-            style={{ width: '100%' }}
+            className="wf-sidebar-action"
             onClick={() => { onNewConversation(); if (mobile) onClose(); }}
           >
-            <AddIcon size={18} />
+            <Icon name="compose" />
             New chat
           </button>
         )}
@@ -731,7 +699,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
       {!collapsed && (
         <div className="wf-sidebar-search-wrap">
           <div className="wf-sidebar-search-box">
-            <SidebarIcon path={SEARCH_PATH} size={18} style={{ color: 'var(--wf-muted)' }} />
+            <Icon name="search" />
             <input
               type="search"
               className="wf-sidebar-search-input"
@@ -748,9 +716,26 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
             />
             {query && (
               <button type="button" className="wf-icon-btn" onClick={() => clearSearch(mobile)} aria-label="Clear chat search">
-                <SidebarIcon path={CLOSE_PATH} size={16} />
+                <Icon name="close" size={16} />
               </button>
             )}
+            <Tooltip title="Pinned, archived and bulk actions">
+              <button
+                type="button"
+                className="wf-icon-btn"
+                aria-label="Filter and select chats"
+                aria-expanded={filtersOpen}
+                onClick={() => {
+                  if (filtersOpen) {
+                    changeLibraryView('all');
+                    exitSelectionMode();
+                  }
+                  setFiltersOpen(!filtersOpen);
+                }}
+              >
+                <Icon name="filter" size={16} />
+              </button>
+            </Tooltip>
           </div>
           {historyLoading && (
             <div role="status" style={{ marginTop: 6, fontSize: 12, color: 'var(--wf-muted)' }}>
@@ -769,7 +754,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
       )}
 
       {!collapsed && (
-        <div className="wf-sidebar-controls">
+        <div className={filtersOpen ? 'wf-sidebar-controls' : 'wf-sidebar-controls is-folded'}>
           <div className="wf-sidebar-controls-row">
             <div role="group" aria-label="Chat history view" className="wf-sidebar-tabs">
               {([
@@ -793,7 +778,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
               <button
                 ref={(element) => setSelectButtonRef(mobile, element)}
                 type="button"
-                className={selectionMode ? 'wf-btn wf-btn-contained wf-sidebar-select-btn' : 'wf-btn wf-sidebar-select-btn'}
+                className={selectionMode ? 'wf-sidebar-tab is-active' : 'wf-sidebar-tab'}
                 onClick={() => selectionMode ? exitSelectionMode() : setSelectionMode(true)}
               >
                 {selectionMode ? 'Done' : 'Select'}
@@ -863,7 +848,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
                       >
                         {isSelected ? '✓' : ''}
                       </span>
-                    ) : <SidebarIcon path={CHAT_BUBBLE_PATH} size={17} style={{ opacity: 0.85 }} />}
+                    ) : collapsed && <Icon name="chat" />}
                     {!collapsed && (
                       <div className="wf-sidebar-row-text">
                         <span className={isCurrent ? 'wf-sidebar-row-title is-current' : 'wf-sidebar-row-title'}>
@@ -884,7 +869,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
                       </div>
                     )}
                     {!collapsed && !selectionMode && conversation.pinnedAt && !conversation.archivedAt && (
-                      <SidebarIcon path={PIN_PATH} size={14} aria-label="Pinned" style={{ color: 'var(--wf-muted)' }} />
+                      <Icon name="pin" size={14} style={{ color: 'var(--wf-muted)' }} />
                     )}
                   </button>
                   {!collapsed && !selectionMode && (
@@ -900,7 +885,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
                         setMenuState({ anchor: event.currentTarget, conversation });
                       }}
                     >
-                      <SidebarIcon path={MORE_HORIZ_PATH} size={18} />
+                      <Icon name="more" size={18} />
                     </button>
                   )}
                 </div>
@@ -911,7 +896,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
         ))}
         {!groups.length && !collapsed && !historyLoading && (
           <li style={{ padding: '32px 12px', textAlign: 'center' }}>
-            <SidebarIcon path={SEARCH_PATH} size={22} style={{ color: 'var(--wf-muted)', opacity: 0.5, marginBottom: 6 }} />
+            <Icon name="search" size={22} style={{ color: 'var(--wf-muted)', opacity: 0.5, marginBottom: 6 }} />
             <div style={{ fontSize: 13, color: 'var(--wf-muted)' }}>
               {normalizedQuery
                 ? `No chats match “${query.trim()}”.`
@@ -937,7 +922,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
                   aria-label="Archive selected chats"
                   onClick={() => runBulkAction(onBulkArchive, selectedActiveIds, true)}
                 >
-                  <SidebarIcon path={ARCHIVE_PATH} size={18} />
+                  <Icon name="archive" size={18} />
                 </button>
               </span>
             </Tooltip>
@@ -952,7 +937,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
                   aria-label="Restore selected chats"
                   onClick={() => runBulkAction(onBulkRestore, selectedArchivedIds, true)}
                 >
-                  <SidebarIcon path={ARCHIVE_PATH} size={18} style={{ transform: 'rotate(180deg)' }} />
+                  <Icon name="archive" size={18} style={{ transform: 'rotate(180deg)' }} />
                 </button>
               </span>
             </Tooltip>
@@ -967,7 +952,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
                   aria-label="Export selected chats"
                   onClick={() => runBulkAction(onBulkExport, selectedIds)}
                 >
-                  <SidebarIcon path={DOWNLOAD_PATH} size={18} />
+                  <Icon name="download" size={18} />
                 </button>
               </span>
             </Tooltip>
@@ -983,7 +968,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
                   aria-label="Delete selected chats"
                   onClick={() => runBulkAction(onBulkDelete, selectedIds)}
                 >
-                  <SidebarIcon path={DELETE_PATH} size={18} />
+                  <Icon name="trash" size={18} />
                 </button>
               </span>
             </Tooltip>
@@ -991,10 +976,19 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
         </div>
       )}
 
-      <div className={collapsed ? 'wf-sidebar-footer is-collapsed' : 'wf-sidebar-footer'}>
-        <img src={BOT_AVATAR} alt="" width={20} height={20} style={{ borderRadius: '50%', backgroundColor: '#0a2c4d' }} />
-        {!collapsed && <span>Grounded in WindowsForum threads</span>}
-      </div>
+      {onOpenPreferences && (
+        <div className="wf-sidebar-footer">
+          <button
+            type="button"
+            className={collapsed ? 'wf-sidebar-action is-collapsed' : 'wf-sidebar-action'}
+            aria-label={collapsed ? 'Chat settings' : undefined}
+            onClick={() => { if (mobile) onClose(); onOpenPreferences(); }}
+          >
+            <Icon name="sliders" />
+            {!collapsed && <span>{accountName ? <>{accountName}<span className="wf-sr-only">, chat settings</span></> : 'Settings'}</span>}
+          </button>
+        </div>
+      )}
     </div>
   ) : null;
 
@@ -1071,7 +1065,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
             });
           }}
         >
-          <SidebarIcon path={PIN_PATH} size={18} />
+          <Icon name="pin" size={18} />
           <span>{menuState.conversation.pinnedAt ? 'Unpin' : 'Pin'}</span>
         </button>
       )}
@@ -1086,8 +1080,8 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
             });
           }}
         >
-          <SidebarIcon
-            path={ARCHIVE_PATH}
+          <Icon
+            name="archive"
             size={18}
             style={menuState.conversation.archivedAt ? { transform: 'rotate(180deg)' } : undefined}
           />
@@ -1103,7 +1097,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
             runConversationDialogAction(conversation => onRenameConversation(conversation.id));
           }}
         >
-          <SidebarIcon path={EDIT_PATH} size={18} />
+          <Icon name="edit" size={18} />
           <span>Rename</span>
         </button>
       )}
@@ -1115,7 +1109,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
           runConversationDialogAction(conversation => onDeleteConversation(conversation.id));
         }}
       >
-        <SidebarIcon path={DELETE_PATH} size={18} />
+        <Icon name="trash" size={18} />
         <span>Delete</span>
       </button>
     </div>
@@ -1128,7 +1122,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
       ) : (
         <aside
           className="MuiDrawer-docked wf-sidebar-desktop"
-          style={{ width: desktopCollapsed ? 64 : 288 }}
+          style={{ width: desktopCollapsed ? 56 : 256 }}
         >
           {sidebarContent}
         </aside>

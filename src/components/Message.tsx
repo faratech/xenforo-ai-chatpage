@@ -1,8 +1,11 @@
+import { createPortal } from 'react-dom';
 import { use, useState, useCallback, useEffect, useId, useMemo, useRef, memo, lazy, Suspense } from 'react';
 import { Tooltip } from './Tooltip';
 import { AssistantCard, TypingIndicator, UserCard } from './MessageCards';
 import { TurnInProgress } from './turnState';
 import { CheckIcon } from './StartupPrimitives';
+import { Icon } from './icons';
+import { SOURCE_PANEL_EVENT, SOURCE_PANEL_ID, SourcePanelContext } from './sourcePanel';
 import type { Annotation, MessageProps } from '../types';
 import {
   canonicalHttpUrlKey,
@@ -23,21 +26,6 @@ const MessageOverlays = lazy(() => loadLazyModule(async () => {
 }));
 import { reportClientEvent, reportSourceOpened, type SourceKind } from '../services/telemetry';
 
-const MsgIcon = ({ path, testId }: { path: string; testId: string }) => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" data-testid={testId}>
-    <path d={path} />
-  </svg>
-);
-const COPY_PATH = 'M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2m0 16H8V7h11z';
-const REFRESH_PATH = 'M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z';
-const MORE_HORIZ_PATH = 'M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2';
-const CLOSE_PATH = 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z';
-const LINK_PATH = 'M17 7h-4v2h4c1.65 0 3 1.35 3 3s-1.35 3-3 3h-4v2h4c2.76 0 5-2.24 5-5s-2.24-5-5-5m-6 8H7c-1.65 0-3-1.35-3-3s1.35-3 3-3h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4zm-3-4h8v2H8z';
-const EDIT_PATH = 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34a.9959.9959 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z';
-const STOP_CIRCLE_PATH = 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2m0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8m4-4H8V8h8z';
-const VOLUME_UP_PATH = 'M3 9v6h4l5 5V4L7 9zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02M14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77';
-const THUMB_UP_PATH = 'M9 21h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.58 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2M9 9l4.34-4.34L12 10h9v2l-3 7H9zM1 9h4v12H1z';
-const THUMB_DOWN_PATH = 'M15 3H6c-.83 0-1.54.5-1.84 1.22l-3.02 7.05c-.09.23-.14.47-.14.73v2c0 1.1.9 2 2 2h6.31l-.95 4.57-.03.32c0 .41.17.79.44 1.06L9.83 23l6.59-6.59c.36-.36.58-.86.58-1.41V5c0-1.1-.9-2-2-2m0 12-4.34 4.34L12 14H3v-2l3-7h9zm4-12h4v12h-4z';
 
 const citationLabel = (annotation: Annotation): string => {
   switch (annotation.type) {
@@ -191,7 +179,7 @@ const enhanceRichContent = (
       button.dataset.sourceIndex = String(index);
       button.setAttribute('aria-label', `Go to source ${index}`);
       button.title = `Go to source ${index}`;
-      button.textContent = `[${index}]`;
+      button.textContent = String(index);
       marker.replaceChildren(button);
     }
   }
@@ -344,6 +332,7 @@ const SourcesList = ({
   highlightedIndex,
   listId,
   onToggle,
+  onClose,
 }: {
   annotations: Annotation[];
   eventId?: string;
@@ -351,7 +340,10 @@ const SourcesList = ({
   highlightedIndex: number | null;
   listId: string;
   onToggle: () => void;
+  /** Present only in the side panel, which never folds its list. */
+  onClose?: () => void;
 }) => {
+  const pcProfile = use(SourcePanelContext)?.pcProfile;
   const hiddenCount = annotations.length - COLLAPSED_SOURCE_COUNT;
 
   return (
@@ -361,7 +353,11 @@ const SourcesList = ({
     >
       <div className="wf-sources-header">
         <h3 className="wf-sources-title">Sources</h3>
-        <span className="wf-sources-count">{annotations.length}</span>
+        {onClose ? (
+          <button type="button" className="wf-icon-btn" aria-label="Close sources" onClick={onClose}>
+            <Icon name="close" />
+          </button>
+        ) : <span className="wf-sources-count">{annotations.length}</span>}
       </div>
       <ol id={listId} className="wf-sources-list">
         {annotations.map((annotation, index) => {
@@ -407,7 +403,15 @@ const SourcesList = ({
           );
         })}
       </ol>
-      {hiddenCount > 0 && (
+      {onClose && Boolean(pcProfile?.length) && (
+        <div className="wf-panel-pc">
+          <h3 className="wf-sources-title">Your PC</h3>
+          <dl>
+            {pcProfile?.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+          </dl>
+        </div>
+      )}
+      {!onClose && hiddenCount > 0 && (
         <button
           className="wf-btn wf-btn-sm wf-source-toggle"
           type="button"
@@ -492,14 +496,13 @@ function StreamingMarkdown({ content }: { content: string }) {
 
 /**
  * Message Component — WindowsForum "Ask the AI" bubble layout.
- * User messages are right-aligned brand-blue bubbles; assistant messages are
- * left-aligned cards with the bot avatar, name + AI badge, and hover actions.
+ * User messages are right-aligned neutral bubbles; answers are plain text with
+ * a quiet action row. Sources open in the chat's side panel.
  *
  * Completed blocks can render during a stream. The unfinished tail remains
  * escaped plain text until a block boundary or the final answer.
  */
 export const Message = memo<MessageComponentProps>(({ msg,
-  userAvatar,
   userName,
   onEdit,
   onRegenerate,
@@ -529,6 +532,9 @@ export const Message = memo<MessageComponentProps>(({ msg,
   const [feedbackDialogOpen, setFeedbackDialogOpen] = useState(false);
   const [feedbackReason, setFeedbackReason] = useState('');
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
+  const usesSourcePanel = use(SourcePanelContext) !== null;
+  const [sourcePanelOpen, setSourcePanelOpen] = useState(false);
+  const sourceTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [highlightedSourceIndex, setHighlightedSourceIndex] = useState<number | null>(null);
   const [actionsMenuAnchor, setActionsMenuAnchor] = useState<HTMLElement | null>(null);
   // React's use(context) subscribes only while the edit menu or support
@@ -635,7 +641,10 @@ export const Message = memo<MessageComponentProps>(({ msg,
   }, []);
 
   const focusSourceRow = useCallback((index: number): boolean => {
-    const row = articleRef.current?.querySelector<HTMLElement>(`[data-source-row-index="${index}"]`);
+    const scope = usesSourcePanel ? document.getElementById(SOURCE_PANEL_ID) : articleRef.current;
+    // Another answer may still own the panel while this one is opening.
+    if (usesSourcePanel && !sourcePanelOpen) return false;
+    const row = scope?.querySelector<HTMLElement>(`[data-source-row-index="${index}"]`);
     if (!row || row.dataset.sourceCollapsed === 'true') return false;
 
     const reducedMotion = typeof window.matchMedia === 'function'
@@ -653,15 +662,35 @@ export const Message = memo<MessageComponentProps>(({ msg,
       setHighlightedSourceIndex(current => current === index ? null : current);
     }, 2200);
     return true;
+  }, [sourcePanelOpen, usesSourcePanel]);
+
+  const openSourcePanel = useCallback(() => {
+    window.dispatchEvent(new CustomEvent(SOURCE_PANEL_EVENT, { detail: msg.id }));
+    setSourcePanelOpen(true);
+  }, [msg.id]);
+
+  const closeSourcePanel = useCallback(() => {
+    setSourcePanelOpen(false);
+    requestAnimationFrame(() => sourceTriggerRef.current?.focus());
   }, []);
+
+  useEffect(() => {
+    if (!sourcePanelOpen) return;
+    const onOtherOpened = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== msg.id) setSourcePanelOpen(false);
+    };
+    window.addEventListener(SOURCE_PANEL_EVENT, onOtherOpened);
+    return () => window.removeEventListener(SOURCE_PANEL_EVENT, onOtherOpened);
+  }, [msg.id, sourcePanelOpen]);
 
   const focusSource = useCallback((index: number) => {
     if (index < 1 || index > visibleAnnotations.length) return;
     if (focusSourceRow(index)) return;
 
     pendingSourceFocusRef.current = index;
-    if (index > COLLAPSED_SOURCE_COUNT) setSourcesExpanded(true);
-  }, [focusSourceRow, visibleAnnotations.length]);
+    if (usesSourcePanel) openSourcePanel();
+    else if (index > COLLAPSED_SOURCE_COUNT) setSourcesExpanded(true);
+  }, [focusSourceRow, openSourcePanel, usesSourcePanel, visibleAnnotations.length]);
 
   useEffect(() => {
     const pendingIndex = pendingSourceFocusRef.current;
@@ -825,7 +854,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
     <div className="message-actions">
       <Tooltip title={copyStatus === 'copied' ? 'Copied!' : copyStatus === 'failed' ? 'Copy failed' : 'Copy'}>
         <button type="button" className="wf-icon-btn" onClick={() => { void handleCopy(); }} aria-label="Copy message content">
-          {copyStatus === 'copied' ? <CheckIcon size={18} /> : <MsgIcon path={COPY_PATH} testId="ContentCopyIcon" />}
+          {copyStatus === 'copied' ? <CheckIcon size={18} /> : <Icon name="copy" />}
         </button>
       </Tooltip>
 
@@ -833,7 +862,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
         <IdleAction>
           <Tooltip title="Retry">
             <button type="button" className="wf-icon-btn" onClick={() => onRetry(msg.id)} aria-label="Retry message">
-              <MsgIcon path={REFRESH_PATH} testId="RefreshIcon" />
+              <Icon name="refresh" />
             </button>
           </Tooltip>
         </IdleAction>
@@ -843,16 +872,47 @@ export const Message = memo<MessageComponentProps>(({ msg,
         <IdleAction>
           <Tooltip title="Regenerate">
             <button type="button" className="wf-icon-btn" onClick={() => onRegenerate(msg.id)} aria-label="Regenerate response">
-              <MsgIcon path={REFRESH_PATH} testId="RefreshIcon" />
+              <Icon name="refresh" />
             </button>
           </Tooltip>
         </IdleAction>
       )}
 
+      {!isUser && msg.responseId && msg.turnId && onFeedback && (
+        <>
+          <Tooltip title="Helpful">
+            <button
+              type="button"
+              className="wf-icon-btn"
+              aria-label="Helpful"
+              aria-pressed={feedback === 'up'}
+              disabled={feedbackPending}
+              onClick={() => { void onFeedback(msg.id, 'up'); }}
+            >
+              <Icon name="thumbUp" />
+            </button>
+          </Tooltip>
+          <Tooltip title="Not helpful">
+            <button
+              type="button"
+              className="wf-icon-btn"
+              aria-label="Not helpful"
+              aria-pressed={feedback === 'down'}
+              disabled={feedbackPending}
+              onClick={() => {
+                setOverlaysMounted(true);
+                setFeedbackDialogOpen(true);
+              }}
+            >
+              <Icon name="thumbDown" />
+            </button>
+          </Tooltip>
+        </>
+      )}
+
       {(onCopyPermalink
         || (isUser && (isLastUserMessage || canBranch) && !isBusy)
-        || (!isUser && Boolean(onSpeak))
-        || (!isUser && Boolean(msg.responseId && msg.turnId && onFeedback))) && (
+        || (!isUser && Boolean(onSpeak))) && (
         <div ref={actionsMenuWrapRef} className="wf-msg-menu-wrap">
           <Tooltip title="Message actions">
             <button
@@ -868,20 +928,20 @@ export const Message = memo<MessageComponentProps>(({ msg,
                 setActionsMenuAnchor(current => current ? null : target);
               }}
             >
-              <MsgIcon path={MORE_HORIZ_PATH} testId="MoreHorizIcon" />
+              <Icon name="more" />
             </button>
           </Tooltip>
           {actionsMenuAnchor && (
             <div id={actionsMenuId} role="menu" aria-label="Message actions" className="wf-msg-menu">
               {onCopyPermalink && (
                 <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={() => { void handleCopyPermalink(); }}>
-                  <MsgIcon path={LINK_PATH} testId="LinkOutlinedIcon" />
+                  <Icon name="link" />
                   <span>Copy link to this message</span>
                 </button>
               )}
               {isUser && (isLastUserMessage || canBranch) && !isBusy && (
                 <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={() => { setActionsMenuAnchor(null); handleEdit(); }}>
-                  <MsgIcon path={EDIT_PATH} testId="EditIcon" />
+                  <Icon name="edit" />
                   <span>Edit message</span>
                 </button>
               )}
@@ -897,50 +957,32 @@ export const Message = memo<MessageComponentProps>(({ msg,
                   }}
                 >
                   {isSpeaking
-                    ? <MsgIcon path={STOP_CIRCLE_PATH} testId="StopCircleOutlinedIcon" />
-                    : <MsgIcon path={VOLUME_UP_PATH} testId="VolumeUpOutlinedIcon" />}
+                    ? <Icon name="stop" />
+                    : <Icon name="volume" />}
                   <span>{isSpeaking ? 'Stop reading aloud' : 'Read aloud'}</span>
-                </button>
-              )}
-              {!isUser && msg.responseId && msg.turnId && onFeedback && (
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={feedback === 'up'}
-                  disabled={feedbackPending}
-                  className="wf-msg-menu-item"
-                  onClick={() => {
-                    setActionsMenuAnchor(null);
-                    void onFeedback(msg.id, 'up');
-                  }}
-                >
-                  <MsgIcon path={THUMB_UP_PATH} testId="ThumbUpOutlinedIcon" />
-                  <span>Helpful</span>
-                </button>
-              )}
-              {!isUser && msg.responseId && msg.turnId && onFeedback && (
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={feedback === 'down'}
-                  disabled={feedbackPending}
-                  className="wf-msg-menu-item"
-                  onClick={() => {
-                    setActionsMenuAnchor(null);
-                    setOverlaysMounted(true);
-                    setFeedbackDialogOpen(true);
-                  }}
-                >
-                  <MsgIcon path={THUMB_DOWN_PATH} testId="ThumbDownOutlinedIcon" />
-                  <span>Not helpful</span>
                 </button>
               )}
             </div>
           )}
         </div>
       )}
+
+      {usesSourcePanel && visibleAnnotations.length > 0 && (
+        <button
+          ref={sourceTriggerRef}
+          type="button"
+          className="wf-btn wf-btn-sm wf-sources-trigger"
+          aria-expanded={sourcePanelOpen}
+          aria-controls={sourcePanelOpen ? SOURCE_PANEL_ID : undefined}
+          onClick={sourcePanelOpen ? closeSourcePanel : openSourcePanel}
+        >
+          {visibleAnnotations.length} {visibleAnnotations.length === 1 ? 'source' : 'sources'}
+        </button>
+      )}
     </div>
   );
+
+  const sourcePanelHost = sourcePanelOpen ? document.getElementById(SOURCE_PANEL_ID) : null;
 
   const editor = (
     <div className="wf-msg-editor">
@@ -969,7 +1011,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
           Save
         </button>
         <button type="button" className="wf-btn wf-btn-sm" onClick={closeEditorAndRestoreFocus}>
-          <MsgIcon path={CLOSE_PATH} testId="CloseIcon" />
+          <Icon name="close" />
           Cancel
         </button>
       </div>
@@ -988,13 +1030,14 @@ export const Message = memo<MessageComponentProps>(({ msg,
     >
       <div className="wf-msg-inner">
         {isUser ? (
-          <UserCard msg={msg} userName={userName} userAvatar={userAvatar} editor={isEditing && editor} actions={actions}>
+          <UserCard msg={msg} editor={isEditing && editor} actions={actions}>
             {contentBlock}
           </UserCard>
         ) : (
           <AssistantCard timestamp={msg.timestamp} editor={isEditing && editor} actions={actions}>
             {contentBlock}
             {!!visibleAnnotations.length && !isStreaming && (
+              <div className={usesSourcePanel ? 'wf-print-sources' : undefined}>
               <SourcesList
                 annotations={visibleAnnotations}
                 eventId={msg.turnId}
@@ -1006,6 +1049,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
                   setHighlightedSourceIndex(null);
                 }}
               />
+              </div>
             )}
             {showSupportDetails && msg.details && !isStreaming && <Suspense fallback={<span role="status" className="wf-msg-time">Loading evidence…</span>}><SupportResponseDetails details={msg.details} onOutcome={onSupportOutcome} disabled={isBusy} /></Suspense>}
           </AssistantCard>
@@ -1013,6 +1057,21 @@ export const Message = memo<MessageComponentProps>(({ msg,
       </div>
       <div className="wf-sr-only" role="status" aria-live="polite">{actionAnnouncement}</div>
     </article>
+
+    {sourcePanelHost && createPortal(
+      <div className="wf-source-panel" onKeyDown={event => { if (event.key === 'Escape') closeSourcePanel(); }}>
+        <SourcesList
+          annotations={visibleAnnotations}
+          eventId={msg.turnId}
+          expanded
+          highlightedIndex={highlightedSourceIndex}
+          listId={`${sourcesListId}-panel`}
+          onToggle={() => undefined}
+          onClose={closeSourcePanel}
+        />
+      </div>,
+      sourcePanelHost,
+    )}
 
     {overlaysMounted && (
       <Suspense fallback={null}>

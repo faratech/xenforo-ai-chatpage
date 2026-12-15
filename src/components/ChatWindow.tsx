@@ -1,22 +1,17 @@
 import React, { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Tooltip } from './Tooltip';
 import {
-  AddIcon,
-  AttachFileOutlinedIcon,
   BannerAlert,
   CheckIcon,
   CloudDoneOutlinedIcon,
   CloudOffOutlinedIcon,
   ExpandMoreIcon,
-  ForumOutlinedIcon,
-  LightbulbIcon,
-  MenuIcon,
-  MoreVertIcon,
-  SearchOutlinedIcon,
   Spinner,
-  TroubleshootOutlinedIcon,
   useMediaMinWidth,
 } from './StartupPrimitives';
+import { Icon } from './icons';
+import { useColorMode } from './ColorModeContext';
+import { SOURCE_PANEL_ID, SourcePanelContext, type SourcePanelHost } from './sourcePanel';
 
 import type {
   Annotation,
@@ -62,8 +57,8 @@ import {
 } from '../services/storage';
 import { loadTurnstile } from '../services/turnstile';
 import { ENV } from '../config/env';
-import { ASSISTANT_NAME, BOT_AVATAR, GUEST_WELCOME, MEMBER_WELCOME } from '../config/brand';
-import { CHAT_CONTENT_MAX_WIDTH } from '../config/layout';
+import { GUEST_WELCOME, MEMBER_WELCOME } from '../config/brand';
+import { setColorMode } from '../utils/colorMode';
 import {
   reportChatLifecycle,
   reportClientEvent,
@@ -129,36 +124,27 @@ const INITIAL_TAIL_MESSAGES = 12;
 const STARTER_ACTIONS = [
   {
     id: 'troubleshoot',
-    title: 'Troubleshoot a Windows problem',
-    description: 'Work from the symptom to the safest next check.',
+    title: 'Troubleshoot a problem',
     prompt: 'Help me troubleshoot a Windows problem. Start by asking for the most useful missing details.',
   },
   {
     id: 'analyze_file',
     title: 'Diagnose an error',
-    description: 'Paste the exact message or relevant log details.',
     prompt: 'Help me diagnose a Windows error. I will paste the exact message or relevant log details next.',
   },
   {
     id: 'find_guidance',
-    title: 'Find trusted guidance',
-    description: 'Search WindowsForum and current Microsoft sources.',
+    title: 'Find guidance',
     prompt: 'Find relevant WindowsForum threads and current Microsoft guidance for this issue: ',
   },
   {
     id: 'support_post',
-    title: 'Prepare a support post',
-    description: 'Turn the details into a clear forum-ready question.',
+    title: 'Write a support post',
     prompt: 'Help me prepare a clear WindowsForum support post. Ask for the missing system details first.',
   },
 ] as const;
-
-const starterIcon = (id: typeof STARTER_ACTIONS[number]['id']) => {
-  if (id === 'troubleshoot') return <TroubleshootOutlinedIcon size={18} />;
-  if (id === 'analyze_file') return <AttachFileOutlinedIcon size={18} />;
-  if (id === 'find_guidance') return <SearchOutlinedIcon size={18} />;
-  return <ForumOutlinedIcon size={18} />;
-};
+const SUPPORT_POST_FROM_CHAT = 'Turn this chat into a clear WindowsForum support post. Include my system details, the exact error, what I tried and what happened. Ask for anything important that is missing.';
+const PC_PROFILE_LABELS: Record<string, string> = { os_name: 'System', os_version: 'Version', build: 'Build' };
 
 /**
  * Read-aloud preference, scoped per account like every other stored key. It
@@ -769,7 +755,6 @@ interface ComposerSectionProps {
   isLoading: boolean;
   isListening: boolean;
   isSpeechRecognitionSupported: boolean;
-  isMuted: boolean;
   voiceEnabled: boolean;
   isOffline: boolean;
   maxMessageBytes: number;
@@ -777,7 +762,7 @@ interface ComposerSectionProps {
   onStop: () => void;
   onStartListening: () => void;
   onStopListening: () => void;
-  onToggleMute: () => void;
+  placeholder: string;
   textFieldRef: React.RefObject<HTMLDivElement | null>;
   attachmentControls?: React.ReactNode;
 }
@@ -794,6 +779,27 @@ const ComposerSection = memo<ComposerSectionProps>(({
   const inputBytes = byteLength(input);
   return <InputArea {...rest} input={input} inputBytes={inputBytes} />;
 });
+
+/** Closes the loop on a support case without adding a form to the answer. */
+const FixPrompt = ({ onFixed, onSupportPost }: { onFixed?: () => void; onSupportPost: () => void }) => {
+  const [answer, setAnswer] = useState<'yes' | 'no' | null>(null);
+  return (
+    <div className="wf-fix-prompt" role="status">
+      {answer === null ? (
+        <>
+          <span>Did this fix it?</span>
+          <button type="button" className="wf-btn wf-btn-sm" onClick={() => { setAnswer('yes'); onFixed?.(); }}>Yes</button>
+          <button type="button" className="wf-btn wf-btn-sm" onClick={() => setAnswer('no')}>Not yet</button>
+        </>
+      ) : answer === 'yes' ? <span>Good to hear. Thanks for letting us know.</span> : (
+        <>
+          <span>The community may be able to help.</span>
+          <button type="button" className="wf-btn wf-btn-sm" onClick={onSupportPost}>Turn this into a support post</button>
+        </>
+      )}
+    </div>
+  );
+};
 
 type WindowProps = ChatWindowProps & { panels?: ChatPanels; messageModule?: MessageModule };
 
@@ -4422,10 +4428,29 @@ const ChatSession = ({
     return undefined;
   }, [currentConversation.messages]);
 
+  const colorMode = useColorMode();
+  // A fresh chat holds only its greeting: show the start screen, not a transcript.
+  const isNewChat = currentConversation.messages.length === 1
+    && currentConversation.messages[0].role === 'ai'
+    && !isLoading && !currentConversation.lineage;
+  const lastMessage = currentConversation.messages[currentConversation.messages.length - 1];
+  const pcProfile = activeSupportCase?.pc_profile;
+  const sourcePanelHost = useMemo<SourcePanelHost>(() => ({
+    pcProfile: Object.entries(pcProfile ?? {}).flatMap(([key, value]) => (
+      typeof value === 'string' && value ? [[PC_PROFILE_LABELS[key] ?? key.replace(/_/g, ' '), value] as const] : []
+    )),
+  }), [pcProfile]);
+  const openPreferences = useCallback(() => setPreferencesOpen(true), []);
+  const startDraft = (prompt: string) => {
+    setCurrentDraft(prompt);
+    requestAnimationFrame(() => textFieldRef.current?.querySelector('textarea')?.focus());
+  };
+
   const ShellTag = isStandalone ? 'main' : 'div';
   const HeadingTag = isStandalone ? 'h1' : 'h2';
 
   return (
+    <SourcePanelContext value={sourcePanelHost}>
     <ShellTag
       id="wf-chat-window"
       className="wf-chat-window"
@@ -4434,7 +4459,7 @@ const ChatSession = ({
         <div
           aria-hidden
           className="wf-rail-placeholder"
-          style={{ width: desktopRailCollapsed ? 64 : 288 }}
+          style={{ width: desktopRailCollapsed ? 56 : 256 }}
         />
       ) : (
         <panels.ConversationSidebar
@@ -4456,12 +4481,14 @@ const ChatSession = ({
           onBulkExport={requestBulkExport}
           onSearchUsed={handleHistorySearchUsed}
           onSearchResultOpened={handleHistoryResultOpened}
+          accountName={isGuest ? undefined : userName}
+          onOpenPreferences={openPreferences}
           desktopCollapsed={desktopRailCollapsed}
           onToggleDesktopCollapsed={toggleDesktopRail}
         />
       )}
 
-      <div className="wf-chat-main">
+      <div className={isNewChat ? 'wf-chat-main is-new' : 'wf-chat-main'}>
         {/* Just the first row of a fixed-height column — no stickiness needed.
             It was sticky only while the document was the scroller. */}
         <div className="wf-chat-header">
@@ -4474,22 +4501,12 @@ const ChatSession = ({
             aria-expanded={drawerOpen}
             aria-busy={waitingForPanel && drawerOpen}
           >
-            {waitingForPanel && drawerOpen ? <Spinner size={18} aria-hidden /> : <MenuIcon />}
+            {waitingForPanel && drawerOpen ? <Spinner size={18} aria-hidden /> : <Icon name="sidebar" />}
           </button>
-          <img
-            className="wf-header-avatar"
-            src={BOT_AVATAR}
-            alt={ASSISTANT_NAME}
-            width={36}
-            height={36}
-          />
           <div className="wf-header-title-wrap">
             <HeadingTag className="wf-header-title">
               {currentConversation.title}
             </HeadingTag>
-            <div className="wf-header-subtitle">
-              {ASSISTANT_NAME} · Windows and IT assistant
-            </div>
           </div>
           {usageVisible && (
             <Tooltip title={usageTooltip}>
@@ -4499,7 +4516,7 @@ const ChatSession = ({
           <Tooltip title={cloudStatusTooltip}>
             <button
               type="button"
-              className="wf-sync-status"
+              className={visibleCloudStatus === 'synced' || visibleCloudStatus === 'device' ? 'wf-sync-status' : 'wf-sync-status is-noteworthy'}
               aria-label={`History status: ${cloudStatusLabel}`}
               aria-haspopup="dialog"
               aria-controls={panels && syncStatusAnchor ? 'wf-sync-status-popover' : undefined}
@@ -4510,8 +4527,8 @@ const ChatSession = ({
               {visibleCloudStatus === 'loading' || visibleCloudStatus === 'saving' || (waitingForPanel && syncStatusAnchor)
                 ? <Spinner size={12} aria-hidden />
                 : visibleCloudStatus === 'synced'
-                  ? <CloudDoneOutlinedIcon size={15} />
-                  : <CloudOffOutlinedIcon size={15} />}
+                  ? <CloudDoneOutlinedIcon size={18} />
+                  : <CloudOffOutlinedIcon size={18} />}
               <span className="wf-sync-label">{cloudStatusLabel}</span>
             </button>
           </Tooltip>
@@ -4522,17 +4539,19 @@ const ChatSession = ({
               onClick={handleNewConversation}
               aria-label="New chat"
             >
-              <AddIcon />
+              <Icon name="compose" />
             </button>
           </Tooltip>
-          <button
-            type="button"
-            className="wf-btn wf-btn-outlined wf-btn-sm wf-new-chat-desktop"
-            onClick={handleNewConversation}
-          >
-            <AddIcon size={18} />
-            New chat
-          </button>
+          <Tooltip title={colorMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+            <button
+              type="button"
+              className="wf-icon-btn"
+              aria-label={colorMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              onClick={() => setColorMode(colorMode === 'dark' ? 'light' : 'dark')}
+            >
+              <Icon name={colorMode === 'dark' ? 'sun' : 'moon'} />
+            </button>
+          </Tooltip>
           <Tooltip title="Chat actions">
             <button
               type="button"
@@ -4544,7 +4563,7 @@ const ChatSession = ({
               aria-expanded={chatMenuAnchor ? 'true' : undefined}
               onClick={(event) => setChatMenuAnchor(event.currentTarget)}
             >
-              {waitingForPanel && chatMenuAnchor ? <Spinner size={18} aria-hidden /> : <MoreVertIcon />}
+              {waitingForPanel && chatMenuAnchor ? <Spinner size={18} aria-hidden /> : <Icon name="more" />}
             </button>
           </Tooltip>
         </div>
@@ -4586,6 +4605,13 @@ const ChatSession = ({
               canBranch={!(capabilities.features.branches && !lastUserMessageId)}
               hasCloudRevision={Boolean(currentConversation.cloudRevision)}
               guidedSupportEnabled={capabilities.features.guided_support}
+              isMuted={isMuted}
+              voiceEnabled={ENV.ENABLE_VOICE}
+              onToggleMute={toggleMute}
+              onSupportPost={() => {
+                setChatMenuAnchor(null);
+                startDraft(isNewChat ? STARTER_ACTIONS[3].prompt : SUPPORT_POST_FROM_CHAT);
+              }}
               onRename={() => {
                 setChatMenuAnchor(null);
                 requestRenameConversation(currentConversationIdRef.current);
@@ -4735,29 +4761,18 @@ const ChatSession = ({
                 armProgrammaticScrollGuard={armProgrammaticScrollGuard}
               />
 
-            {showExamples && currentConversation.messages.length === 1 && !isLoading && (
-              <div className="wf-starters" style={{ maxWidth: CHAT_CONTENT_MAX_WIDTH }}>
-                <p><LightbulbIcon size={16} /> Start with a task</p>
-                <div className="wf-starter-grid">
-                  {STARTER_ACTIONS.map(starter => (
-                    <button
-                      key={starter.id}
-                      type="button"
-                      onClick={() => {
-                        setCurrentDraft(starter.prompt);
-                        reportClientEvent('starter_selected', { outcome: starter.id });
-                        requestAnimationFrame(() => textFieldRef.current?.querySelector('textarea')?.focus());
-                      }}
-                    >
-                      <span className="wf-starter-icon">{starterIcon(starter.id)}</span>
-                      <span className="wf-starter-copy">
-                        {starter.title}
-                        <span>{starter.description}</span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
+            {isNewChat && (
+              <div className="wf-greeting">
+                <p>What’s going on with your PC?</p>
+                {isGuest && <span>For the best results, <a href="/register">register</a> or <a href="/login">log in</a>.</span>}
               </div>
+            )}
+            {!isLoading && currentConversation.supportCaseId && lastMessage.role === 'ai' && currentConversation.messages.length > 1 && (
+              <FixPrompt
+                key={lastMessage.id}
+                onFixed={lastMessage.responseId && lastMessage.turnId ? () => void handleSubmitFeedback(lastMessage.id, 'up') : undefined}
+                onSupportPost={() => startDraft(SUPPORT_POST_FROM_CHAT)}
+              />
             )}
           </div>
 
@@ -4770,6 +4785,23 @@ const ChatSession = ({
             </button>
           )}
         </div>
+
+        {isNewChat && showExamples && (
+          <div className="wf-starters" role="group" aria-label="Suggestions">
+            {STARTER_ACTIONS.map(starter => (
+              <button
+                key={starter.id}
+                type="button"
+                onClick={() => {
+                  startDraft(starter.prompt);
+                  reportClientEvent('starter_selected', { outcome: starter.id });
+                }}
+              >
+                {starter.title}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div
           role="status"
@@ -4826,16 +4858,12 @@ const ChatSession = ({
               onUpdated={handleSupportCaseUpdated} disabled={isLoading || !isOnline} onManage={() => setSupportCasesOpen(true)} />
           </React.Suspense>
         )}
-        {!isGuest && capabilities.features.guided_support && !guidedSupportOpen && !currentConversation.supportCaseId && (
-          <button type="button" className="wf-btn wf-btn-sm wf-troubleshoot-btn" onClick={() => setGuidedSupportOpen(true)}>Troubleshoot Windows</button>
-        )}
         <ComposerSection
           inputStore={inputStore}
           setInput={setCurrentDraft}
           isLoading={isLoading}
           isListening={isListening}
           isSpeechRecognitionSupported={isSpeechRecognitionSupported}
-          isMuted={isMuted}
           voiceEnabled={ENV.ENABLE_VOICE}
           isOffline={!isOnline}
           maxMessageBytes={MAX_MESSAGE_BYTES}
@@ -4843,7 +4871,7 @@ const ChatSession = ({
           onStop={handleStop}
           onStartListening={handleStartListening}
           onStopListening={stopListening}
-          onToggleMute={toggleMute}
+          placeholder={isNewChat ? 'Describe the problem or paste an error' : 'Reply'}
           textFieldRef={textFieldRef}
           attachmentControls={attachmentControls}
         />
@@ -4857,6 +4885,7 @@ const ChatSession = ({
           </React.Suspense>
         )}
       </div>
+      <div id={SOURCE_PANEL_ID} className="wf-source-panel-host" />
 
       {/* A fixed overlay cannot move document flow. Inline in the transcript
           this widget shifted the layout four times per challenge — the user's
@@ -5064,6 +5093,7 @@ const ChatSession = ({
         </React.Suspense>
       )}
     </ShellTag>
+    </SourcePanelContext>
   );
 };
 

@@ -13,6 +13,7 @@ vi.mock('../services/telemetry', () => ({
 }));
 
 import { Message } from '../components/Message';
+import { SOURCE_PANEL_ID, SourcePanelContext } from '../components/sourcePanel';
 
 const renderMessage = (rawContent: string, annotations = [
   { type: 'url_citation' as const, url: 'https://example.com/docs', title: 'Duplicate source' },
@@ -130,5 +131,59 @@ describe('unified message sources', () => {
 
     fireEvent.click(screen.getByRole('link', { name: 'the documentation' }));
     expect(telemetryMocks.reportSourceOpened).toHaveBeenCalledWith('url', undefined, 'turn-1');
+  });
+});
+
+describe('source side panel', () => {
+  const renderWithPanel = () => {
+    const answer = (id: string) => (
+      <Message
+        msg={{
+          id,
+          role: 'ai',
+          rawContent: 'See [example.com](https://example.com/docs) for details.',
+          timestamp: 1_700_000_000_000,
+          status: 'complete',
+        }}
+        userAvatar=""
+        userName="Member"
+        onEdit={vi.fn()}
+        onRegenerate={vi.fn()}
+        onRetry={vi.fn()}
+        isLastMessage
+        isStreaming={false}
+      />
+    );
+    render(
+      <SourcePanelContext value={{ pcProfile: [['Version', 'Windows 11 25H2']] }}>
+        {answer('one')}
+        {answer('two')}
+        <div id={SOURCE_PANEL_ID} />
+      </SourcePanelContext>,
+    );
+    return document.getElementById(SOURCE_PANEL_ID)!;
+  };
+
+  it('opens from a citation, focuses that source and shows the case PC', async () => {
+    const panel = renderWithPanel();
+    expect(panel).toBeEmptyDOMElement();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Go to source 1' })[0]);
+    const row = panel.querySelector('[data-source-row-index="1"]');
+    expect(row).toHaveFocus();
+    expect(row).toHaveAttribute('data-source-highlighted', 'true');
+    expect(panel).toHaveTextContent('Windows 11 25H2');
+  });
+
+  it('shows one answer at a time and returns focus when closed', async () => {
+    const panel = renderWithPanel();
+    const triggers = screen.getAllByRole('button', { name: '1 source' });
+    fireEvent.click(triggers[0]);
+    fireEvent.click(triggers[1]);
+    expect(panel.querySelectorAll('.wf-source-panel')).toHaveLength(1);
+    expect(triggers[0]).toHaveAttribute('aria-expanded', 'false');
+    expect(triggers[1]).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Close sources' }));
+    expect(panel).toBeEmptyDOMElement();
+    await vi.waitFor(() => expect(triggers[1]).toHaveFocus());
   });
 });

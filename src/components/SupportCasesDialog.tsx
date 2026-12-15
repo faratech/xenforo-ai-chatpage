@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from './Tooltip';
-import { AddIcon, BannerAlert, ExpandMoreIcon, Spinner, useCompactLayout } from './StartupPrimitives';
+import { BannerAlert, ExpandMoreIcon, Spinner, useCompactLayout } from './StartupPrimitives';
+import { Icon } from './icons';
 import {
   NativeCheckbox,
   NativeChip,
@@ -571,7 +572,7 @@ export const SupportCasesDialog = ({
                       style={{ width: '100%' }}
                       onClick={() => requestIntent({ kind: 'new' })}
                     >
-                      <AddIcon size={18} />
+                      <Icon name="plus" size={18} />
                       New support case
                     </button>
                   </div>
@@ -667,7 +668,7 @@ export const SupportCasesDialog = ({
                           Or start a new case for a problem you want to track.
                         </p>
                         <button type="button" className="wf-btn wf-btn-outlined" onClick={() => startNewCase()}>
-                          <AddIcon size={18} />
+                          <Icon name="plus" size={18} />
                           New support case
                         </button>
                       </div>

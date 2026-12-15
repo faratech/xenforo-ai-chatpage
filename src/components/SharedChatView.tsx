@@ -3,7 +3,7 @@ import { BannerAlert, Spinner } from './StartupPrimitives';
 import type { Conversation } from '../types';
 import type { MessageView } from '../services/chatPanels';
 import { APIError, ChatAPI } from '../services/api';
-import { ASSISTANT_NAME, BOT_AVATAR } from '../config/brand';
+import { BrandMark } from './icons';
 import { PendingMessage } from './PendingMessage';
 
 const noopEdit = () => false;
@@ -95,13 +95,7 @@ export const SharedChatView: React.FC<SharedChatViewProps> = ({
       style={{ display: 'flex', flexDirection: 'column', background: 'var(--wf-surface)' }}
     >
       <div className="wf-chat-header">
-        <img
-          className="wf-header-avatar"
-          src={BOT_AVATAR}
-          alt={ASSISTANT_NAME}
-          width={36}
-          height={36}
-        />
+        <BrandMark />
         <div className="wf-header-title-wrap">
           <h1 className="wf-header-title">{conversation?.title ?? 'Shared AI chat'}</h1>
           <div className="wf-header-subtitle">

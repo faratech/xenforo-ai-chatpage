@@ -778,7 +778,8 @@ try {
     page.on('pageerror', error => browserErrors.push(error.message));
     await page.goto(`${origin}/chatpage/`);
     await waitForComposer(page);
-    await page.getByRole('button', { name: 'Troubleshoot Windows', exact: true }).click();
+    await page.getByRole('button', { name: 'Chat actions' }).click();
+    await page.getByRole('menuitem', { name: 'Troubleshoot Windows', exact: true }).click();
     await page.getByRole('combobox', { name: 'Support case' }).waitFor();
 
     if (createCase) {

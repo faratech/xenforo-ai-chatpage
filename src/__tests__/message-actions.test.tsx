@@ -137,8 +137,8 @@ describe('message action menu', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     expect(await screen.findByRole('menu', { name: 'Message actions' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Read aloud' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitemradio', { name: 'Helpful' })).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByRole('menuitemradio', { name: 'Not helpful' })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('button', { name: 'Helpful' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Not helpful' })).toHaveAttribute('aria-pressed', 'false');
 
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());

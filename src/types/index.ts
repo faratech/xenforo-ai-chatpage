@@ -293,6 +293,9 @@ export interface ConversationSidebarProps {
   onBulkRestore?: (convIds: readonly string[]) => void;
   onBulkDelete?: (convIds: readonly string[]) => void;
   onBulkExport?: (convIds: readonly string[]) => void;
+  /** Signed-in name shown on the settings row at the foot of the rail. */
+  accountName?: string;
+  onOpenPreferences?: () => void;
   desktopCollapsed?: boolean;
   onToggleDesktopCollapsed?: () => void;
 }
@@ -303,7 +306,6 @@ export interface InputAreaProps {
   isLoading: boolean;
   isListening: boolean;
   isSpeechRecognitionSupported: boolean;
-  isMuted: boolean;
   voiceEnabled: boolean;
   isOffline?: boolean;
   inputBytes: number;
@@ -312,7 +314,7 @@ export interface InputAreaProps {
   onStop: () => void;
   onStartListening: () => void;
   onStopListening: () => void;
-  onToggleMute: () => void;
+  placeholder?: string;
   textFieldRef: React.RefObject<HTMLDivElement | null>;
   /** Optional member-only upload controls rendered inside the composer shell. */
   attachmentControls?: React.ReactNode;

@@ -6,7 +6,7 @@ import { AssistantCard, TypingIndicator, UserCard } from './MessageCards';
 const actionSpace = <div aria-hidden style={{ height: 38 }} />;
 
 /** Keep typing, stop, and text delivery available before the rich UI resolves. */
-export const PendingMessage = memo<MessageProps>(({ msg, userName, userAvatar, isStreaming }) => (
+export const PendingMessage = memo<MessageProps>(({ msg, userName, isStreaming }) => (
   <article
     className="wf-msg-article"
     id={'wf-message-' + msg.id}
@@ -27,7 +27,7 @@ export const PendingMessage = memo<MessageProps>(({ msg, userName, userAvatar, i
           )}
         </AssistantCard>
       ) : (
-        <UserCard msg={msg} userName={userName} userAvatar={userAvatar} actions={actionSpace}>
+        <UserCard msg={msg} actions={actionSpace}>
           <div className="message-content" style={{ whiteSpace: 'pre-wrap' }}>{msg.rawContent}</div>
         </UserCard>
       )}
