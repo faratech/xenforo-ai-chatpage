@@ -5,8 +5,8 @@ diagnostics, and preserved conversation branches. Model selection, XenForo
 identity, Turnstile approval and provider budgets are unaffected.
 
 A third feature, guided support cases with structured check cards, was removed
-on 2026-12-16. It had never been switched on and its tables were empty. The
-tables stay in the migration so an existing installation's schema still matches.
+on 2026-12-16. It had never been switched on and its four empty tables were
+dropped. `openai_chatpage_conversation_context.support_case_id` remains and is always NULL.
 
 ## Rollout flags
 

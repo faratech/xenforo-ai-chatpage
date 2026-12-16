@@ -5,12 +5,6 @@ declare(strict_types=1);
 /** Dry run by default. Apply explicitly, backend first, before enabling any support flag. */
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $tables = [
-    'openai_chatpage_case_progress' => "CREATE TABLE IF NOT EXISTS openai_chatpage_case_progress (
-        owner_user_id INT UNSIGNED NOT NULL,
-        case_id VARCHAR(40) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-        progress_json MEDIUMTEXT NOT NULL,
-        PRIMARY KEY (owner_user_id, case_id)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
     'openai_chatpage_conversation_context' => "CREATE TABLE IF NOT EXISTS openai_chatpage_conversation_context (
         owner_user_id INT UNSIGNED NOT NULL,
         client_conversation_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
