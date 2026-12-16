@@ -23,6 +23,8 @@ the markup.
 - Every remaining filled icon uses the outline set in `icons.tsx`.
 - Chat settings and account data lost their boxes, rules and heading icons. The
   provider-mapping notice moved into the delete section it qualifies.
+- The ad below the chat is one leaderboard (728px) wide and centred under the
+  composer instead of spanning the column.
 - On phones the greeting wraps evenly and the note under the composer fits one line.
 
 ## 2026-12-16 — releases that check the real page

@@ -182,6 +182,14 @@
   height: 90px;
 }
 
+/* One leaderboard wide and centred under the composer. Across the full column
+   Google sizes the frame to the column and a 728px creative sits off centre. */
+#react-chat-container .wf-chat-ad { text-align: center; }
+#react-chat-container .wf-chat-ad .adsbygoogle {
+  max-width: 728px;
+  margin-inline: auto;
+}
+
 @media (max-width: 600px) {
   #react-chat-container .wf-chat-ad,
   #react-chat-container .wf-chat-ad .adsbygoogle {
