@@ -12,6 +12,22 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## 2026-12-16 — releases that check the real page
+
+The redesign passed every gate and still shipped solid-blob icons and preload
+links to deleted files, because nothing looked at `/pages/ai` itself.
+
+- The deploy rewrites the forum templates' `modulepreload` hints from the
+  build it is staging, so a rollback also restores matching hints.
+- The browser fixture restates the forum rules that reach into the app, and
+  `verify-live-page.mjs` opens the released page as a guest. It only warns: it
+  depends on the public network.
+- A deploy stops if HEAD moves underneath it, and the hourly npm updater skips
+  this repo while one is running.
+- Telemetry names the chunk and position of our own errors and marks everyone
+  else's `host.*`. Message text is never sent. Before this, most recorded
+  errors were AdSense's and ours could not be located.
+
 ## 2026-12-15 — quieter interface, theme switch and a sources panel
 
 The chat now reads as one calm page: flat light and dark themes, a single blue

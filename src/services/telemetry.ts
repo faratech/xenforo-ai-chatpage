@@ -44,6 +44,22 @@ const boundedValue = (value: number | undefined): number | undefined => (
     : Number(Math.min(1_000, Math.max(0, value)).toFixed(4))
 );
 
+const SCRIPT_POSITION = /(https?:\/\/[^\s)]+?):(\d+):(\d+)/;
+const OWN_CHUNK = /\/chatpage\/static\/js\/([\w-]+?)(?:-[\w-]{8})?(?:\.chunk)?\.js$/;
+
+/**
+ * Say whose script failed and where, never what it said: the page also runs
+ * ads and forum code, and an error message can quote what someone typed.
+ * Ours become `typeerror.app.1-3420`; everyone else's become `host.tagerror`.
+ */
+const locatedErrorCode = (name: string, trace: string | undefined): string => {
+  const match = SCRIPT_POSITION.exec(trace ?? '');
+  // Browsers blank out every detail of a cross-origin script's error.
+  if (!match) return name === 'window_error' ? 'host.window_error' : name;
+  const chunk = OWN_CHUNK.exec(match[1].split(/[?#]/)[0])?.[1];
+  return chunk ? `${name.slice(0, 24)}.${chunk.slice(0, 16)}.${match[2]}-${match[3]}` : `host.${name}`;
+};
+
 export const reportClientEvent = (
   event: ClientTelemetryEvent,
   details: ClientEventDetails = {},
@@ -110,12 +126,17 @@ export const installClientTelemetry = (): (() => void) => {
   if (import.meta.env.MODE === 'test') return () => undefined;
 
   const onError = (event: ErrorEvent) => {
-    reportClientEvent('app_error', { errorCode: event.error?.name || 'window_error' });
+    const position = event.filename ? `${event.filename}:${event.lineno}:${event.colno}` : '';
+    reportClientEvent('app_error', {
+      errorCode: locatedErrorCode(event.error?.name || 'window_error', position || event.error?.stack),
+    });
   };
   const onUnhandledRejection = (event: PromiseRejectionEvent) => {
     const reason = event.reason;
     reportClientEvent('unhandled_rejection', {
-      errorCode: reason instanceof Error ? reason.name : 'non_error_rejection',
+      errorCode: reason instanceof Error
+        ? locatedErrorCode(reason.name, reason.stack)
+        : 'non_error_rejection',
     });
   };
 

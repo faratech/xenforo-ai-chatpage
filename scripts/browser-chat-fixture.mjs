@@ -54,6 +54,8 @@ export async function serve(dist, { compress = true, preload = false } = {}) {
             + '#root,#react-chat-container,#react-chat-container .wf-app{display:flex;flex-direction:column;min-height:0;flex:1 1 auto}'
             + '#root{position:fixed;inset:var(--wf-shell-top,57px) 0 0;height:auto;min-height:0!important}'
             + '#react-chat-container .wf-app{height:auto}'
+            // Forum-wide rules that reach into the app, restated by hand.
+            + 'svg{fill:currentColor}button,input,select,textarea{font-family:serif}a{text-decoration:none}'
             + '</style></head>')
           .replace('<body>', '<body><header class="p-header" style="height:70px"></header>')
         );

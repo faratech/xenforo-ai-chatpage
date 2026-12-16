@@ -178,4 +178,29 @@ describe('client telemetry lifecycle', () => {
       expect(payload).not.toHaveProperty('conversation_id');
     }
   });
+
+  it('locates our own errors and sets other scripts apart without quoting messages', async () => {
+    const { installClientTelemetry } = await import('../services/telemetry');
+    const cleanup = installClientTelemetry();
+    const origin = 'https://windowsforum.com';
+    const fail = (name: string, filename: string, lineno = 0, colno = 0) => {
+      const error = new Error('private draft');
+      error.name = name;
+      window.dispatchEvent(new ErrorEvent('error', { error, filename, lineno, colno, message: 'private draft' }));
+    };
+    fail('TypeError', origin + '/chatpage/static/js/ChatWindow-D7x9meYl.chunk.js', 1, 3420);
+    fail('TagError', 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=x', 2, 5);
+    window.dispatchEvent(new ErrorEvent('error', { message: 'Script error.' }));
+    const reason = new TypeError('private draft');
+    reason.stack = 'TypeError: private draft\n    at f (' + origin + '/chatpage/static/js/app-DHIoPKlN.chunk.js:4:88)';
+    window.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason }));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+    cleanup();
+
+    const payloads = vi.mocked(fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+    expect(payloads.map(payload => payload.error_code)).toEqual([
+      'typeerror.chatwindow.1-3420', 'host.tagerror', 'host.window_error', 'typeerror.app.4-88',
+    ]);
+    expect(JSON.stringify(payloads)).not.toContain('private draft');
+  });
 });

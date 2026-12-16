@@ -212,6 +212,15 @@ async function embeddedStartup(browser, stale) {
     await page.evaluate(() => globalThis.chatLab.releaseIdentity());
     await page.locator(composer).waitFor();
     await page.getByRole('button', { name: 'History status: Synced' }).waitFor();
+    const look = await page.evaluate(selector => {
+      const style = element => globalThis.getComputedStyle(element);
+      const app = globalThis.document.getElementById('react-chat-container');
+      return {
+        filled: [...app.querySelectorAll('.wf-icon-btn svg[stroke]')].filter(icon => style(icon).fill !== 'none').length,
+        fieldFont: style(globalThis.document.querySelector(selector)).fontFamily === style(app).fontFamily,
+      };
+    }, composer);
+    assert.deepEqual(look, { filled: 0, fieldFont: true }, 'forum CSS must not restyle icons or the message box');
     assert.equal(await page.evaluate(() => globalThis.chatLab.requests.filter(r => r === 'getUserData').length), 1);
     assert.equal(await page.evaluate(() => globalThis.chatLab.events.some(e => e.event === 'app_error')), false);
     if (!stale) {
