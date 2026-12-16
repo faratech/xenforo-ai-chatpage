@@ -17,7 +17,9 @@ the markup.
 - Guided troubleshooting (support cases, check cards, the "Did this fix it?"
   prompt) is gone. It was never switched on and its tables held no rows. Branches
   and diagnostic review shared its files and stay. Saved chats that carry the old
-  fields still open; the fields are ignored.
+  fields still open; the fields are ignored. The
+  PHP contracts lost the case, progress and card paths; a tab opened before the
+  change gets a 410 instead of an answer without its case.
 - Every remaining filled icon uses the outline set in `icons.tsx`.
 - Chat settings and account data lost their boxes, rules and heading icons. The
   provider-mapping notice moved into the delete section it qualifies.

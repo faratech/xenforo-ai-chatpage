@@ -17,7 +17,6 @@ const WF_CHAT_PRODUCT_MAX_ANNOTATIONS = 20;
 const WF_CHAT_PRODUCT_MAX_ACTIVITIES = 20;
 const WF_CHAT_PRODUCT_MAX_MESSAGE_ATTACHMENTS = 8;
 const WF_CHAT_PRODUCT_MAX_SAVED_CONVERSATIONS = 50;
-const WF_CHAT_PRODUCT_MAX_SUPPORT_CASES = 100;
 const WF_CHAT_PRODUCT_MAX_ACTIVE_SHARES = 100;
 const WF_CHAT_PRODUCT_MAX_RETAINED_SHARES = 500;
 const WF_CHAT_PRODUCT_MAX_ACTIVE_ATTACHMENT_BYTES = 67108864;
@@ -91,13 +90,6 @@ function wfChatProductShareToken($value): ?string
     if (!is_string($value)) return null;
     $value = trim($value);
     return preg_match('/^[A-Za-z0-9_-]{40,96}$/', $value) === 1 ? $value : null;
-}
-
-function wfChatProductCaseId($value): ?string
-{
-    if (!is_string($value)) return null;
-    $value = strtolower(trim($value));
-    return preg_match('/^case_[a-f0-9]{32}$/', $value) === 1 ? $value : null;
 }
 
 function wfChatProductExpectedRevision($value, bool $allowZero = true): ?int
@@ -402,42 +394,6 @@ function wfChatProductConversationIdHash(string $conversationId): string
     return hash('sha256', $conversationId);
 }
 
-function wfChatProductNormalizePcProfile($value, ?string &$error = null): ?array
-{
-    $error = null;
-    if ($value === null || $value === []) return [];
-    if (!is_array($value)) {
-        $error = 'invalid_pc_profile';
-        return null;
-    }
-    $allowedStrings = [
-        'os_name', 'os_version', 'edition', 'build', 'architecture', 'device_type',
-        'manufacturer', 'model', 'cpu', 'gpu',
-    ];
-    $profile = [];
-    foreach ($value as $key => $field) {
-        if ($key === 'memory_gb') {
-            if (!is_numeric($field) || (float)$field < 0 || (float)$field > 16384) {
-                $error = 'invalid_pc_profile';
-                return null;
-            }
-            $profile[$key] = round((float)$field, 2);
-            continue;
-        }
-        if (!in_array($key, $allowedStrings, true)) {
-            $error = 'unknown_pc_profile_field';
-            return null;
-        }
-        $clean = wfChatProductCleanText($field, 255, false);
-        if ($clean === null) {
-            $error = 'invalid_pc_profile';
-            return null;
-        }
-        if ($clean !== '') $profile[$key] = $clean;
-    }
-    return $profile;
-}
-
 function wfChatProductNormalizeIdList($value, callable $validator, int $maxItems = 50): ?array
 {
     if ($value === null) return [];
@@ -511,7 +467,7 @@ function wfChatProductTelemetryEvents(): array
         'chat_send_started', 'chat_first_token', 'chat_completed', 'chat_stopped', 'chat_failed',
         'message_copied', 'message_feedback', 'source_opened', 'conversation_created',
         'conversation_opened', 'conversation_renamed', 'conversation_deleted', 'conversation_exported',
-        'attachment_uploaded', 'share_created', 'support_case_created',
+        'attachment_uploaded', 'share_created',
         'tts_started', 'tts_completed', 'tts_failed',
     ];
 }

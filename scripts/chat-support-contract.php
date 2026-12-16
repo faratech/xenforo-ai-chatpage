@@ -8,55 +8,14 @@ require_once __DIR__ . '/chat-product-contract.php';
 function wfChatSupportCapabilities(array $flags): array
 {
     $features = [];
-    foreach (['guided_support', 'diagnostics', 'branches', 'support_cards'] as $feature) {
+    foreach (['diagnostics', 'branches'] as $feature) {
         $features[$feature] = ($flags[$feature] ?? false) === true;
     }
-    $features['support_cards'] = $features['support_cards'] && $features['guided_support'];
     return ['success' => true, 'version' => 1,
-        'modes' => $features['guided_support'] ? ['chat', 'troubleshoot'] : ['chat'],
         'features' => $features, 'limits' => [
             'max_attachments' => 4, 'max_image_bytes' => 8388608, 'max_text_file_bytes' => 1048576,
             'max_total_text_bytes' => 131072, 'max_total_image_bytes' => 10485760,
         ]];
-}
-
-function wfChatSupportNormalizeProgress($value, ?string &$error = null): ?array
-{
-    $error = 'invalid_support_progress';
-    if (!is_array($value) || !is_array($value['confirmed_facts'] ?? null)
-        || count($value['confirmed_facts']) > 30 || !is_array($value['attempts'] ?? null)
-        || count($value['attempts']) > 50) return null;
-    $facts = [];
-    foreach ($value['confirmed_facts'] as $fact) {
-        $text = wfChatProductCleanText($fact, 500, false);
-        if ($text === null || $text === '') return null;
-        $facts[] = $text;
-    }
-    $recent = wfChatProductCleanText($value['recent_changes'] ?? '', 4000, true);
-    if ($recent === null) return null;
-    $attempts = [];
-    $seen = [];
-    foreach ($value['attempts'] as $attempt) {
-        if (!is_array($attempt)) return null;
-        $id = wfChatProductNormalizeOpaqueId($attempt['id'] ?? null, 160);
-        $check = wfChatProductCleanText($attempt['check'] ?? null, 1000, true);
-        $outcome = $attempt['outcome'] ?? null;
-        if ($id === null || isset($seen[$id]) || $check === null || $check === ''
-            || !in_array($outcome, ['helped', 'no_change', 'worse', 'not_attempted'], true)) return null;
-        $seen[$id] = true;
-        $item = ['id' => $id, 'check' => $check, 'outcome' => $outcome];
-        foreach (['expected_result' => 1000, 'observed_result' => 2000] as $key => $limit) {
-            if (!isset($attempt[$key])) continue;
-            $text = wfChatProductCleanText($attempt[$key], $limit, true);
-            if ($text === null) return null;
-            if ($text !== '') $item[$key] = $text;
-        }
-        $attempts[] = $item;
-    }
-    $result = ['confirmed_facts' => $facts, 'recent_changes' => $recent, 'attempts' => $attempts];
-    if (strlen((string)json_encode($result)) > 48000) return null;
-    $error = null;
-    return $result;
 }
 
 function wfChatSupportNormalizeLineage($value): ?array
@@ -71,49 +30,17 @@ function wfChatSupportNormalizeLineage($value): ?array
 
 function wfChatSupportNormalizeContext($value): ?array
 {
-    if (!is_array($value) || !in_array($value['mode'] ?? null, ['chat', 'troubleshoot'], true)) return null;
+    if (!is_array($value) || ($value['mode'] ?? null) !== 'chat') return null;
     $ids = wfChatProductNormalizeIdList($value['included_attachment_ids'] ?? [], 'wfChatProductAttachmentId', 4);
     if ($ids === null || !is_int($value['history_items'] ?? null) || $value['history_items'] < 0
         || $value['history_items'] > 20) return null;
     $out = ['mode' => $value['mode'], 'included_attachment_ids' => $ids,
         'history_items' => $value['history_items'], 'history_limit' => 20, 'history_item_bytes' => 4000];
-    if (isset($value['case_id'])) {
-        $id = wfChatProductCaseId($value['case_id']);
-        $revision = wfChatProductExpectedRevision($value['case_revision'] ?? null, false);
-        if ($id === null || $revision === null || $value['mode'] !== 'troubleshoot') return null;
-        $out['case_id'] = $id;
-        $out['case_revision'] = $revision;
-    }
     foreach (['history_truncated', 'recovery_used'] as $key) {
         if (isset($value[$key])) {
             if (!is_bool($value[$key])) return null;
             $out[$key] = $value[$key];
         }
-    }
-    return $out;
-}
-
-function wfChatSupportNormalizeCard($value): ?array
-{
-    if (!is_array($value)) return null;
-    $id = wfChatProductNormalizeOpaqueId($value['id'] ?? null, 160);
-    if ($id === null || !is_array($value['evidence_ids'] ?? null) || count($value['evidence_ids']) > 20) return null;
-    $out = ['id' => $id];
-    foreach (['check' => 1000, 'explanation' => 2000, 'expected_result' => 1000] as $key => $limit) {
-        $text = wfChatProductCleanText($value[$key] ?? null, $limit, true);
-        if ($text === null || $text === '') return null;
-        $out[$key] = $text;
-    }
-    $out['evidence_ids'] = [];
-    foreach ($value['evidence_ids'] as $evidenceId) {
-        $evidenceId = wfChatProductNormalizeOpaqueId($evidenceId, 160);
-        if ($evidenceId === null) return null;
-        $out['evidence_ids'][] = $evidenceId;
-    }
-    if (isset($value['command'])) {
-        $command = wfChatProductCleanText($value['command'], 4000, true);
-        if ($command === null) return null;
-        if ($command !== '') $out['command'] = $command;
     }
     return $out;
 }
@@ -166,10 +93,6 @@ function wfChatSupportNormalizeEvent(array $event): ?array
         $value = wfChatSupportNormalizeContext($event['context'] ?? null);
         return $value === null ? null : ['type' => $type, 'context' => $value];
     }
-    if ($type === 'chat.support_card') {
-        $value = wfChatSupportNormalizeCard($event['card'] ?? null);
-        return $value === null ? null : ['type' => $type, 'card' => $value];
-    }
     if ($type === 'chat.evidence') {
         $value = wfChatSupportNormalizeEvidence($event['evidence'] ?? null);
         return $value === null ? null : ['type' => $type, 'evidence' => $value];
@@ -221,13 +144,6 @@ function wfChatSupportForkPrefix(array $messages, string $messageId, string $kin
     return null;
 }
 
-function wfChatSupportFingerprint(string $message, bool $reset, string $attachmentFingerprint,
-    array $history, string $mode, ?array $case): string
-{
-    return hash('sha256', (string)json_encode([$message, $reset, $attachmentFingerprint, $history, $mode,
-        $case === null ? null : [$case['id'], $case['revision'], $case]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
-}
-
 /** Recognize reviewed derivatives from the supported text-export filenames. */
 function wfChatSupportDiagnosticFilename(string $name): bool
 {
@@ -242,12 +158,17 @@ function wfChatSupportContractVersion(array $input): ?int
     return $input['support_contract_version'] === 1 ? 1 : null;
 }
 
-/** Old browser retries retain the byte-for-byte legacy ledger key during rollout. */
-function wfChatSupportRequestFingerprint(string $message, bool $reset, string $attachmentFingerprint,
-    array $history, string $mode, ?array $case, int $contractVersion): string
+/**
+ * Old browser retries retain the byte-for-byte legacy ledger key. The trailing
+ * 'chat' and null held a mode and case until 2026-12-16; they stay so a retry of
+ * a turn claimed before then still matches.
+ */
+function wfChatSupportTurnFingerprint(string $message, bool $reset, string $attachmentFingerprint,
+    array $history, int $contractVersion): string
 {
-    if ($contractVersion === 1 || $mode === 'troubleshoot' || $case !== null) {
-        return wfChatSupportFingerprint($message, $reset, $attachmentFingerprint, $history, $mode, $case);
+    if ($contractVersion === 1) {
+        return hash('sha256', (string)json_encode([$message, $reset, $attachmentFingerprint, $history, 'chat', null],
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
     }
     return hash('sha256', $message . "\0" . ($reset ? 'reset' : 'continue') . "\0" . $attachmentFingerprint);
 }
