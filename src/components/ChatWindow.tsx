@@ -2,16 +2,12 @@ import React, { memo, startTransition, useCallback, useEffect, useLayoutEffect, 
 import { Tooltip } from './Tooltip';
 import {
   BannerAlert,
-  CheckIcon,
-  CloudDoneOutlinedIcon,
-  CloudOffOutlinedIcon,
-  ExpandMoreIcon,
   Spinner,
   useMediaMinWidth,
 } from './StartupPrimitives';
 import { Icon } from './icons';
 import { useColorMode } from './ColorModeContext';
-import { SOURCE_PANEL_ID, SourcePanelContext, type SourcePanelHost } from './sourcePanel';
+import { SOURCE_PANEL_ID, SourcePanelContext } from './sourcePanel';
 
 import type {
   Annotation,
@@ -67,8 +63,7 @@ import {
 import { loadLazyModule, reloadDeferred } from '../services/lazyImport';
 import { announceCompletedConversation } from '../services/completionNotifications';
 import { writeClipboardText } from './managementDialogHelpers';
-import { DEFAULT_CHAT_CAPABILITIES, normalizeCapabilities, normalizeResponseDetails, type ChatCapabilities, type ChatResponseDetails, type SupportCard, type SupportOutcome } from '../services/supportContracts';
-import type { SupportCase } from '../services/api';
+import { DEFAULT_CHAT_CAPABILITIES, normalizeCapabilities, normalizeResponseDetails, type ChatCapabilities, type ChatResponseDetails } from '../services/supportContracts';
 
 function lazyComponent<P extends object>(load: () => Promise<React.ComponentType<P>>) {
   return React.lazy(() => loadLazyModule(async () => ({ default: await load() })));
@@ -77,8 +72,6 @@ function lazyComponent<P extends object>(load: () => Promise<React.ComponentType
 // Management surfaces are not part of the core chat path. Load each only
 // after its menu action so new product capabilities do not tax every session's
 // initial ChatWindow chunk.
-const SupportCasesDialog = lazyComponent(async () => (await import('./SupportCasesDialog')).SupportCasesDialog);
-const GuidedSupportPanel = lazyComponent(async () => (await import('./GuidedSupportPanel')).GuidedSupportPanel);
 const ShareLinksDialog = lazyComponent(async () => (await import('./ShareLinksDialog')).ShareLinksDialog);
 const AccountDataDialog = lazyComponent(async () => (await import('./AccountDataDialog')).AccountDataDialog);
 const PreferencesDialog = lazyComponent(async () => (await import('./PreferencesDialog')).PreferencesDialog);
@@ -144,7 +137,6 @@ const STARTER_ACTIONS = [
   },
 ] as const;
 const SUPPORT_POST_FROM_CHAT = 'Turn this chat into a clear WindowsForum support post. Include my system details, the exact error, what I tried and what happened. Ask for anything important that is missing.';
-const PC_PROFILE_LABELS: Record<string, string> = { os_name: 'System', os_version: 'Version', build: 'Build' };
 
 /**
  * Read-aloud preference, scoped per account like every other stored key. It
@@ -246,9 +238,6 @@ const matchesSavedSummary = (local: Conversation | undefined, saved: SavedConver
   && (local.metadataRevision ?? 0) === (saved.metadata_revision ?? 0)
   && (local.pinnedAt ?? null) === saved.pinned_at
   && (local.archivedAt ?? null) === saved.archived_at
-  && (local.mode ?? 'chat') === (saved.mode ?? 'chat')
-  && local.supportCaseId === saved.support_case_id
-  && local.supportCaseRevision === saved.support_case_revision
   && local.lineage?.family_id === saved.lineage?.family_id
   && local.lineage?.parent_conversation_id === saved.lineage?.parent_conversation_id
   && local.lineage?.fork_message_id === saved.lineage?.fork_message_id;
@@ -275,9 +264,6 @@ const savedConversationToLocal = (
     archivedAt: local.archivedAt,
   } : savedMetadata(saved)),
   needsServerResync: true,
-  ...(saved.mode ? { mode: saved.mode } : local?.mode ? { mode: local.mode } : {}),
-  ...(saved.mode ? { supportCaseId: saved.support_case_id } : local?.supportCaseId ? { supportCaseId: local.supportCaseId } : {}),
-  ...(saved.support_case_revision ? { supportCaseRevision: saved.support_case_revision } : {}),
   ...(saved.lineage ? { lineage: saved.lineage } : local?.lineage ? { lineage: local.lineage } : {}),
 });
 
@@ -439,7 +425,7 @@ const ActivityRow: React.FC<{ label: string; detail?: string; done: boolean }> =
 }) => (
   <div className="wf-activity-row">
     {done ? (
-      <CheckIcon size={16} className="wf-activity-check" />
+      <Icon name="check" size={16} className="wf-activity-check" />
     ) : (
       <Spinner size={14} aria-hidden />
     )}
@@ -491,7 +477,8 @@ const ActivityTrail: React.FC<{ activities: StreamActivity[]; durationMs?: numbe
           onClick={() => setExpanded(open => !open)}
           aria-expanded={expanded}
         >
-          <ExpandMoreIcon
+          <Icon
+            name="chevronDown"
             size={16}
             className={expanded ? 'wf-activity-chevron is-open' : 'wf-activity-chevron'}
           />
@@ -782,27 +769,6 @@ const ComposerSection = memo<ComposerSectionProps>(({
   return <InputArea {...rest} input={input} inputBytes={inputBytes} />;
 });
 
-/** Closes the loop on a support case without adding a form to the answer. */
-const FixPrompt = ({ onFixed, onSupportPost }: { onFixed?: () => void; onSupportPost: () => void }) => {
-  const [answer, setAnswer] = useState<'yes' | 'no' | null>(null);
-  return (
-    <div className="wf-fix-prompt" role="status">
-      {answer === null ? (
-        <>
-          <span>Did this fix it?</span>
-          <button type="button" className="wf-btn wf-btn-sm" onClick={() => { setAnswer('yes'); onFixed?.(); }}>Yes</button>
-          <button type="button" className="wf-btn wf-btn-sm" onClick={() => setAnswer('no')}>Not yet</button>
-        </>
-      ) : answer === 'yes' ? <span>Good to hear. Thanks for letting us know.</span> : (
-        <>
-          <span>The community may be able to help.</span>
-          <button type="button" className="wf-btn wf-btn-sm" onClick={onSupportPost}>Turn this into a support post</button>
-        </>
-      )}
-    </div>
-  );
-};
-
 type WindowProps = ChatWindowProps & { panels?: ChatPanels; messageModule?: MessageModule };
 
 const InteractiveChatWindow = (props: WindowProps) => {
@@ -912,7 +878,6 @@ const ChatSession = ({
   const [storageUnavailable, setStorageUnavailable] = useState(initialChatState.unavailable);
   const [composerAttachments, setComposerAttachments] = useState<Record<string, ChatAttachment[]>>({});
   const [attachmentBusy, setAttachmentBusy] = useState(false);
-  const [supportCasesOpen, setSupportCasesOpen] = useState(false);
   // Until the server answers, a disabled feature is ambiguous. Falling back
   // to legacy actions could upload text without review or edit in place.
   const [checkedCapabilities, setCapabilities] = useState<ChatCapabilities | null | undefined>(() => {
@@ -922,8 +887,6 @@ const ChatSession = ({
   });
   const capabilities = checkedCapabilities ?? DEFAULT_CHAT_CAPABILITIES;
   const optionsReady = !!checkedCapabilities;
-  const [guidedSupportOpen, setGuidedSupportOpen] = useState(false);
-  const [loadedSupportCase, setActiveSupportCase] = useState<SupportCase>();
   const forkInProgressRef = useRef(false);
   const [pendingFork, setPendingFork] = useState<{ conversationId: string; messageId: string; kind: 'branch' | 'edit' | 'regenerate'; content?: string; attachments: MessageAttachment[] }>();
   const [selectedForkAttachments, setSelectedForkAttachments] = useState<string[]>([]);
@@ -1103,8 +1066,6 @@ const ChatSession = ({
   const currentConversation = useMemo(() => captchaMessageId
     ? { ...selectedConversation, messages: selectedConversation.messages.filter(m => m.id !== captchaMessageId) }
     : selectedConversation, [selectedConversation, captchaMessageId]);
-  const activeSupportCase = capabilities.features.guided_support && !isGuest
-    && currentConversation.supportCaseId === loadedSupportCase?.id ? loadedSupportCase : undefined;
 
   useEffect(() => {
     if (checkedCapabilities !== undefined) return;
@@ -1117,19 +1078,6 @@ const ChatSession = ({
     });
     return () => controller.abort();
   }, [checkedCapabilities, userId]);
-
-  useEffect(() => {
-    if (!currentConversation.supportCaseId || isGuest || !capabilities.features.guided_support) return;
-    const controller = new AbortController();
-    void ChatAPI.getSupportCase(currentConversation.supportCaseId, { signal: controller.signal }).then(result => {
-      if (!controller.signal.aborted) setActiveSupportCase(result.case);
-    }).catch(() => {
-      if (controller.signal.aborted) return;
-      setActiveSupportCase(undefined);
-      setErrorMessage('The selected support case is unavailable. Choose a case before continuing guided troubleshooting.');
-    });
-    return () => controller.abort();
-  }, [capabilities.features.guided_support, currentConversation.supportCaseId, currentConversationId, isGuest]);
 
   const lastPersistedConversationsRef = useRef<ConversationMap | null>(null);
   const pendingDraftsRef = useRef<Record<string, { draft: string; draftUpdatedAt: number }>>({});
@@ -1661,8 +1609,6 @@ const ChatSession = ({
       title: conversation.title,
       messages: conversation.messages,
       created_at: conversation.createdAt,
-      ...(conversation.mode ? { mode: conversation.mode } : {}),
-      ...(conversation.supportCaseId ? { support_case_id: conversation.supportCaseId } : {}),
     }, revision, { signal });
 
     try {
@@ -1856,48 +1802,6 @@ const ChatSession = ({
     createAndSelectConversation();
     reportClientEvent('conversation_created', { outcome: 'new' });
   }, [abortActiveTurn, cancelPendingCaptcha, createAndSelectConversation, stopListening]);
-
-  const handleSupportCaseUpdated = useCallback((supportCase: SupportCase) => {
-    const conversationId = currentConversationIdRef.current;
-    if (conversationsRef.current[conversationId]?.supportCaseId !== supportCase.id) return;
-    setActiveSupportCase(supportCase);
-    updateConversationById(conversationId, { supportCaseRevision: supportCase.revision });
-  }, [updateConversationById]);
-
-  const handleSelectSupportCase = useCallback((supportCase: SupportCase | null) => {
-    if (activeTurnRef.current || isClearingRef.current || attachmentBusyRef.current) return;
-    const current = conversationsRef.current[currentConversationIdRef.current];
-    if (current?.supportCaseId !== supportCase?.id && (current?.cloudRevision || current?.messages.some(message => message.role === 'user'))) {
-      if (Object.keys(conversationsRef.current).length >= maxConversations()) {
-        setErrorMessage('Manage saved chats before starting a different support case. Your current draft is saved.'); return;
-      }
-      createAndSelectConversation();
-    }
-    const conversationId = currentConversationIdRef.current;
-    const existing = conversationsRef.current[conversationId];
-    if (!existing) return;
-    const next = { ...conversationsRef.current, [conversationId]: {
-      ...existing, mode: supportCase ? 'troubleshoot' as const : 'chat' as const,
-      supportCaseId: supportCase?.id, supportCaseRevision: supportCase?.revision, updatedAt: Date.now(),
-    } };
-    conversationsRef.current = next;
-    setConversations(next);
-    setActiveSupportCase(supportCase ?? undefined);
-    setGuidedSupportOpen(Boolean(supportCase));
-    setAnnouncement(supportCase ? `Using support case ${supportCase.title}.` : 'Ordinary chat selected.');
-  }, [createAndSelectConversation]);
-
-  const handleSupportOutcome = useCallback(async (card: SupportCard, outcome: SupportOutcome, observed: string) => {
-    const conversation = conversationsRef.current[currentConversationIdRef.current];
-    if (!activeSupportCase || activeSupportCase.id !== conversation?.supportCaseId) throw new Error('Select the support case before recording a result.');
-    const progress = activeSupportCase.progress ?? { confirmed_facts: [], recent_changes: '', attempts: [] };
-    const attempts = progress.attempts.filter(item => item.id !== card.id);
-    if (attempts.length >= 50) throw new Error('This case has reached its check limit. Start a new case to keep recording results.');
-    const result = await ChatAPI.updateSupportCaseProgress(activeSupportCase.id, activeSupportCase.revision, {
-      ...progress, attempts: [...attempts, { id: card.id, check: card.check, expected_result: card.expected_result, outcome, observed_result: observed }],
-    });
-    handleSupportCaseUpdated(result.case);
-  }, [activeSupportCase, handleSupportCaseUpdated]);
 
   const handleSelectConversation = useCallback((conversationId: string, updateUrl = true, incoming?: Conversation) => {
     cloudInitialSelectionResolvedRef.current = true;
@@ -2401,7 +2305,6 @@ const ChatSession = ({
     setSpeakingMessageId(null);
     setRenameConversationId(null);
     setDeleteConversationId(null);
-    setSupportCasesOpen(false);
     setShareLinksOpen(false);
     setPreferencesOpen(false);
     setDrawerOpen(false);
@@ -3130,11 +3033,6 @@ const ChatSession = ({
         history,
         attachmentIds: turnAttachments.map(attachment => attachment.id),
         ...(Object.values(capabilities.features).some(Boolean) ? { supportContractVersion: 1 as const } : {}),
-        ...(capabilities.features.guided_support && existingConversation.supportCaseId ? {
-          mode: 'troubleshoot' as const,
-          supportCaseId: existingConversation.supportCaseId,
-          supportCaseRevision: activeSupportCase?.id === existingConversation.supportCaseId ? activeSupportCase.revision : existingConversation.supportCaseRevision,
-        } : {}),
         turnId,
         onDetails: (details) => {
           const active = activeTurnRef.current;
@@ -3355,7 +3253,6 @@ const ChatSession = ({
       setUsageRefresh(value => value + 1);
     }
   }, [
-    activeSupportCase,
     capabilities.features,
     clearActiveTurn,
     clearSentAttachments,
@@ -4398,10 +4295,6 @@ const ChatSession = ({
     showCaptcha,
     capabilities,
   ]);
-  const currentSupportAttachmentIds = [...new Set([
-    ...currentConversation.messages.flatMap(message => message.attachments?.map(attachment => attachment.id) ?? []),
-    ...currentComposerAttachments.map(attachment => attachment.id),
-  ])];
   const pendingCloudChanges = isGuest ? 0 : Object.values(conversations).filter(conversation => (
     cloudSyncable(conversation) && conversation.cloudSyncedLocalUpdatedAt !== conversation.updatedAt
   )).length;
@@ -4435,13 +4328,6 @@ const ChatSession = ({
   const isNewChat = currentConversation.messages.length === 1
     && currentConversation.messages[0].role === 'ai'
     && !isLoading && !currentConversation.lineage;
-  const lastMessage = currentConversation.messages[currentConversation.messages.length - 1];
-  const pcProfile = activeSupportCase?.pc_profile;
-  const sourcePanelHost = useMemo<SourcePanelHost>(() => ({
-    pcProfile: Object.entries(pcProfile ?? {}).flatMap(([key, value]) => (
-      typeof value === 'string' && value ? [[PC_PROFILE_LABELS[key] ?? key.replace(/_/g, ' '), value] as const] : []
-    )),
-  }), [pcProfile]);
   const openPreferences = useCallback(() => setPreferencesOpen(true), []);
   const startDraft = (prompt: string) => {
     setCurrentDraft(prompt);
@@ -4452,7 +4338,7 @@ const ChatSession = ({
   const HeadingTag = isStandalone ? 'h1' : 'h2';
 
   return (
-    <SourcePanelContext value={sourcePanelHost}>
+    <SourcePanelContext value>
     <ShellTag
       id="wf-chat-window"
       className="wf-chat-window"
@@ -4529,8 +4415,8 @@ const ChatSession = ({
               {visibleCloudStatus === 'loading' || visibleCloudStatus === 'saving' || (waitingForPanel && syncStatusAnchor)
                 ? <Spinner size={12} aria-hidden />
                 : visibleCloudStatus === 'synced'
-                  ? <CloudDoneOutlinedIcon size={18} />
-                  : <CloudOffOutlinedIcon size={18} />}
+                  ? <Icon name="cloudCheck" size={18} />
+                  : <Icon name="cloudOff" size={18} />}
               <span className="wf-sync-label">{cloudStatusLabel}</span>
             </button>
           </Tooltip>
@@ -4606,7 +4492,6 @@ const ChatSession = ({
               attachmentBusy={attachmentBusy}
               canBranch={!(capabilities.features.branches && !lastUserMessageId)}
               hasCloudRevision={Boolean(currentConversation.cloudRevision)}
-              guidedSupportEnabled={capabilities.features.guided_support}
               onSupportPost={() => {
                 setChatMenuAnchor(null);
                 startDraft(isNewChat ? STARTER_ACTIONS[3].prompt : SUPPORT_POST_FROM_CHAT);
@@ -4619,14 +4504,6 @@ const ChatSession = ({
               onShareLinks={() => {
                 setChatMenuAnchor(null);
                 setShareLinksOpen(true);
-              }}
-              onTroubleshoot={() => {
-                setChatMenuAnchor(null);
-                setGuidedSupportOpen(true);
-              }}
-              onSupportCases={() => {
-                setChatMenuAnchor(null);
-                setSupportCasesOpen(true);
               }}
               onExport={handleExportConversation}
               onPrint={handlePrintConversation}
@@ -4701,8 +4578,6 @@ const ChatSession = ({
                           onEdit={handleEditMessage}
                           onRegenerate={handleRegenerateMessage}
                           canBranch={capabilities.features.branches && index > 0}
-                          showSupportDetails={capabilities.features.guided_support}
-                          onSupportOutcome={capabilities.features.support_cards && activeSupportCase ? handleSupportOutcome : undefined}
                           onRetry={handleRetryMessage}
                           isLastMessage={isLast}
                           isLastUserMessage={isLastUser}
@@ -4765,13 +4640,6 @@ const ChatSession = ({
                 <p>What’s going on with your PC?</p>
                 {isGuest && <span>For the best results, <a href="/register">register</a> or <a href="/login">log in</a>.</span>}
               </div>
-            )}
-            {!isLoading && currentConversation.supportCaseId && lastMessage.role === 'ai' && currentConversation.messages.length > 1 && (
-              <FixPrompt
-                key={lastMessage.id}
-                onFixed={lastMessage.responseId && lastMessage.turnId ? () => void handleSubmitFeedback(lastMessage.id, 'up') : undefined}
-                onSupportPost={() => startDraft(SUPPORT_POST_FROM_CHAT)}
-              />
             )}
           </div>
 
@@ -4850,12 +4718,6 @@ const ChatSession = ({
               <button key={item.id} type="button" className="wf-btn wf-btn-sm" disabled={isLoading || item.id === currentConversationId} onClick={() => handleSelectConversation(item.id)} aria-label={`Open approach ${index + 1}: ${item.title}`}>{index + 1}</button>
             ))}
           </div>
-        )}
-        {!isGuest && capabilities.features.guided_support && (guidedSupportOpen || currentConversation.supportCaseId) && (
-          <React.Suspense fallback={<div role="status" style={{ padding: '0 16px' }}>Loading troubleshooting tools…</div>}>
-            <GuidedSupportPanel key={currentConversationId} activeCase={activeSupportCase} onSelect={handleSelectSupportCase}
-              onUpdated={handleSupportCaseUpdated} disabled={isLoading || !isOnline} onManage={() => setSupportCasesOpen(true)} />
-          </React.Suspense>
         )}
         <ComposerSection
           inputStore={inputStore}
@@ -5022,23 +4884,6 @@ const ChatSession = ({
             conversationTitle={currentConversation.title}
             conversationRevision={currentCloudSynced ? currentConversation.cloudRevision : undefined}
             onShareCreated={() => setAnnouncement('A new share link was created. Its token is shown only in the share-links dialog.')}
-          />
-        </React.Suspense>
-      )}
-
-      {!isGuest && capabilities.features.guided_support && supportCasesOpen && (
-        <React.Suspense fallback={null}>
-          <SupportCasesDialog
-            open
-            onClose={() => setSupportCasesOpen(false)}
-            signedIn
-            currentConversationId={currentCloudSynced ? currentConversation.id : undefined}
-            attachmentIds={currentSupportAttachmentIds}
-            onCasesChange={cases => {
-              const selected = cases.find(item => item.id === currentConversation.supportCaseId);
-              if (selected) handleSupportCaseUpdated(selected);
-            }}
-            onForumHandoffCopied={() => setAnnouncement('Support case BBCode copied. Nothing was posted automatically.')}
           />
         </React.Suspense>
       )}

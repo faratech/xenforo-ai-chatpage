@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { APIError, ChatAPI, IncompleteStreamError } from '../services/api';
+import { ChatAPI, IncompleteStreamError } from '../services/api';
 
 const sse = (event: unknown) => `data: ${JSON.stringify(event)}\n\n`;
 const response = (chunks: string[]) => new Response(new ReadableStream<Uint8Array>({ start(controller) {
@@ -11,16 +11,15 @@ const body = () => {
   const calls = vi.mocked(fetch).mock.calls;
   return JSON.parse(String(calls[calls.length - 1]?.[1]?.body)) as Record<string, unknown>;
 };
-const card = { id: 'step_1', check: 'Check version', explanation: 'Identify the Windows build.', expected_result: 'A build number', evidence_ids: ['ev_1'] };
 
 beforeEach(() => { ChatAPI.setExpectedIdentityId('identity_test'); ChatAPI.setCsrfToken('csrf_test'); });
 afterEach(() => { ChatAPI.setExpectedIdentityId(''); ChatAPI.setCsrfToken(''); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-describe('guided support transport', () => {
-  it('includes selected case identity and revision but never browser-supplied provider opt-ins', async () => {
+describe('turn details and branches', () => {
+  it('never sends browser-supplied provider opt-ins', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response([sse({ type: 'chat.stream.completed' })])));
-    await ChatAPI.sendMessage('Help with this PC', { mode: 'troubleshoot', supportCaseId: 'case_1', supportCaseRevision: 3 });
-    expect(body()).toMatchObject({ mode: 'troubleshoot', support_case_id: 'case_1', support_case_revision: 3, expected_identity_id: 'identity_test' });
+    await ChatAPI.sendMessage('Help with this PC', { supportContractVersion: 1 });
+    expect(body()).toMatchObject({ support_contract_version: 1, expected_identity_id: 'identity_test' });
     expect(body()).not.toHaveProperty('chat_ui_support');
     expect(body()).not.toHaveProperty('chat_ui_evidence');
   });
@@ -29,15 +28,14 @@ describe('guided support transport', () => {
     const onDetails = vi.fn(), onActivity = vi.fn();
     const frames = sse({ type: 'response.output_text.delta', delta: 'The answer' })
       + sse({ type: 'response.completed', response: { id: 'resp_1' } })
-      + sse({ type: 'chat.context', context: { mode: 'troubleshoot', case_id: 'case_1', case_revision: 3, included_attachment_ids: [], history_items: 2, history_limit: 250, history_item_bytes: 32768 } })
+      + sse({ type: 'chat.context', context: { mode: 'chat', included_attachment_ids: [], history_items: 2, history_limit: 250, history_item_bytes: 32768 } })
       + sse({ type: 'chat.evidence', evidence: [{ id: 'ev_1', kind: 'microsoft', title: 'Microsoft Docs', url: 'https://learn.microsoft.com/windows' }] })
-      + sse({ type: 'chat.support_card', card })
       + sse({ type: 'chat.activity', activity: { id: 'tool_1', label: 'Checking sources', state: 'failed', detail: 'private raw error' } })
       + sse({ type: 'chat.stream.completed', response_id: 'resp_1' });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(Array.from({ length: Math.ceil(frames.length / 13) }, (_, index) => frames.slice(index * 13, index * 13 + 13)))));
     const result = await ChatAPI.sendMessage('Help', { onDetails, onActivity });
     expect(result.text).toBe('The answer');
-    expect(result.details).toMatchObject({ context: { case_id: 'case_1', case_revision: 3 }, cards: [card], evidence: [{ id: 'ev_1' }] });
+    expect(result.details).toMatchObject({ context: { mode: 'chat', history_items: 2 }, evidence: [{ id: 'ev_1' }] });
     expect(onDetails).toHaveBeenCalled();
     expect(onActivity).toHaveBeenLastCalledWith(expect.arrayContaining([expect.objectContaining({ id: 'tool_1', state: 'failed' })]));
     expect(JSON.stringify(onActivity.mock.calls)).not.toContain('private raw error');
@@ -45,7 +43,7 @@ describe('guided support transport', () => {
 
   it('does not accept provider completion as terminal even when presentation details exist', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response([
-      sse({ type: 'response.output_text.delta', delta: 'Partial answer' }), sse({ type: 'chat.support_card', card }), sse({ type: 'response.completed', response: { id: 'resp_1' } }),
+      sse({ type: 'response.output_text.delta', delta: 'Partial answer' }), sse({ type: 'chat.evidence', evidence: [{ id: 'ev_1', kind: 'web', title: 'Source' }] }), sse({ type: 'response.completed', response: { id: 'resp_1' } }),
     ])));
     await expect(ChatAPI.sendMessage('Help')).rejects.toBeInstanceOf(IncompleteStreamError);
   });
@@ -82,25 +80,14 @@ describe('guided support transport', () => {
 
   it('deduplicates repeated presentation events and filters malicious URLs/actions', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response([
-      sse({ type: 'chat.support_card', card }), sse({ type: 'chat.support_card', card: { ...card, execute: 'private action' } }),
+      sse({ type: 'chat.support_card', card: { id: 'step_1', execute: 'private action' } }),
       sse({ type: 'chat.evidence', evidence: [{ id: 'ev_1', title: 'Unsafe', kind: 'web', url: 'javascript:alert(1)', raw: 'private raw payload' }] }),
       sse({ type: 'chat.evidence', evidence: [{ id: 'ev_1', title: 'Unsafe', kind: 'web', url: 'javascript:alert(1)' }] }),
       sse({ type: 'chat.stream.completed' }),
     ])));
     const result = await ChatAPI.sendMessage('Help');
-    expect(result.details?.cards).toEqual([card]);
     expect(result.details?.evidence).toEqual([{ id: 'ev_1', title: 'Unsafe', kind: 'web' }]);
     expect(JSON.stringify(result.details)).not.toContain('private');
-  });
-
-  it('uses explicit compare-and-swap revisions for progress and preserves conflict errors', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'Revision conflict', code: 'revision_conflict' }), { status: 409, headers: { 'content-type': 'application/json' } })));
-    const progress = { confirmed_facts: ['Windows 11'], recent_changes: 'Updated driver', attempts: [{ id: 'step_1', check: 'Restart adapter', outcome: 'no_change' as const }] };
-    const pending = ChatAPI.updateSupportCaseProgress('case_1', 3, progress);
-    await expect(pending).rejects.toBeInstanceOf(APIError);
-    await expect(pending).rejects.toMatchObject({ status: 409, code: 'revision_conflict' });
-    expect(body()).toMatchObject({ action: 'updateSupportCaseProgress', case_id: 'case_1', expected_revision: 3, progress, _xfToken: 'csrf_test' });
-    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a fork operation tied to its source revision and explicit attachment selection', async () => {

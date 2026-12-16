@@ -43,7 +43,6 @@ const exportPayload = {
   feedback: [],
   attachments: [],
   shares: [],
-  support_cases: [],
 };
 
 const deleteResult = {

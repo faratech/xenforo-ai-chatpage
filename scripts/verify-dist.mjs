@@ -168,9 +168,11 @@ const totalJsGzipBytes = [...jsGzipSizes.values()].reduce((total, size) => total
 // 2026-11-03: 294 KiB covers the marked patch update and guest ad-slot timing
 // fix. With the same dependencies the clean build was 300031 gzip bytes and
 // the fix measured 300257 bytes. Per-entry limits remain unchanged.
+// 2026-12-16: 210 KiB, down from 294, after guided support was removed; that
+// build measured 195054 gzip bytes.
 // The strict 4 KiB bootstrap and 50 KiB ChatWindow caps below still protect
 // startup cost.
-const totalJsGzipBudget = 294 * 1024;
+const totalJsGzipBudget = 210 * 1024;
 if (process.env.CI || totalJsGzipBytes > totalJsGzipBudget) {
   console.log('JavaScript by chunk (gzip bytes)');
   for (const [file, bytes] of [...jsGzipSizes].sort((a, b) => b[1] - a[1])) {

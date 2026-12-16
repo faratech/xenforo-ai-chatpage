@@ -1,5 +1,5 @@
 import type { Message } from '../types';
-import type { ChatMode, ConversationLineage, SupportProgress } from './supportContracts';
+import type { ConversationLineage } from './supportContracts';
 
 /** Opaque pagination cursor returned by chat.php. */
 export interface CursorPageOptions {
@@ -19,9 +19,6 @@ export interface SavedConversationSummary {
   created_at: number;
   updated_at: number;
   message_count: number;
-  mode?: ChatMode;
-  support_case_id?: string;
-  support_case_revision?: number;
   lineage?: ConversationLineage;
 }
 
@@ -34,8 +31,6 @@ export interface SavedConversationDraft {
   title: string;
   messages: Message[];
   created_at?: number;
-  mode?: ChatMode;
-  support_case_id?: string;
 }
 
 export interface SavedConversationListResponse {
@@ -161,58 +156,6 @@ export interface ConversationShareListResponse {
   next_cursor: string | null;
 }
 
-export type SupportCaseStatus = 'open' | 'resolved' | 'archived';
-
-export interface PCProfile {
-  os_name?: string;
-  os_version?: string;
-  edition?: string;
-  build?: string;
-  architecture?: string;
-  device_type?: string;
-  manufacturer?: string;
-  model?: string;
-  cpu?: string;
-  memory_gb?: number;
-  gpu?: string;
-}
-
-export interface SupportCase {
-  id: string;
-  title: string;
-  description: string;
-  status: SupportCaseStatus;
-  pc_profile?: PCProfile;
-  conversation_ids: string[];
-  attachment_ids: string[];
-  revision: number;
-  created_at: number;
-  updated_at: number;
-  progress?: SupportProgress;
-}
-
-export interface SupportCaseDraft {
-  id?: string;
-  title: string;
-  description: string;
-  status?: SupportCaseStatus;
-  pc_profile?: PCProfile;
-  conversation_ids?: string[];
-  attachment_ids?: string[];
-  created_at?: number;
-}
-
-export interface SupportCaseListResponse {
-  success: true;
-  cases: SupportCase[];
-  next_cursor: string | null;
-}
-
-export interface SupportCaseResponse {
-  success: true;
-  case: SupportCase;
-}
-
 export type ChatAttachmentKind = 'image' | 'text';
 
 /** Exact attachment representation included in a server account-data export. */
@@ -240,7 +183,6 @@ export interface SavedChatDataExport {
   feedback: SavedChatDataFeedback[];
   attachments: SavedChatDataAttachment[];
   shares: ConversationShareListItem[];
-  support_cases: SupportCase[];
 }
 
 export interface SavedChatDataExportResponse {
@@ -286,7 +228,6 @@ export type ClientTelemetryEvent =
   | 'conversation_exported'
   | 'attachment_uploaded'
   | 'share_created'
-  | 'support_case_created'
   | 'tts_started'
   | 'tts_completed'
   | 'tts_failed';

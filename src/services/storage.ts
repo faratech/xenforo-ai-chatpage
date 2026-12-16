@@ -255,9 +255,6 @@ const normalizeConversation = (id: string, value: unknown): Conversation | null 
   if (typeof value.metadataUpdatedAt === 'number' && Number.isFinite(value.metadataUpdatedAt)) {
     conversation.metadataUpdatedAt = value.metadataUpdatedAt;
   }
-  if (value.mode === 'chat' || value.mode === 'troubleshoot') conversation.mode = value.mode;
-  if (typeof value.supportCaseId === 'string' && /^case_[a-f0-9]{32}$/.test(value.supportCaseId)) conversation.supportCaseId = value.supportCaseId;
-  if (typeof value.supportCaseRevision === 'number' && Number.isSafeInteger(value.supportCaseRevision) && value.supportCaseRevision > 0) conversation.supportCaseRevision = value.supportCaseRevision;
   const lineage = normalizeLineage(value.lineage);
   if (lineage) conversation.lineage = lineage;
   if (value.needsServerResync === true) conversation.needsServerResync = true;
@@ -437,9 +434,6 @@ export const mergeStores = (local: ChatStoreV5, remote: ChatStoreV5): ChatStoreV
     const priorMessages = new Map(otherContent.messages.map(message => [message.id, message]));
     conversations[id] = {
       ...contentWinner,
-      mode: contentWinner.mode ?? otherContent.mode,
-      supportCaseId: contentWinner.mode === 'chat' ? undefined : contentWinner.supportCaseId ?? otherContent.supportCaseId,
-      supportCaseRevision: Math.max(contentWinner.supportCaseRevision ?? 0, otherContent.supportCaseRevision ?? 0) || undefined,
       lineage: contentWinner.lineage ?? otherContent.lineage,
       messages: contentWinner.messages.map(message => {
         const prior = priorMessages.get(message.id);

@@ -239,41 +239,6 @@ describe('product capability contracts', () => {
     expect(lastJSONBody()).toMatchObject({ action: 'revokeConversationShare', share_id: 'share_1' });
   });
 
-  it('uses revision-safe support-case actions and pagination', async () => {
-    const supportCase = {
-      id: 'case_1', title: 'Blue screen', description: 'After update', status: 'open',
-      pc_profile: { os_name: 'Windows', memory_gb: 32 },
-      conversation_ids: ['conv_1'], attachment_ids: ['attachment_1'],
-      revision: 1, created_at: 10, updated_at: 20,
-    } as const;
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ success: true, cases: [], next_cursor: null }))
-      .mockResolvedValueOnce(jsonResponse({ success: true, case: supportCase }))
-      .mockResolvedValueOnce(jsonResponse({ success: true }));
-    vi.stubGlobal('fetch', fetchMock);
-
-    await ChatAPI.listSupportCases({ limit: 10, cursor: 'next' });
-    expect(lastJSONBody()).toMatchObject({ action: 'listSupportCases', limit: 10, cursor: 'next' });
-
-    await ChatAPI.upsertSupportCase({
-      title: supportCase.title,
-      description: supportCase.description,
-      pc_profile: supportCase.pc_profile,
-      conversation_ids: [...supportCase.conversation_ids],
-      attachment_ids: [...supportCase.attachment_ids],
-    }, 0);
-    expect(lastJSONBody()).toMatchObject({
-      action: 'upsertSupportCase',
-      expected_revision: 0,
-      case: { title: 'Blue screen', pc_profile: { memory_gb: 32 } },
-    });
-
-    await ChatAPI.deleteSupportCase('case_1', 1);
-    expect(lastJSONBody()).toMatchObject({
-      action: 'deleteSupportCase', case_id: 'case_1', expected_revision: 1,
-    });
-  });
-
   it('adds attachment handles to a normal streaming send', async () => {
     const encoder = new TextEncoder();
     const body = new ReadableStream<Uint8Array>({

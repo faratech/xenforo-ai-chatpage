@@ -38,8 +38,7 @@ export const chatErrorText = (error: unknown, partialSaved = false): string => {
     }
     if (error.code === 'timeout') return 'The AI service took too long to respond. Please retry.';
     if (error.code === 'network_error') return 'Network error. Check your connection and retry.';
-    if (error.code === 'revision_conflict') return 'The support case changed. Reload its saved facts, then retry your message.';
-    if (error.code === 'support_case_required' || error.code === 'support_case_switch_requires_new_chat') return 'Start a new chat or choose another support case to continue troubleshooting.';
+    if (error.code === 'revision_conflict') return 'This chat changed in another tab or device. Reload it, then retry your message.';
     if (error.retryable) return 'The AI service is temporarily unavailable. Please retry.';
   }
   return 'Failed to send the message. Please retry.';

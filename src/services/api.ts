@@ -19,10 +19,10 @@ import type {
 import { generateTurnId } from '../utils/ids';
 import type { TTSVoice } from './speech';
 import {
-  normalizeCapabilities, normalizeChatContext, normalizeEvidence, normalizeSupportCard,
-  type ChatCapabilities, type ChatMode, type ChatResponseDetails, type SupportProgress,
+  normalizeCapabilities, normalizeChatContext, normalizeEvidence,
+  type ChatCapabilities, type ChatResponseDetails,
 } from './supportContracts';
-export type { ChatCapabilities, ChatMode, ChatResponseDetails, SupportProgress, SupportCard, SupportOutcome } from './supportContracts';
+export type { ChatCapabilities, ChatResponseDetails } from './supportContracts';
 import type {
   ChatAttachmentDeleteResponse,
   ChatAttachmentResponse,
@@ -40,9 +40,6 @@ import type {
   SavedConversationListResponse,
   SavedConversationResponse,
   SavedConversationStateResponse,
-  SupportCaseDraft,
-  SupportCaseListResponse,
-  SupportCaseResponse,
 } from './apiContracts';
 
 export type {
@@ -60,7 +57,6 @@ export type {
   CursorPageOptions,
   DeleteAllSavedChatDataResponse,
   FeedbackRating,
-  PCProfile,
   SavedConversation,
   SavedConversationDraft,
   SavedConversationSummary,
@@ -68,9 +64,6 @@ export type {
   SavedChatDataExport,
   SavedChatDataExportResponse,
   SavedChatDataFeedback,
-  SupportCase,
-  SupportCaseDraft,
-  SupportCaseStatus,
 } from './apiContracts';
 
 const apiBase = ENV.getApiBase();
@@ -145,9 +138,6 @@ interface SendMessagePayload {
   has_local_history?: boolean;
   history?: ChatMessageHistoryItem[];
   attachment_ids?: string[];
-  mode?: ChatMode;
-  support_case_id?: string;
-  support_case_revision?: number;
   support_contract_version?: 1;
 }
 
@@ -600,14 +590,6 @@ export class ChatAPI {
     return normalizeCapabilities(result);
   }
 
-  static async updateSupportCaseProgress(caseId: string, expectedRevision: number, progress: SupportProgress): Promise<SupportCaseResponse> {
-    return fetchAPI<SupportCaseResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST', body: JSON.stringify(this.protectedPayload({
-        action: 'updateSupportCaseProgress', case_id: caseId, expected_revision: expectedRevision, progress,
-      })),
-    });
-  }
-
   static async forkConversation(options: {
     sourceConversationId: string; expectedRevision: number; forkMessageId: string;
     kind: 'branch' | 'edit' | 'regenerate'; attachmentIds?: string[];
@@ -643,9 +625,6 @@ export class ChatAPI {
       onChunk?: (partialText: string, annotations: Annotation[]) => void;
       onActivity?: (activities: StreamActivity[]) => void;
       onDetails?: (details: ChatResponseDetails) => void;
-      mode?: ChatMode;
-      supportCaseId?: string;
-      supportCaseRevision?: number;
       supportContractVersion?: 1;
     } = {}
   ): Promise<StreamingResponse> {
@@ -670,10 +649,7 @@ export class ChatAPI {
     const includeHistory = options.includeHistory || this.historyPromotedTurns.has(historyKey);
 
     const payload: SendMessagePayload = { message };
-    if (options.supportContractVersion === 1 || options.mode === 'troubleshoot' || options.supportCaseId) payload.support_contract_version = 1;
-    if (options.mode) payload.mode = options.mode;
-    if (options.supportCaseId) payload.support_case_id = options.supportCaseId;
-    if (options.supportCaseRevision !== undefined) payload.support_case_revision = options.supportCaseRevision;
+    if (options.supportContractVersion === 1) payload.support_contract_version = 1;
     if (this.expectedIdentityId) payload.expected_identity_id = this.expectedIdentityId;
     if (captchaToken) payload.captcha_token = captchaToken;
     if (conversationId) payload.client_conversation_id = conversationId;
@@ -958,16 +934,6 @@ export class ChatAPI {
           incoming.forEach(item => merged.set(item.id, item));
           details = { ...details, evidence: [...merged.values()].slice(0, 20) };
           onDetails?.(details);
-          break;
-        }
-        case 'chat.support_card': {
-          const card = normalizeSupportCard(parsedData.card);
-          if (card) {
-            const cards = new Map((details.cards ?? []).map(item => [item.id, item]));
-            cards.set(card.id, card);
-            details = { ...details, cards: [...cards.values()].slice(0, 20) };
-            onDetails?.(details);
-          }
           break;
         }
         case 'chat.activity': {
@@ -1498,66 +1464,6 @@ export class ChatAPI {
       body: JSON.stringify(this.protectedPayload({
         action: 'revokeConversationShare',
         share_id: shareId,
-      })),
-    });
-  }
-
-  static async listSupportCases(
-    options: CursorPageOptions = {},
-  ): Promise<SupportCaseListResponse> {
-    return fetchAPI<SupportCaseListResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'listSupportCases',
-        ...(options.limit === undefined ? {} : { limit: options.limit }),
-        ...(options.cursor ? { cursor: options.cursor } : {}),
-      })),
-    });
-  }
-
-  static async getSupportCase(
-    caseId: string,
-    options: { signal?: AbortSignal } = {},
-  ): Promise<SupportCaseResponse> {
-    return fetchAPI<SupportCaseResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'getSupportCase',
-        case_id: caseId,
-      })),
-    });
-  }
-
-  static async upsertSupportCase(
-    supportCase: SupportCaseDraft,
-    expectedRevision: number,
-    options: { signal?: AbortSignal } = {},
-  ): Promise<SupportCaseResponse> {
-    return fetchAPI<SupportCaseResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'upsertSupportCase',
-        case: supportCase,
-        expected_revision: expectedRevision,
-      })),
-    });
-  }
-
-  static async deleteSupportCase(
-    caseId: string,
-    expectedRevision: number,
-    options: { signal?: AbortSignal } = {},
-  ): Promise<{ success: true }> {
-    return fetchAPI<{ success: true }>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'deleteSupportCase',
-        case_id: caseId,
-        expected_revision: expectedRevision,
       })),
     });
   }

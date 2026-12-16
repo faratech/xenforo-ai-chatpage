@@ -165,13 +165,10 @@ export interface ChatActionsMenuProps {
   attachmentBusy: boolean;
   canBranch: boolean;
   hasCloudRevision: boolean;
-  guidedSupportEnabled: boolean;
   onSupportPost: () => void;
   onRename: () => void;
   onBranch: () => void;
   onShareLinks: () => void;
-  onTroubleshoot: () => void;
-  onSupportCases: () => void;
   onExport: () => void;
   onPrint: () => void;
   onUsage: () => void;
@@ -190,13 +187,10 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
   attachmentBusy,
   canBranch,
   hasCloudRevision,
-  guidedSupportEnabled,
   onSupportPost,
   onRename,
   onBranch,
   onShareLinks,
-  onTroubleshoot,
-  onSupportCases,
   onExport,
   onPrint,
   onUsage,
@@ -252,16 +246,6 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
         </button>
       )}
       <div className="wf-menu-divider" role="separator" />
-      {!isGuest && guidedSupportEnabled && (
-        <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={onTroubleshoot}>
-          <Icon name="troubleshoot" />Troubleshoot Windows
-        </button>
-      )}
-      {!isGuest && guidedSupportEnabled && (
-        <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={onSupportCases}>
-          <Icon name="lifebuoy" />Support cases
-        </button>
-      )}
       <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={onExport}>
         <Icon name="download" />Export conversation
       </button>

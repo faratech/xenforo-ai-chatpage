@@ -646,17 +646,9 @@ export const AttachmentTray = ({
     );
   }
 
-  const fileIcon = (
-    <svg width={15} height={15} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
-      <path d="M6 2c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6H6zm7 7V3.5L18.5 9H13z" />
-    </svg>
-  );
+  const fileIcon = <Icon name="file" size={15} />;
 
-  const cloudUploadIcon = (
-    <svg width={22} height={22} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false" style={{ flexShrink: 0, color: dragActive ? 'var(--wf-primary)' : 'inherit' }}>
-      <path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z" />
-    </svg>
-  );
+  const cloudUploadIcon = <Icon name="cloudUp" size={22} style={{ color: dragActive ? 'var(--wf-primary)' : 'inherit' }} />;
 
   const percent = progress ? Math.round(100 * progress.completed / progress.total) : 0;
   const uploadProgress = busy && progress && (

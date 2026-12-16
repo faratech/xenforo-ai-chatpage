@@ -155,7 +155,7 @@ describe('source side panel', () => {
       />
     );
     render(
-      <SourcePanelContext value={{ pcProfile: [['Version', 'Windows 11 25H2']] }}>
+      <SourcePanelContext value>
         {answer('one')}
         {answer('two')}
         <div id={SOURCE_PANEL_ID} />
@@ -164,14 +164,13 @@ describe('source side panel', () => {
     return document.getElementById(SOURCE_PANEL_ID)!;
   };
 
-  it('opens from a citation, focuses that source and shows the case PC', async () => {
+  it('opens from a citation, and focuses that source', async () => {
     const panel = renderWithPanel();
     expect(panel).toBeEmptyDOMElement();
     fireEvent.click(screen.getAllByRole('button', { name: 'Go to source 1' })[0]);
     const row = panel.querySelector('[data-source-row-index="1"]');
     expect(row).toHaveFocus();
     expect(row).toHaveAttribute('data-source-highlighted', 'true');
-    expect(panel).toHaveTextContent('Windows 11 25H2');
   });
 
   it('shows one answer at a time and returns focus when closed', async () => {

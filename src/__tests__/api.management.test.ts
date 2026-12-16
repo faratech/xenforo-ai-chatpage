@@ -163,7 +163,6 @@ describe('saved chat account-data API contracts', () => {
           expires_at: 2,
           revoked_at: 3,
         }],
-        support_cases: [],
       },
     } satisfies SavedChatDataExportResponse;
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(response)));

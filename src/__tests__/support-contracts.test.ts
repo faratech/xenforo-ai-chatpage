@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_CHAT_CAPABILITIES, normalizeCapabilities, normalizeChatContext,
-  normalizeEvidence, normalizeLineage, normalizeResponseDetails, normalizeSupportCard,
+  normalizeEvidence, normalizeLineage, normalizeResponseDetails,
 } from '../services/supportContracts';
-
-const card = { id: 'step_1', check: 'Check version', explanation: 'Identify applicable guidance', expected_result: 'A build number', evidence_ids: ['ev_1'] };
 
 describe('public support presentation contracts', () => {
   it.each(['javascript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'https://user:secret@example.com/docs', 'file:///etc/passwd'])('omits unsafe evidence links: %s', url => {
@@ -25,27 +23,17 @@ describe('public support presentation contracts', () => {
     expect(normalizeEvidence([{ id: 'diag_1', kind: 'diagnostic', title: 'reviewed.log', line_start: 8, line_end: 2 }])[0]).not.toHaveProperty('line_end');
   });
 
-  it('does not carry executable actions or provider payloads into support cards', () => {
-    expect(normalizeSupportCard({ ...card, command: 'Get-ComputerInfo', execute: 'dangerous', raw: 'private' })).toEqual({ ...card, command: 'Get-ComputerInfo' });
-    expect(normalizeSupportCard({ ...card, id: '<script>' })).toBeUndefined();
-    expect(normalizeSupportCard({ ...card, check: ' ' })).toBeUndefined();
-    expect(normalizeSupportCard({ ...card, command: 'x'.repeat(4001) })).not.toHaveProperty('command');
-    expect(normalizeSupportCard(null)).toBeUndefined();
-  });
-
   it('fails closed on absent capabilities and cannot raise server limits beyond frontend rails', () => {
     expect(normalizeCapabilities(null)).toBe(DEFAULT_CHAT_CAPABILITIES);
-    const result = normalizeCapabilities({ version: 1, features: { guided_support: true, support_cards: 'true' }, limits: { max_attachments: 999, max_total_text_bytes: 64 } });
-    expect(result.features.guided_support).toBe(true);
-    expect(result.features.support_cards).toBe(false);
-    expect(result.modes).toEqual(['chat', 'troubleshoot']);
+    const result = normalizeCapabilities({ version: 1, features: { branches: true, diagnostics: 'true', guided_support: true }, limits: { max_attachments: 999, max_total_text_bytes: 64 } });
+    expect(result.features).toEqual({ branches: true, diagnostics: false });
     expect(result.limits.max_attachments).toBe(4);
     expect(result.limits.max_total_text_bytes).toBe(64);
   });
 
   it('rejects malformed recovery context and incomplete branch lineage', () => {
-    expect(normalizeChatContext({ mode: 'troubleshoot', history_items: 2, history_limit: 250, history_item_bytes: 32768, raw_prompt: 'private' })).toEqual({ mode: 'troubleshoot', history_items: 2, history_limit: 250, history_item_bytes: 32768, included_attachment_ids: [] });
-    expect(normalizeChatContext({ mode: 'troubleshoot', history_items: Infinity })).toBeUndefined();
+    expect(normalizeChatContext({ mode: 'chat', history_items: 2, history_limit: 250, history_item_bytes: 32768, raw_prompt: 'private' })).toEqual({ mode: 'chat', history_items: 2, history_limit: 250, history_item_bytes: 32768, included_attachment_ids: [] });
+    expect(normalizeChatContext({ mode: 'chat', history_items: Infinity })).toBeUndefined();
     expect(normalizeLineage({ parent_conversation_id: 'conv_1', fork_message_id: 'message_1' })).toBeUndefined();
     expect(normalizeLineage({ parent_conversation_id: 'conv_1', fork_message_id: 'message_1', family_id: 'conv_1', raw: 'private' })).toEqual({ parent_conversation_id: 'conv_1', fork_message_id: 'message_1', family_id: 'conv_1' });
     expect(normalizeResponseDetails({ raw: 'private' })).toBeUndefined();

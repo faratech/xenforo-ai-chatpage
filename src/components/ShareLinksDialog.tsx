@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from './Tooltip';
 import { BannerAlert, Spinner, useCompactLayout } from './StartupPrimitives';
+import { Icon } from './icons';
 import {
   NativeChip,
   NativeDialog,
@@ -97,13 +98,6 @@ const errorText = (error: unknown, fallback: string): string => {
   return fallback;
 };
 
-const svg = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': true as const, focusable: 'false' as const, style: { flexShrink: 0 } };
-const LinkIcon = () => <svg {...svg} style={{ flexShrink: 0, color: 'var(--wf-primary)' }}><path d="M17 7h-4v2h4c1.65 0 3 1.35 3 3s-1.35 3-3 3h-4v2h4c2.76 0 5-2.24 5-5s-2.24-5-5-5zm-6 8H7c-1.65 0-3-1.35-3-3s1.35-3 3-3h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-2zm-3-4h8v2H8z" /></svg>;
-const AddLinkIcon = () => <svg {...svg}><path d="M8 11h8v2H8v-2zm12.1 1H22c0-2.76-2.24-5-5-5h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1zM3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM19 12h-2v3h-3v2h3v3h2v-3h3v-2h-3v-3z" /></svg>;
-const BlockIcon = () => <svg {...svg}><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9C4.63 15.55 4 13.85 4 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1C19.37 8.45 20 10.15 20 12c0 4.42-3.58 8-8 8z" /></svg>;
-const CopyIcon = () => <svg {...svg}><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z" /></svg>;
-const RefreshIcon = () => <svg {...svg}><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" /></svg>;
-const CloseIcon = () => <svg {...svg}><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>;
 
 export const ShareLinksDialog = ({
   open,
@@ -364,8 +358,7 @@ export const ShareLinksDialog = ({
         aria-labelledby="share-links-title"
       >
         <NativeDialogTitle id="share-links-title" style={{ position: 'relative', paddingRight: 52 }}>
-          <div className="wf-row" style={{ alignItems: 'center', gap: 10 }}>
-            <LinkIcon />
+          <div>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>Share links</div>
               <div style={{ fontSize: '0.82rem', fontWeight: 400, color: 'var(--wf-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -383,7 +376,7 @@ export const ShareLinksDialog = ({
                 disabled={mutation !== null}
                 style={{ position: 'absolute', right: 12, top: 12 }}
               >
-                <CloseIcon />
+                <Icon name="close" />
               </button>
             </span>
           </Tooltip>
@@ -397,12 +390,12 @@ export const ShareLinksDialog = ({
               <BannerAlert severity="info">Save this conversation before managing public snapshots.</BannerAlert>
             ) : (
               <>
-                <BannerAlert severity="info">
+                <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
                   Anyone with an active link can read its snapshot. Existing token URLs are never shown again and cannot be recovered; revoke a lost link and create a new one.
-                </BannerAlert>
+                </p>
 
                 {canCreate ? (
-                  <section aria-labelledby="create-share-heading" className="wf-card">
+                  <section aria-labelledby="create-share-heading">
                     <h3 id="create-share-heading" style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>
                       Create a fresh snapshot
                     </h3>
@@ -427,7 +420,7 @@ export const ShareLinksDialog = ({
                         disabled={mutation !== null}
                         style={{ whiteSpace: 'nowrap', minHeight: 38 }}
                       >
-                        {mutation === 'create' ? <Spinner size={16} aria-hidden /> : <AddLinkIcon />}
+                        {mutation === 'create' ? <Spinner size={16} aria-hidden /> : <Icon name="plus" />}
                         Create link
                       </button>
                     </div>
@@ -468,7 +461,7 @@ export const ShareLinksDialog = ({
                         onClick={() => { void copyNewLink(newLink); }}
                         style={{ whiteSpace: 'nowrap', minHeight: 36 }}
                       >
-                        <CopyIcon />
+                        <Icon name="copy" />
                         Copy link
                       </button>
                     </div>
@@ -508,7 +501,7 @@ export const ShareLinksDialog = ({
                           onClick={() => { void loadFirstPage(); }}
                           disabled={listLoading || mutation !== null}
                         >
-                          <RefreshIcon />
+                          <Icon name="refresh" />
                         </button>
                       </span>
                     </Tooltip>
@@ -568,7 +561,7 @@ export const ShareLinksDialog = ({
                                   }}
                                   disabled={mutation !== null}
                                 >
-                                  <BlockIcon />
+                                  <Icon name="ban" />
                                   Revoke
                                 </button>
                               )}
@@ -643,7 +636,7 @@ export const ShareLinksDialog = ({
             disabled={mutation !== null}
             aria-busy={mutation === 'revoke'}
           >
-            {mutation === 'revoke' ? <Spinner size={16} aria-hidden /> : <BlockIcon />}
+            {mutation === 'revoke' ? <Spinner size={16} aria-hidden /> : <Icon name="ban" />}
             Revoke link
           </button>
         </NativeDialogActions>

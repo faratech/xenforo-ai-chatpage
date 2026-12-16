@@ -509,7 +509,6 @@
   #react-chat-container .wf-sidebar-desktop,
   #react-chat-container .wf-source-panel-host,
   #react-chat-container .wf-chat-header,
-  #react-chat-container .wf-fix-prompt,
   #react-chat-container .message-actions,
   #react-chat-container .wf-input-area,
   #react-chat-container .wf-chat-ad { display: none !important; }
@@ -616,6 +615,7 @@
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.015em;
+  text-wrap: balance;
 }
 #react-chat-container .wf-greeting p + span {
   display: block;
@@ -690,8 +690,11 @@
   font-size: 12px;
   line-height: 1.5;
 }
+#react-chat-container .wf-caption-short { display: none; }
 @media (max-width: 599px) {
   #react-chat-container article .wf-msg-time { display: none; }
+  #react-chat-container .wf-caption-long { display: none; }
+  #react-chat-container .wf-caption-short { display: inline; }
 }
 @media (hover: hover) and (pointer: fine) {
   #react-chat-container article .wf-msg-time { opacity: 0; }
@@ -760,18 +763,6 @@
   gap: 8px;
   margin-top: 4px;
 }
-#react-chat-container .wf-fix-prompt {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  max-width: 716px;
-  margin: 0 auto;
-  padding: 4px 18px 16px;
-  color: var(--wf-muted);
-  font-size: 14px;
-}
-
 /* ===== Citations and sources ===== */
 #react-chat-container .wf-inline-citation {
   appearance: none;
@@ -881,11 +872,6 @@
   background-color: var(--wf-paper);
 }
 #react-chat-container .wf-source-panel .wf-source-row { padding-block: 8px; }
-#react-chat-container .wf-panel-pc { margin-top: 24px; padding: 0 8px; font-size: 14px; }
-#react-chat-container .wf-panel-pc dl { margin: 8px 0 0; display: grid; gap: 6px; }
-#react-chat-container .wf-panel-pc dl div { display: flex; gap: 12px; }
-#react-chat-container .wf-panel-pc dt { width: 80px; flex-shrink: 0; color: var(--wf-muted); }
-#react-chat-container .wf-panel-pc dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 899px) {
   #react-chat-container .wf-chat-window { position: relative; }
   #react-chat-container .wf-source-panel-host {
@@ -1191,7 +1177,7 @@
   background-color: var(--wf-primary-hover);
 }
 #react-chat-container .wf-btn-outlined {
-  border-color: var(--wf-border);
+  border-color: var(--wf-border-strong);
   color: var(--wf-text);
 }
 #react-chat-container .wf-btn-inherit {
@@ -2136,6 +2122,19 @@
   background: var(--wf-bg);
 }
 
+#react-chat-container .wf-section-title {
+  margin: 0;
+  color: var(--wf-text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+#react-chat-container .wf-section-divided {
+  border-top: 1px solid var(--wf-border);
+  padding-top: 24px;
+}
+
 #react-chat-container .wf-pre-box {
   margin: 8px 0 0;
   padding: 10px 12px;
@@ -2190,6 +2189,8 @@
 }
 
 #react-chat-container .wf-dialog-surface.is-fullscreen {
+  /* The backdrop's padding would otherwise shrink it and leave side gaps. */
+  flex-shrink: 0;
   width: 100vw;
   max-width: 100vw;
   height: 100dvh;
@@ -2211,6 +2212,5 @@
   #react-chat-container .wf-sidebar-search-box,
   #react-chat-container .wf-sidebar-row-btn,
   #react-chat-container .wf-sidebar-tab { min-height: 44px; }
-  #react-chat-container .wf-sources-trigger,
-  #react-chat-container .wf-fix-prompt .wf-btn { min-height: 44px; }
+  #react-chat-container .wf-sources-trigger { min-height: 44px; }
 }

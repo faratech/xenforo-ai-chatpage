@@ -3,7 +3,6 @@ import { use, useState, useCallback, useEffect, useId, useMemo, useRef, memo, la
 import { Tooltip } from './Tooltip';
 import { AssistantCard, TypingIndicator, UserCard } from './MessageCards';
 import { TurnInProgress } from './turnState';
-import { CheckIcon } from './StartupPrimitives';
 import { Icon } from './icons';
 import { SOURCE_PANEL_EVENT, SOURCE_PANEL_ID, SourcePanelContext } from './sourcePanel';
 import type { Annotation, MessageProps } from '../types';
@@ -16,10 +15,6 @@ import {
 } from '../utils/helpers';
 import { ASSISTANT_NAME } from '../config/brand';
 import { loadLazyModule } from '../services/lazyImport';
-const SupportResponseDetails = lazy(() => loadLazyModule(async () => {
-  const module = await import('./SupportResponseDetails');
-  return { default: module.SupportResponseDetails };
-}));
 const MessageOverlays = lazy(() => loadLazyModule(async () => {
   const module = await import('./MessageOverlays');
   return { default: module.MessageOverlays };
@@ -345,7 +340,6 @@ const SourcesList = ({
   /** Present only in the side panel, which never folds its list. */
   onClose?: () => void;
 }) => {
-  const pcProfile = use(SourcePanelContext)?.pcProfile;
   const hiddenCount = annotations.length - COLLAPSED_SOURCE_COUNT;
 
   return (
@@ -405,14 +399,6 @@ const SourcesList = ({
           );
         })}
       </ol>
-      {onClose && Boolean(pcProfile?.length) && (
-        <div className="wf-panel-pc">
-          <h3 className="wf-sources-title">Your PC</h3>
-          <dl>
-            {pcProfile?.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-          </dl>
-        </div>
-      )}
       {!onClose && hiddenCount > 0 && (
         <button
           className="wf-btn wf-btn-sm wf-source-toggle"
@@ -512,8 +498,6 @@ export const Message = memo<MessageComponentProps>(({ msg,
   isLastMessage,
   isLastUserMessage,
   canBranch = false,
-  showSupportDetails = true,
-  onSupportOutcome,
   isStreaming,
   isBusy: readOnly = false,
   isSpeaking = false,
@@ -534,16 +518,14 @@ export const Message = memo<MessageComponentProps>(({ msg,
   const [feedbackDialogOpen, setFeedbackDialogOpen] = useState(false);
   const [feedbackReason, setFeedbackReason] = useState('');
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
-  const usesSourcePanel = use(SourcePanelContext) !== null;
+  const usesSourcePanel = use(SourcePanelContext);
   const [sourcePanelOpen, setSourcePanelOpen] = useState(false);
   const sourceTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [highlightedSourceIndex, setHighlightedSourceIndex] = useState<number | null>(null);
   const [actionsMenuAnchor, setActionsMenuAnchor] = useState<HTMLElement | null>(null);
   const [menuOpensUp, setMenuOpensUp] = useState(false);
-  // React's use(context) subscribes only while the edit menu or support
-  // controls need it. Copy-only triggers stay usable during an answer.
-  const needsBusyState = (isUser && (!onCopyPermalink || actionsMenuAnchor !== null))
-    || (showSupportDetails && !!msg.details);
+  // React's use(context) subscribes only while the edit menu needs it. Copy-only triggers stay usable during an answer.
+  const needsBusyState = isUser && (!onCopyPermalink || actionsMenuAnchor !== null);
   const isBusy = readOnly || (needsBusyState && use(TurnInProgress));
   const sourcesListId = useId();
   const actionsMenuId = useId();
@@ -857,7 +839,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
     <div className="message-actions">
       <Tooltip title={copyStatus === 'copied' ? 'Copied!' : copyStatus === 'failed' ? 'Copy failed' : 'Copy'}>
         <button type="button" className="wf-icon-btn" onClick={() => { void handleCopy(); }} aria-label="Copy message content">
-          {copyStatus === 'copied' ? <CheckIcon size={18} /> : <Icon name="copy" />}
+          {copyStatus === 'copied' ? <Icon name="check" /> : <Icon name="copy" />}
         </button>
       </Tooltip>
 
@@ -1017,7 +999,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
       </div>
       <div className="wf-msg-editor-actions">
         <button type="button" className="wf-btn wf-btn-contained wf-btn-sm" onClick={handleEdit}>
-          <CheckIcon size={16} />
+          <Icon name="check" size={16} />
           Save
         </button>
         <button type="button" className="wf-btn wf-btn-sm" onClick={closeEditorAndRestoreFocus}>
@@ -1061,7 +1043,6 @@ export const Message = memo<MessageComponentProps>(({ msg,
               />
               </div>
             )}
-            {showSupportDetails && msg.details && !isStreaming && <Suspense fallback={<span role="status" className="wf-msg-time">Loading evidence…</span>}><SupportResponseDetails details={msg.details} onOutcome={onSupportOutcome} disabled={isBusy} /></Suspense>}
           </AssistantCard>
         )}
       </div>

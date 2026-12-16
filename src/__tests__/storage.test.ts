@@ -85,11 +85,10 @@ describe('storage migrations', () => {
     expect(storage.getItem(keys.legacyStoreV4)).toBe(legacy);
   });
 
-  it('imports a newer v4 transcript and draft without losing immutable support context or branch lineage', () => {
+  it('imports a newer v4 transcript and draft without losing branch lineage', () => {
     const keys = storageKeys('support-mixed-tabs');
     const current = emptyStore();
     current.conversations.conv_old = conversation('conv_old', 1000, {
-      mode: 'troubleshoot', supportCaseId: `case_${'a'.repeat(32)}`, supportCaseRevision: 4,
       lineage: { parent_conversation_id: 'conv_parent', fork_message_id: 'm1', family_id: 'conv_parent' },
     });
     saveStore('support-mixed-tabs', current, 'conv_old');
@@ -97,9 +96,7 @@ describe('storage migrations', () => {
     const restored = loadStore('support-mixed-tabs').store.conversations.conv_old;
     expect(restored.updatedAt).toBe(3000);
     expect(restored.draft).toBe('New draft in older tab');
-    expect(restored.supportCaseId).toBe(current.conversations.conv_old.supportCaseId);
     expect(restored.lineage).toEqual(current.conversations.conv_old.lineage);
-    expect(restored.mode).toBe('troubleshoot');
   });
   it('migrates the per-user v2 map into a v4 envelope exactly once', () => {
     const keys = storageKeys('42');

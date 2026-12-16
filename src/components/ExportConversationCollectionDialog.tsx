@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { BannerAlert } from './StartupPrimitives';
+import { Icon } from './icons';
 import {
   NativeDialog,
   NativeDialogActions,
@@ -25,10 +26,6 @@ export interface ConversationCollectionExportOutcome {
   conversationCount: number;
 }
 
-const iconProps = { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': true as const, focusable: 'false' as const, style: { flexShrink: 0, marginTop: 2 } };
-const DownloadIcon = () => <svg {...iconProps} style={{ flexShrink: 0, color: 'var(--wf-primary)' }}><path d="M18 15v3H6v-3H4v3c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2v-3h-2zm-1-4-1.41-1.41L13 12.17V4h-2v8.17L8.41 9.59 7 11l5 5 5-5z" /></svg>;
-const ArticleIcon = () => <svg {...iconProps}><path d="M19 5v14H5V5h14m0-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z" /></svg>;
-const JsonIcon = () => <svg {...iconProps}><path d="M4 7.25C4 6.56 4.56 6 5.25 6H7V4H5.25C3.46 4 2 5.46 2 7.25v2.5c0 .69-.56 1.25-1.25 1.25H0v2h.75c.69 0 1.25.56 1.25 1.25v2.5C2 18.54 3.46 20 5.25 20H7v-2H5.25C4.56 18 4 17.44 4 16.75v-2.5c0-1.01-.46-1.91-1.19-2.5.73-.59 1.19-1.49 1.19-2.5v-2.5zm19.25 3.75c-.69 0-1.25-.56-1.25-1.25v-2.5C22 5.46 20.54 4 18.75 4H17v2h1.75c.69 0 1.25.56 1.25 1.25v2.5c0 1.01.46 1.91 1.19 2.5-.73.59-1.19 1.49-1.19 2.5v2.5c0 .69-.56 1.25-1.25 1.25H17v2h1.75c1.79 0 3.25-1.46 3.25-3.25v-2.5c0-.69.56-1.25 1.25-1.25H24v-2h-.75z" /></svg>;
 
 interface CollectionExportChoiceProps {
   title: string;
@@ -105,10 +102,7 @@ const OpenCollectionDialog = ({
       aria-describedby="wf-export-selected-description"
     >
       <NativeDialogTitle id="wf-export-selected-title">
-        <span className="wf-row">
-          <DownloadIcon />
-          <span>Export selected chats</span>
-        </span>
+        Export selected chats
       </NativeDialogTitle>
       <NativeDialogContent dividers>
         <div className="wf-stack">
@@ -122,14 +116,14 @@ const OpenCollectionDialog = ({
           <CollectionExportChoice
             title="Download Markdown"
             description="A readable document with every selected transcript and its normalized sources."
-            icon={<ArticleIcon />}
+            icon={<Icon name="file" />}
             disabled={!hasConversations}
             onClick={() => download('markdown')}
           />
           <CollectionExportChoice
             title="Download JSON"
             description="A structured backup that preserves every selected conversation in one file."
-            icon={<JsonIcon />}
+            icon={<Icon name="code" />}
             disabled={!hasConversations}
             onClick={() => download('json')}
           />

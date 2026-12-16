@@ -6,7 +6,6 @@ import type { ChatStoreV5 } from '../types';
 const apiMocks = vi.hoisted(() => ({
   getChatCapabilities: vi.fn(),
   forkConversation: vi.fn(),
-  updateSupportCaseProgress: vi.fn(),
   sendMessage: vi.fn(),
   getUsage: vi.fn(),
   clearConversation: vi.fn(),
@@ -27,10 +26,6 @@ const apiMocks = vi.hoisted(() => ({
   revokeConversationShare: vi.fn(),
   uploadChatAttachment: vi.fn(),
   deleteChatAttachment: vi.fn(),
-  listSupportCases: vi.fn(),
-  getSupportCase: vi.fn(),
-  upsertSupportCase: vi.fn(),
-  deleteSupportCase: vi.fn(),
   exportSavedChatData: vi.fn(),
   deleteAllSavedChatData: vi.fn(),
 }));
@@ -43,7 +38,6 @@ vi.mock('../services/api', async importOriginal => {
       ...actual.ChatAPI,
       getChatCapabilities: apiMocks.getChatCapabilities,
       forkConversation: apiMocks.forkConversation,
-      updateSupportCaseProgress: apiMocks.updateSupportCaseProgress,
       sendMessage: apiMocks.sendMessage,
       getUsage: apiMocks.getUsage,
       clearConversation: apiMocks.clearConversation,
@@ -59,10 +53,6 @@ vi.mock('../services/api', async importOriginal => {
       revokeConversationShare: apiMocks.revokeConversationShare,
       uploadChatAttachment: apiMocks.uploadChatAttachment,
       deleteChatAttachment: apiMocks.deleteChatAttachment,
-      listSupportCases: apiMocks.listSupportCases,
-      getSupportCase: apiMocks.getSupportCase,
-      upsertSupportCase: apiMocks.upsertSupportCase,
-      deleteSupportCase: apiMocks.deleteSupportCase,
       exportSavedChatData: apiMocks.exportSavedChatData,
       deleteAllSavedChatData: apiMocks.deleteAllSavedChatData,
     },
@@ -146,9 +136,8 @@ beforeAll(() => {
 
 beforeEach(() => {
   mobileViewport = false;
-  apiMocks.getChatCapabilities.mockReset().mockResolvedValue({ success: true, version: 1, modes: ['chat'], features: { guided_support: false, diagnostics: false, branches: false, support_cards: false }, limits: { max_attachments: 4, max_image_bytes: 8388608, max_text_file_bytes: 1048576, max_total_text_bytes: 131072, max_total_image_bytes: 10485760 } });
+  apiMocks.getChatCapabilities.mockReset().mockResolvedValue({ success: true, version: 1, features: { diagnostics: false, branches: false }, limits: { max_attachments: 4, max_image_bytes: 8388608, max_text_file_bytes: 1048576, max_total_text_bytes: 131072, max_total_image_bytes: 10485760 } });
   apiMocks.forkConversation.mockReset();
-  apiMocks.updateSupportCaseProgress.mockReset();
   window.history.replaceState(null, '', '/');
   window.localStorage.clear();
   apiMocks.sendMessage.mockReset();
@@ -177,10 +166,6 @@ beforeEach(() => {
   apiMocks.revokeConversationShare.mockReset().mockResolvedValue({ success: true });
   apiMocks.uploadChatAttachment.mockReset();
   apiMocks.deleteChatAttachment.mockReset().mockResolvedValue({ success: true, deferred_cleanup: false });
-  apiMocks.listSupportCases.mockReset().mockResolvedValue({ success: true, cases: [], next_cursor: null });
-  apiMocks.getSupportCase.mockReset();
-  apiMocks.upsertSupportCase.mockReset();
-  apiMocks.deleteSupportCase.mockReset();
   apiMocks.exportSavedChatData.mockReset();
   apiMocks.deleteAllSavedChatData.mockReset();
   delete window.turnstile;

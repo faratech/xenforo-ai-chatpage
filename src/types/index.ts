@@ -94,9 +94,6 @@ export interface Conversation {
    * then clears the marker on success.
    */
   needsServerResync?: boolean;
-  supportCaseId?: string;
-  supportCaseRevision?: number;
-  mode?: 'chat' | 'troubleshoot';
   lineage?: ConversationLineage;
 }
 
@@ -251,9 +248,6 @@ export interface MessageProps {
   onEdit: (messageId: string, newContent: string) => boolean;
   onRegenerate: (messageId: string) => void;
   canBranch?: boolean;
-  /** Whether saved guided-support evidence and case cards may be displayed. */
-  showSupportDetails?: boolean;
-  onSupportOutcome?: (card: import('../services/supportContracts').SupportCard, outcome: import('../services/supportContracts').SupportOutcome, observed: string) => Promise<void>;
   onRetry: (messageId: string) => void;
   isLastMessage: boolean;
   isLastUserMessage?: boolean;

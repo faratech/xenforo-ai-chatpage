@@ -10,7 +10,7 @@ add-on, XenForo templates, or the production `chat.php` / `tts.php` backends.
 Those live on the XenForo host; this app expects them at the endpoints
 described under [XenForo backend integration](#xenforo-backend-integration).
 The PHP files under `scripts/` are companion contracts, runtime helpers, and a
-migration for the guided-support backend — not a complete backend.
+migration for the optional support backend — not a complete backend.
 
 ## Prerequisites
 
@@ -162,7 +162,7 @@ Successful responses are JSON objects whose exact shapes are typed in
 | `uploadChatAttachment` | `multipart/form-data` upload (`file`, `_xfToken`); 60-second deadline. Not JSON. |
 | `deleteChatAttachment` | Deletes an uploaded attachment by `attachment_id`. |
 | `listConversationShares` / `createConversationShare` / `getConversationShare` / `revokeConversationShare` | Share-link lifecycle; `getConversationShare` takes only a `token`. |
-| `listSupportCases` / `getSupportCase` / `upsertSupportCase` / `deleteSupportCase` / `updateSupportCaseProgress` / `forkConversation` | Guided-support cases, progress compare-and-swap, and conversation branching. See [Guided Windows support](#guided-windows-support). |
+| `forkConversation` | Conversation branching. See [Diagnostics and branches](#diagnostics-and-branches). |
 | `exportSavedChatData` / `deleteAllSavedChatData` | Account data export and deletion. |
 
 Error responses are JSON read by `readErrorResponse()`: the client looks for
@@ -178,8 +178,7 @@ Sending a message is a separate call shape on the same endpoint: `POST
 (`SendMessagePayload` in `src/services/api.ts`) is `{ message, ... }` with
 optional `expected_identity_id`, `captcha_token`,
 `client_conversation_id`, `reset_conversation`, `has_local_history`,
-`history` (`[{ role, content }]`), `attachment_ids`, and the guided-support
-fields `mode`, `support_case_id`, `support_case_revision`,
+`history` (`[{ role, content }]`), `attachment_ids`, and
 `support_contract_version: 1`. The request carries an `X-WF-Turn-Id` header.
 
 The backend must reply with `Content-Type: text/event-stream`. The client
@@ -193,8 +192,7 @@ handles, among others:
   `file_path`).
 - `response.output_item.added` / `.done`, `response.reasoning_summary_text.*`,
   and `response.*_call.*` progress events — shown as activity steps.
-- `chat.context`, `chat.evidence`, `chat.support_card`, `chat.activity` —
-  additive guided-support presentation data.
+- `chat.context`, `chat.evidence`, `chat.activity` — additive presentation data.
 - `chat.stream.completed` — the application terminal event. An upstream
   `response.completed` alone does **not** end the turn, and a bare `[DONE]`
   frame is also accepted as terminal.
@@ -243,7 +241,7 @@ your XenForo host:
 - A host page that loads the built assets and provides `#root`, the CSRF
   token sources listed above, and (for the embedded layout) the `.p-header`
   element and `data-color-scheme` attribute.
-- For guided support only, the companion PHP contracts and migration under
+- For diagnostics and branches only, the companion PHP contracts and migration under
   `scripts/` applied backend-first — see the rollout guide linked below.
 
 ## Production build and deployment
@@ -281,7 +279,7 @@ Build facts from `vite.config.ts`:
 Deployment itself is host-specific and is **not** shipped in this repo:
 `npm run deploy` runs `./deploy.sh`, which is a private operator script —
 it is listed in `.gitignore` and does not exist in a fresh clone.
-[The guided-support guide](docs/guided-support.md) describes the expected
+[The diagnostics and branches guide](docs/diagnostics-and-branches.md) describes the expected
 process: deploy from a clean commit with the existing atomic release
 process, keep stable entry URLs and XenForo template contracts unchanged,
 and roll back by disabling feature flags while retaining the additive
@@ -343,7 +341,7 @@ All commands are the `scripts` in `package.json`; there are no others.
 |   |   |-- diagnosticFiles.ts  Local review/redaction of diagnostic text files
 |   |   |-- conversationExport.ts, telemetry.ts, pwa.ts,
 |   |   |-- completionNotifications.ts, lazyImport.ts
-|   |-- components/             ChatWindow, sidebar, dialogs, guided-support UI
+|   |-- components/             ChatWindow, sidebar, dialogs
 |   |-- utils/                  helpers, hostShell (header offset), ids
 |   |-- types/index.ts          Shared message, SSE, user, and usage types
 |   `-- __tests__/              Vitest suite (mirrors the services/components)
@@ -351,30 +349,23 @@ All commands are the `scripts` in `package.json`; there are no others.
 |                               PHP support contracts + migration, release tests
 |-- tests/fixtures/             Synthetic Windows support-eval corpus
 |-- docs/
-|   |-- guided-support.md       Guided-support rollout and contracts
+|   |-- diagnostics-and-branches.md  Optional features: rollout and contracts
 |   `-- sources/upstream-reuse.md  Pinned upstream references and licenses
 `-- CHANGELOG.md                Dated change history (the package is unversioned)
 ```
 
-## Guided Windows support
+## Diagnostics and branches
 
-Optional member troubleshooting on top of ordinary chat: support cases,
-reviewed Windows text diagnostics, preserved conversation branches, and
-structured support-check cards. Ordinary chat, model selection, XenForo
-identity, Turnstile, and provider budgets are unaffected, and every new
-backend capability defaults to disabled on both sides — the frontend leaves
-the features off unless `getChatCapabilities` advertises them, and the PHP
-capability response fails closed until its companion tables exist.
-
-Rollout is backend-first and flag-driven (`CHATPAGE_GUIDED_SUPPORT_ENABLED`,
-`CHATPAGE_DIAGNOSTICS_ENABLED`, `CHATPAGE_BRANCHES_ENABLED`,
-`CHATPAGE_SUPPORT_CARDS_ENABLED`, all default `0` on the host). The full
-procedure, data boundaries, storage migration, and qualification steps are
-in [the guided-support guide](docs/guided-support.md).
+Optional member features on top of ordinary chat: reviewed Windows text
+diagnostics and preserved conversation branches. Both default to disabled
+(`CHATPAGE_DIAGNOSTICS_ENABLED`, `CHATPAGE_BRANCHES_ENABLED`), and the frontend
+leaves them off unless `getChatCapabilities` advertises them. Data boundaries,
+storage migration and qualification are in
+[the guide](docs/diagnostics-and-branches.md).
 
 ## Provenance and licenses
 
-The guided-support interaction and protocol techniques were adapted — not
+The support interaction and protocol techniques were adapted — not
 copied — from pinned upstream snapshots (OpenAI ChatKit advanced samples,
 OpenAI Responses starter app, Anthropic customer-support quickstart, and the
 llama.cpp interface), each MIT-licensed. The full record with commit links,

@@ -151,7 +151,7 @@ export async function prepare(browser, {
       }
       if (action === 'getChatCapabilities') return reply({
         success: true, version: 1, modes: ['chat'],
-        features: { branches: true, diagnostics: true, guided_support: false, support_cards: false },
+        features: { branches: true, diagnostics: true },
         limits: { max_attachments: 4, max_image_bytes: 8388608, max_text_file_bytes: 1048576, max_total_text_bytes: 131072, max_total_image_bytes: 10485760 },
       });
       if (action === 'getUsage') return lab.failUsage ? reply({ code: 'unavailable' }, 503)

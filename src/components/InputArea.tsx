@@ -149,7 +149,7 @@ export const InputArea = memo<InputAreaProps>(({
           </span>
           {!isOffline && !isListening && !isNearLimit && (
             <span className="wf-composer-caption">
-              AI can make mistakes. Check commands before you run them.
+              AI can make mistakes. <span className="wf-caption-long">Check commands before you run them.</span><span className="wf-caption-short">Check commands first.</span>
             </span>
           )}
           <span

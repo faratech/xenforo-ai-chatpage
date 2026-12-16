@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BannerAlert } from './StartupPrimitives';
+import { Icon } from './icons';
 import {
   NativeDialog,
   NativeDialogActions,
@@ -40,13 +41,6 @@ const SHORTCUTS = [
   { label: 'Save a message edit', keys: ['Ctrl/⌘', 'Enter'] },
   { label: 'Cancel a message edit', keys: ['Esc'] },
 ] as const;
-
-const iconProps = { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': true as const, focusable: 'false' as const, style: { flexShrink: 0, color: 'var(--wf-primary)' } };
-const SettingsIcon = () => <svg {...iconProps}><path d="M19.43 12.98c.04-.32.07-.64.07-.98s-.03-.66-.07-.98l2.11-1.65c.19-.15.24-.42.12-.64l-2-3.46c-.09-.16-.26-.25-.44-.25-.06 0-.12.01-.17.03l-2.49 1c-.52-.4-1.08-.73-1.69-.98l-.38-2.65C14.46 2.18 14.25 2 14 2h-4c-.25 0-.46.18-.49.42l-.38 2.65c-.61.25-1.17.59-1.69.98l-2.49-1c-.06-.02-.12-.03-.18-.03-.17 0-.34.09-.43.25l-2 3.46c-.13.22-.07.49.12.64l2.11 1.65c-.04.32-.07.65-.07.98s.03.66.07.98l-2.11 1.65c-.19.15-.24.42-.12.64l2 3.46c.09.16.26.25.44.25.06 0 .12-.01.17-.03l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.03.24.24.42.49.42h4c.25 0 .46-.18.49-.42l.38-2.65c.61-.25 1.17-.59 1.69-.98l2.49 1c.06.02.12.03.18.03.17 0 .34-.09.43-.25l2-3.46c.12-.22.07-.49-.12-.64l-2.11-1.65zM12 15.5c-1.93 0-3.5-1.57-3.5-3.5s1.57-3.5 3.5-3.5 3.5 1.57 3.5 3.5-1.57 3.5-3.5 3.5z" /></svg>;
-const InstallIcon = () => <svg {...iconProps}><path d="M20 17H4V5h8V3H4c-1.11 0-2 .89-2 2v12a2 2 0 0 0 2 2h4v2h8v-2h4c1.1 0 2-.9 2-2v-3h-2v3zm-3-3 5-5-1.41-1.41L18 10.17V3h-2v7.17l-2.59-2.58L12 9l5 5z" /></svg>;
-const NotificationsIcon = () => <svg {...iconProps}><path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z" /></svg>;
-const VoiceIcon = () => <svg {...iconProps}><path d="M9 13c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0-6c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2zm0 8c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4zm-6 4c.22-.72 3.31-2 6-2 2.7 0 5.8 1.29 6 2H3zM15.08 7.05c.84 1.18.84 2.71 0 3.89l1.68 1.69c2.02-2.02 2.02-5.07 0-7.27l-1.68 1.69zM20.07 2l-1.63 1.63c2.77 3.02 2.77 7.56 0 10.74L20.07 16c3.9-3.89 3.91-9.95 0-14z" /></svg>;
-const KeyboardIcon = () => <svg {...iconProps}><path d="M20 7v10H4V7h16m0-2H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2zm0 3h2v2h-2zM8 8h2v2H8zm0 3h2v2H8zm-3 0h2v2H5zm0-3h2v2H5zm3 6h8v2H8zm6-3h2v2h-2zm0-3h2v2h-2zm3 3h2v2h-2zm0-3h2v2h-2z" /></svg>;
 
 const KeyboardShortcut = ({ label, keys }: (typeof SHORTCUTS)[number]) => (
   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, padding: '4px 0' }}>
@@ -170,19 +164,15 @@ export const PreferencesDialog = ({ open, onClose, voiceEnabled }: PreferencesDi
       aria-labelledby="wf-chat-settings-title"
     >
       <NativeDialogTitle id="wf-chat-settings-title">
-        <span className="wf-row">
-          <SettingsIcon />
-          <span>Chat settings</span>
-        </span>
+        Chat settings
       </NativeDialogTitle>
       <NativeDialogContent dividers>
-        <div className="wf-stack" style={{ gap: 18 }}>
+        <div className="wf-stack" style={{ gap: 26 }}>
           {notice && <BannerAlert severity={noticeIsError ? 'error' : 'info'} role={noticeIsError ? 'alert' : 'status'}>{notice}</BannerAlert>}
 
           <section aria-labelledby="wf-install-heading">
             <div className="wf-row" style={{ marginBottom: 6 }}>
-              <InstallIcon />
-              <h3 id="wf-install-heading" style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>Install app</h3>
+              <h3 id="wf-install-heading" className="wf-section-title">Install app</h3>
             </div>
             <p style={{ margin: '0 0 10px', fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
               Open WindowsForum AI in its own window and keep a launcher on this device.
@@ -193,7 +183,7 @@ export const PreferencesDialog = ({ open, onClose, voiceEnabled }: PreferencesDi
               disabled={!installAvailable || installing}
               onClick={() => { void installApp(); }}
             >
-              <InstallIcon />
+              <Icon name="install" />
               {installing ? 'Opening installer…' : 'Install WindowsForum AI'}
             </button>
             {!installAvailable && (
@@ -203,13 +193,10 @@ export const PreferencesDialog = ({ open, onClose, voiceEnabled }: PreferencesDi
             )}
           </section>
 
-          <hr style={{ margin: 0, border: 'none', borderTop: '1px solid var(--wf-border)' }} />
-
           <section aria-labelledby="wf-notifications-heading">
             <div className="wf-row" style={{ alignItems: 'flex-start', marginBottom: 8 }}>
-              <NotificationsIcon />
               <div>
-                <h3 id="wf-notifications-heading" style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>Completion notifications</h3>
+                <h3 id="wf-notifications-heading" className="wf-section-title">Completion notifications</h3>
                 <p style={{ margin: '2px 0 0', fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
                   Notify you when a response finishes while this tab is in the background.
                 </p>
@@ -221,7 +208,7 @@ export const PreferencesDialog = ({ open, onClose, voiceEnabled }: PreferencesDi
               disabled={!completionNotificationsSupported() || requestingNotifications}
               onClick={() => { void toggleCompletionNotifications(); }}
             >
-              <NotificationsIcon />
+              <Icon name="bell" />
               {requestingNotifications
                 ? 'Checking permission…'
                 : notificationsEnabled ? 'Turn off notifications' : 'Turn on notifications'}
@@ -235,12 +222,10 @@ export const PreferencesDialog = ({ open, onClose, voiceEnabled }: PreferencesDi
 
           {voiceEnabled && (
             <>
-              <hr style={{ margin: 0, border: 'none', borderTop: '1px solid var(--wf-border)' }} />
               <section aria-labelledby="wf-voice-heading">
                 <div className="wf-row" style={{ alignItems: 'flex-start', marginBottom: 10 }}>
-                  <VoiceIcon />
                   <div>
-                    <h3 id="wf-voice-heading" style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>Read aloud</h3>
+                    <h3 id="wf-voice-heading" className="wf-section-title">Read aloud</h3>
                     <p style={{ margin: '2px 0 0', fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
                       Used when you play an assistant answer.
                     </p>
@@ -264,13 +249,10 @@ export const PreferencesDialog = ({ open, onClose, voiceEnabled }: PreferencesDi
             </>
           )}
 
-          <hr style={{ margin: 0, border: 'none', borderTop: '1px solid var(--wf-border)' }} />
-
           <section aria-labelledby="wf-shortcuts-heading">
             <div className="wf-row" style={{ alignItems: 'flex-start', marginBottom: 8 }}>
-              <KeyboardIcon />
               <div>
-                <h3 id="wf-shortcuts-heading" style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>Keyboard shortcuts</h3>
+                <h3 id="wf-shortcuts-heading" className="wf-section-title">Keyboard shortcuts</h3>
                 <p style={{ margin: '2px 0 0', fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
                   Move through chat without leaving the keyboard.
                 </p>

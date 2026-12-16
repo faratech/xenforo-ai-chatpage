@@ -5,6 +5,7 @@ import {
   NativeDialogTitle,
   NativeTextField,
 } from './NativeDialog';
+import { Icon } from './icons';
 import type { MessageProps } from '../types';
 
 export interface MessageOverlaysProps {
@@ -18,18 +19,6 @@ export interface MessageOverlaysProps {
   feedbackReason: string;
   onChangeFeedbackReason: (value: string) => void;
 }
-
-const OpenInNewIcon = () => (
-  <svg width={16} height={16} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
-    <path d="M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z" />
-  </svg>
-);
-
-const DownloadIcon = () => (
-  <svg width={16} height={16} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
-    <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
-  </svg>
-);
 
 export function MessageOverlays({
   msgId,
@@ -56,12 +45,12 @@ export function MessageOverlays({
         <NativeDialogActions>
           {selectedImage && (
             <a className="wf-btn wf-btn-sm" href={selectedImage.src} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
-              <OpenInNewIcon />Open original
+              <Icon name="external" size={16} />Open original
             </a>
           )}
           {selectedImage && (
             <a className="wf-btn wf-btn-sm" href={selectedImage.src} download style={{ textDecoration: 'none' }}>
-              <DownloadIcon />Download
+              <Icon name="download" size={16} />Download
             </a>
           )}
           <button type="button" className="wf-btn wf-btn-sm" onClick={onCloseImage}>Close</button>

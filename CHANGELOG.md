@@ -12,6 +12,17 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## 2026-12-16 — guided support removed, one icon set
+
+- Guided troubleshooting (support cases, check cards, the "Did this fix it?"
+  prompt) is gone. It was never switched on and its tables held no rows. Branches
+  and diagnostic review shared its files and stay. Saved chats that carry the old
+  fields still open; the fields are ignored.
+- Every remaining filled icon uses the outline set in `icons.tsx`.
+- Chat settings and account data lost their boxes, rules and heading icons. The
+  provider-mapping notice moved into the delete section it qualifies.
+- On phones the greeting wraps evenly and the note under the composer fits one line.
+
 ## 2026-12-16 — releases that check the real page
 
 The redesign passed every gate and still shipped solid-blob icons and preload
