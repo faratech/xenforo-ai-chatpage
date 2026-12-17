@@ -596,6 +596,10 @@ async function swipeHistory(browser, restored) {
   try {
     const page = await open(context, restored ? fixtureId(0) : '');
     await page.locator('.wf-history-mobile-drawer').waitFor({ state: 'attached' });
+    assert(await page.evaluate(() => {
+      const edge = globalThis.document.querySelector('#wf-chat-window .wf-swipe-area');
+      return edge && globalThis.document.elementFromPoint(4, 330) === edge;
+    }), 'the first swipe must reach the chat edge instead of the browser');
     const input = page.locator(composer);
     await input.fill('Swipe away and return');
     const before = page.url();

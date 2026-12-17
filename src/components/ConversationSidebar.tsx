@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Tooltip } from './Tooltip';
 import { useCompactLayout } from './StartupPrimitives';
 import { BrandMark, Icon } from './icons';
@@ -998,10 +997,6 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
     </div>
   ) : null;
 
-  const portalRoot = typeof document !== 'undefined'
-    ? (document.getElementById('wf-chat-window') ?? document.body)
-    : null;
-
   const menuRect = menuState ? menuState.anchor.getBoundingClientRect() : null;
   const menuStyle: React.CSSProperties | undefined = menuRect ? {
     top: Math.min(menuRect.bottom + 4, Math.max(8, window.innerHeight - 200)),
@@ -1028,6 +1023,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
             }
           }}
           onTouchEnd={() => { swipeStartXRef.current = null; }}
+          onTouchCancel={() => { swipeStartXRef.current = null; }}
         />
       )}
       <div
@@ -1123,9 +1119,9 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
 
   return (
     <>
-      {mobileLayout ? (
-        portalRoot ? createPortal(mobileDrawerNode, portalRoot) : mobileDrawerNode
-      ) : (
+      {/* This component is already a child of the chat window. A DOM lookup
+          during the first render can precede its mount and lose scoped CSS. */}
+      {mobileLayout ? mobileDrawerNode : (
         <aside
           className="MuiDrawer-docked wf-sidebar-desktop"
           style={{ width: desktopCollapsed ? 56 : 256 }}
@@ -1133,7 +1129,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
           {sidebarContent}
         </aside>
       )}
-      {menuNode && (portalRoot ? createPortal(menuNode, portalRoot) : menuNode)}
+      {menuNode}
     </>
   );
 }, sameSidebar);

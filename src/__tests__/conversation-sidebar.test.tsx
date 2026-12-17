@@ -477,6 +477,14 @@ describe('ConversationSidebar library organization', () => {
     expect(onBulkDelete).toHaveBeenCalledWith(['recent']);
   });
 
+  it('keeps the swipe target and drawer in the chat on the very first render', () => {
+    mobileViewport = true;
+    const { container } = render(<Harness />);
+    const shell = container.querySelector('#wf-chat-window')!;
+    expect(shell.querySelector('.wf-swipe-area')).not.toBeNull();
+    expect(shell.querySelector('.wf-history-mobile-drawer')).not.toBeNull();
+  });
+
   it.each(['single', 'bulk'] as const)('does not restore focus into a closed mobile drawer after %s archive', async (mode) => {
     mobileViewport = true;
 
