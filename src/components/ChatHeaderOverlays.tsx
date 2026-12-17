@@ -66,7 +66,7 @@ export interface SyncStatusPopoverProps {
   formatSyncTime: (timestamp: number) => string;
   pendingCloudChanges: number;
   storageUnavailable: boolean;
-  cloudErrorAction: 'reload' | 'retry' | null;
+  cloudErrorAction: 'reload' | 'retry' | 'export' | null;
   isOnline: boolean;
   visibleCloudStatus: string;
   cloudSyncPaused: boolean;
@@ -140,7 +140,7 @@ export const SyncStatusPopover: React.FC<SyncStatusPopoverProps> = ({
         >
           Reload chat
         </button>
-      ) : !isGuest && (
+      ) : !isGuest && cloudErrorAction !== 'export' && (
         <button
           type="button"
           className="wf-btn wf-btn-outlined wf-btn-sm"

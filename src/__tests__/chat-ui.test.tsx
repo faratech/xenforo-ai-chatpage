@@ -1857,6 +1857,36 @@ describe('authenticated history, feedback, and sharing', () => {
     expect(new URL(window.location.href).searchParams.get('conversation')).toBe('conv_scratch');
   });
 
+  it.each(['oversize', 'mismatch', 'permanent'])('preserves local text after a %s save and offers export', async problem => {
+    const text = problem === 'oversize' ? '🌍'.repeat(8193) : 'Keep my full answer';
+    localStorage.setItem('chat_store:v5:42', JSON.stringify({
+      version: 5, tombstones: {}, pendingServerDeletions: {}, trimmed: {}, conversations: {
+        conv_big: { id: 'conv_big', title: 'Keep this history', createdAt: 1000, updatedAt: 3000,
+          messages: [{ id: 'm_user', role: 'user', rawContent: 'My question', timestamp: 2000 },
+            { id: 'm_answer', role: 'ai', rawContent: text, timestamp: 3000 }] },
+      },
+    }));
+    localStorage.setItem('current_conversation_id:v5:42', 'conv_big');
+    if (problem === 'mismatch') apiMocks.upsertSavedConversation.mockImplementationOnce(async draft => ({
+      success: true, conversation: { ...draft, updated_at: 4000, revision: 1, messages: draft.messages.slice(0, 1) },
+    }));
+    if (problem === 'permanent') apiMocks.upsertSavedConversation.mockRejectedValueOnce(
+      new APIError('Invalid', { status: 400, code: 'messages_too_large', retryable: false }));
+    const view = <ChatWindow userAvatar="" userName="Member" userId="42" />;
+    const { unmount } = renderThemed(view);
+    await screen.findByRole('button', { name: 'Export local copy' });
+    expect(screen.getByLabelText('History status: Sync paused')).toBeInTheDocument();
+    const local = () => JSON.parse(localStorage.getItem('chat_store:v5:42')!).conversations.conv_big;
+    expect(local().messages[1].rawContent).toBe(text);
+    expect(local().cloudSyncedLocalUpdatedAt).toBeUndefined();
+    unmount();
+    renderThemed(view);
+    await screen.findByRole('button', { name: 'Export local copy' });
+    await waitFor(() => expect(apiMocks.listSavedConversations).toHaveBeenCalledTimes(2));
+    expect(apiMocks.upsertSavedConversation).toHaveBeenCalledTimes(problem === 'oversize' ? 0 : 1);
+    expect(local().messages[1].rawContent).toBe(text);
+  });
+
   it('retries a dirty cloud write before reporting sync recovery', async () => {
     window.localStorage.setItem('chat_store:v5:42', JSON.stringify({
       version: 5,

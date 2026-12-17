@@ -77,6 +77,8 @@ export interface Conversation {
   cloudRevision?: number;
   clearRevision?: number;
   clearPending?: boolean;
+  /** A deterministic failure is retried only after the transcript changes. */
+  saveIssue?: { code: import('../services/historyLimits').SaveIssue; updatedAt: number };
   cloudUpdatedAt?: number;
   /** Local start time of the last authoritative detail read. Never sent upstream. */
   cloudReadAt?: number;

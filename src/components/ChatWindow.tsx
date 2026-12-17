@@ -27,6 +27,7 @@ import { TurnInProgress } from './turnState';
 import { InputArea } from './InputArea';
 import { UsagePanel, type UsageResult } from './UsagePanel';
 import { isTranscriptMessage } from '../services/localMessages';
+import { historyLimit, isSaveIssue, sameTranscript, saveMatches, saveWarning } from '../services/historyLimits';
 import type { ConversationExportOutcome } from './ExportConversationDialog';
 import { generateConversationId, generateTurnId } from '../utils/ids';
 import {
@@ -292,7 +293,8 @@ const mergeSavedRecord = (
   if (local && (local.cloudRevision ?? 0) > saved.revision) return local;
   const preserve = pendingMetadata || (local?.metadataRevision ?? 0) > saved.metadata_revision;
   if (local && (local.clearRevision ?? 0) > (saved.clear_revision ?? 0)) return local;
-  if (local && local.updatedAt > saved.updated_at && (local.clearRevision ?? 0) === (saved.clear_revision ?? 0)
+  if (local && (local.updatedAt > saved.updated_at || saveWarning(local))
+    && (local.clearRevision ?? 0) === (saved.clear_revision ?? 0)
     && !local.clearPending && !saved.clear_pending) {
     return {
       ...local,
@@ -1469,16 +1471,22 @@ const ChatSession = ({
     });
   }, []);
 
-  const recordCloudSave = useCallback((saved: SavedConversation, syncedLocalUpdatedAt: number) => {
+  const recordCloudSave = useCallback((saved: SavedConversation, submitted: Conversation) => {
     setCloudLastSuccessfulAt(Date.now());
-    const applySave = (current: Conversation): Conversation => ({
-      ...current,
-      cloudRevision: saved.revision,
-      cloudUpdatedAt: saved.updated_at,
-      cloudSyncedLocalUpdatedAt: syncedLocalUpdatedAt,
-      ...(!metadataDesiredStateRef.current[saved.id]
-        && saved.metadata_revision >= (current.metadataRevision ?? 0) ? savedMetadata(saved) : {}),
-    });
+    const applySave = (current: Conversation): Conversation => {
+      if ((current.clearRevision ?? 0) !== (submitted.clearRevision ?? 0)
+        || (current.cloudRevision ?? 0) > saved.revision) return current;
+      const unchanged = current.updatedAt === submitted.updatedAt && sameTranscript(submitted, current);
+      return {
+        ...current,
+        cloudRevision: saved.revision,
+        cloudUpdatedAt: saved.updated_at,
+        cloudSyncedLocalUpdatedAt: unchanged ? submitted.updatedAt : undefined,
+        ...(unchanged ? { saveIssue: undefined } : {}),
+        ...(!metadataDesiredStateRef.current[saved.id]
+          && saved.metadata_revision >= (current.metadataRevision ?? 0) ? savedMetadata(saved) : {}),
+      };
+    };
     const currentRef = conversationsRef.current[saved.id];
     if (currentRef) {
       conversationsRef.current = {
@@ -1625,26 +1633,37 @@ const ChatSession = ({
   ): Promise<boolean> => {
     const snapshot = conversationsRef.current[conversationId];
     if (!snapshot || !cloudSyncable(snapshot) || isGuest) return true;
-    if (snapshot.clearPending || activeClear.current?.id === conversationId) return false;
+    if (snapshot.clearPending || activeClear.current?.id === conversationId || saveWarning(snapshot)) return false;
     if (cloudSyncPausedRef.current || signal.aborted) return false;
     setCloudStatus('saving');
     setCloudError('');
     setCloudErrorAction(null);
 
-    const upsert = (conversation: Conversation, revision: number) => ChatAPI.upsertSavedConversation({
-      id: conversation.id,
-      ...(conversation.clearRevision ? { clear_revision: conversation.clearRevision } : {}),
-      title: conversation.title,
-      messages: conversation.messages.filter(isTranscriptMessage),
-      created_at: conversation.createdAt,
-    }, revision, { signal });
+    let submitted = snapshot;
+    const upsert = async (conversation: Conversation, revision: number) => {
+      submitted = conversation;
+      const draft = {
+        id: conversation.id,
+        ...(conversation.clearRevision ? { clear_revision: conversation.clearRevision } : {}),
+        title: conversation.title,
+        messages: conversation.messages.filter(isTranscriptMessage),
+        created_at: conversation.createdAt,
+      };
+      const code = historyLimit(draft.messages);
+      if (code) throw new APIError('Account history limit exceeded', { code, retryable: false });
+      const result = await ChatAPI.upsertSavedConversation(draft, revision, { signal });
+      if (!result.success || !saveMatches(draft, revision, result.conversation)) {
+        throw new APIError('Saved transcript differs from the submission', { code: 'save_mismatch', retryable: false });
+      }
+      return result;
+    };
 
     try {
       const result = await upsert(snapshot, snapshot.cloudRevision ?? 0);
       if (cloudSyncPausedRef.current || signal.aborted) return false;
       const saved = await syncMetadataAfterSave(snapshot, result.conversation, signal);
       if (cloudSyncPausedRef.current || signal.aborted) return false;
-      recordCloudSave(saved, snapshot.updatedAt);
+      recordCloudSave(saved, snapshot);
       return true;
     } catch (error) {
       if (signal.aborted || (error instanceof Error && error.name === 'AbortError')) return false;
@@ -1654,6 +1673,7 @@ const ChatSession = ({
         removeRemotelyDeletedConversation(conversationId, true, true);
         return true;
       }
+      let failure = error;
       if (error instanceof APIError && (error.code === 'revision_conflict'
         || error.code === 'conversation_cleared' || error.code === 'clear_pending')) {
         try {
@@ -1670,9 +1690,10 @@ const ChatSession = ({
           if (cloudSyncPausedRef.current || signal.aborted) return false;
           const saved = await syncMetadataAfterSave(latestLocal, retried.conversation, signal);
           if (cloudSyncPausedRef.current || signal.aborted) return false;
-          recordCloudSave(saved, latestLocal.updatedAt);
+          recordCloudSave(saved, latestLocal);
           return true;
         } catch (conflictError) {
+          failure = conflictError;
           if (missingSavedChat(conflictError)) {
             // The conflict proved a cloud record existed; a following 404 is a
             // concurrent deletion, not permission to recreate that record.
@@ -1680,10 +1701,24 @@ const ChatSession = ({
           }
         }
       }
+      if (signal.aborted || cloudSyncPausedRef.current) return false;
+      const code = failure instanceof APIError ? failure.code : undefined;
+      if (isSaveIssue(code)) {
+        setConversations(previous => {
+          const current = previous[conversationId];
+          if (!current || current.updatedAt !== submitted.updatedAt || !sameTranscript(submitted, current)) return previous;
+          const next = { ...previous, [conversationId]: { ...current, saveIssue: { code, updatedAt: submitted.updatedAt } } };
+          conversationsRef.current = next;
+          return next;
+        });
+        setCloudStatus('error');
+        reportCloudFailure(code);
+        return false;
+      }
       setCloudStatus('error');
       setCloudError('Changes are safe on this device. Cloud history will retry after the next edit or reload.');
       setCloudErrorAction('retry');
-      reportCloudFailure(telemetryErrorCode(error));
+      reportCloudFailure(telemetryErrorCode(failure));
       return false;
     }
   }, [applyCloudWinner, isGuest, recordCloudSave, removeRemotelyDeletedConversation, reportCloudFailure, syncMetadataAfterSave]);
@@ -2570,7 +2605,7 @@ const ChatSession = ({
         let alreadyUploaded = false;
         try { alreadyUploaded = localStorage.getItem(cloudBootstrapStorageKey(userId)) === 'complete'; } catch { /* optional */ }
         const uploadIds = Object.values(merged)
-          .filter(conversation => !inFlight(conversation.id) && cloudSyncable(conversation)
+          .filter(conversation => !inFlight(conversation.id) && cloudSyncable(conversation) && !saveWarning(conversation)
             && conversation.cloudSyncedLocalUpdatedAt !== conversation.updatedAt)
           .map(conversation => conversation.id);
         for (const conversationId of uploadIds) {
@@ -2624,7 +2659,7 @@ const ChatSession = ({
 
   const cloudDirtySignature = useMemo(() => Object.values(conversations)
     .filter(conversation => !isGuest
-      && cloudSyncable(conversation)
+      && cloudSyncable(conversation) && !saveWarning(conversation)
       && conversation.cloudSyncedLocalUpdatedAt !== conversation.updatedAt)
     .sort((left, right) => left.id.localeCompare(right.id))
     .map(conversation => `${conversation.id}:${conversation.updatedAt}:${conversation.cloudRevision ?? 0}`)
@@ -2642,7 +2677,7 @@ const ChatSession = ({
         : new AbortController();
       cloudSyncAbortRef.current = controller;
       const dirtyIds = Object.values(conversationsRef.current)
-        .filter(conversation => cloudSyncable(conversation)
+        .filter(conversation => cloudSyncable(conversation) && !saveWarning(conversation)
           && conversation.cloudSyncedLocalUpdatedAt !== conversation.updatedAt)
         .map(conversation => conversation.id);
       void (async () => {
@@ -4302,6 +4337,7 @@ const ChatSession = ({
     : `${usage?.used ?? 0} / ${usage?.limit ?? 0} today`;
   const usageTooltip = `AI messages today · ${usageTierLabel}`;
   const currentCloudSynced = !isGuest
+    && !saveWarning(currentConversation) && !currentConversation.clearPending
     && Boolean(currentConversation.cloudRevision)
     && currentConversation.cloudSyncedLocalUpdatedAt === currentConversation.updatedAt;
   const currentComposerAttachments = useMemo(
@@ -4350,11 +4386,12 @@ const ChatSession = ({
     showCaptcha,
     capabilities,
   ]);
+  const localOnlyReason = !isGuest && saveWarning(currentConversation);
   const pendingCloudChanges = isGuest ? 0 : Object.values(conversations).filter(conversation => (
     cloudSyncable(conversation) && conversation.cloudSyncedLocalUpdatedAt !== conversation.updatedAt
   )).length;
   const visibleCloudStatus = isGuest ? 'device' : !isOnline ? 'offline'
-    : currentConversation.clearPending ? 'error'
+    : currentConversation.clearPending || localOnlyReason ? 'error'
     : cloudStatus === 'synced' && pendingCloudChanges > 0 ? 'saving' : cloudStatus;
   const cloudStatusLabel = visibleCloudStatus === 'device' ? 'On this device'
     : visibleCloudStatus === 'loading' ? 'Loading history…'
@@ -4362,7 +4399,7 @@ const ChatSession = ({
         : visibleCloudStatus === 'synced' ? 'Synced'
           : visibleCloudStatus === 'offline' ? 'Offline · saved here'
             : 'Sync paused';
-  const cloudStatusTooltip = cloudError || (isGuest
+  const cloudStatusTooltip = localOnlyReason || cloudError || (isGuest
     ? 'Guest chats stay in this browser.'
     : visibleCloudStatus === 'synced' ? 'This chat is saved to your account.'
       : 'Changes remain available on this device.');
@@ -4533,7 +4570,7 @@ const ChatSession = ({
               formatSyncTime={formatSyncTime}
               pendingCloudChanges={pendingCloudChanges}
               storageUnavailable={storageUnavailable}
-              cloudErrorAction={cloudErrorAction}
+              cloudErrorAction={localOnlyReason ? 'export' : cloudErrorAction}
               isOnline={isOnline}
               visibleCloudStatus={visibleCloudStatus}
               cloudSyncPaused={cloudSyncPaused}
@@ -4773,6 +4810,12 @@ const ChatSession = ({
             {familyApproaches.map((item, index) => (
               <button key={item.id} type="button" className="wf-btn wf-btn-sm" disabled={isLoading || item.id === currentConversationId} onClick={() => handleSelectConversation(item.id)} aria-label={`Open approach ${index + 1}: ${item.title}`}>{index + 1}</button>
             ))}
+          </div>
+        )}
+        {localOnlyReason && (
+          <div className="wf-usage-panel" role="alert">
+            <div>{localOnlyReason} Export the full local copy before starting a new chat. New chats start without this history.</div>
+            <button type="button" className="wf-btn wf-btn-sm" onClick={handleExportConversation}>Export local copy</button>
           </div>
         )}
         {usagePanel !== undefined && <UsagePanel value={usagePanel} onDismiss={dismissUsage} />}

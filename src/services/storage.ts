@@ -22,6 +22,7 @@ import type {
 } from '../types';
 import { ENV } from '../config/env';
 import { isTranscriptMessage } from './localMessages';
+import { isSaveIssue } from './historyLimits';
 import { normalizeLineage, normalizeResponseDetails } from './supportContracts';
 
 const UNSCOPED_LEGACY_CONVERSATIONS_KEY = 'chat_conversations';
@@ -225,6 +226,9 @@ const normalizeConversation = (id: string, value: unknown): Conversation | null 
     updatedAt: value.updatedAt,
   };
   if (typeof value.draft === 'string') conversation.draft = value.draft;
+  if (isRecord(value.saveIssue) && isSaveIssue(value.saveIssue.code) && value.saveIssue.updatedAt === value.updatedAt) {
+    conversation.saveIssue = { code: value.saveIssue.code, updatedAt: value.updatedAt };
+  }
   if (typeof value.draftUpdatedAt === 'number' && Number.isFinite(value.draftUpdatedAt)) {
     conversation.draftUpdatedAt = value.draftUpdatedAt;
   }

@@ -196,7 +196,18 @@ function wfChatProductNormalizeMessages($value, ?string &$error = null): ?array
         }
         $id = wfChatProductNormalizeOpaqueId($message['id'] ?? null, 160);
         $role = $message['role'] ?? null;
-        $content = wfChatProductCleanText($message['rawContent'] ?? null, WF_CHAT_PRODUCT_MAX_MESSAGE_BYTES, true);
+        // A shortened transcript cannot be acknowledged as a successful
+        // save. Validate the original bytes and preserve whitespace verbatim.
+        $content = $message['rawContent'] ?? null;
+        if (is_string($content) && strlen($content) > WF_CHAT_PRODUCT_MAX_MESSAGE_BYTES) {
+            $error = 'message_too_large';
+            return null;
+        }
+        if (!is_string($content) || !mb_check_encoding($content, 'UTF-8')
+            || preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', $content)) {
+            $error = 'invalid_message';
+            return null;
+        }
         $timestamp = wfChatProductTimestampMs($message['timestamp'] ?? null);
         if ($id === null || !in_array($role, ['user', 'ai'], true) || $content === null || $timestamp === null) {
             $error = 'invalid_message';
