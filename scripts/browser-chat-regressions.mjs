@@ -473,7 +473,7 @@ async function greetingReload(browser) {
 
 // A worker taking control during interdependent module downloads can cause
 // WebKit to download a module twice. Count actual loopback requests.
-async function startupWorkerHandoff(browser, route) {
+async function startupWorkerHandoff(browser, route, withForumWorker = false) {
   const workerTest = { requests: [], workers: [], started: Promise.withResolvers(), release: Promise.withResolvers() };
   const site = await serve('dist', { preload: true, workerTest });
   const { context, errors } = await prepare(browser, { mobile: true, allowWorker: true });
@@ -486,11 +486,21 @@ async function startupWorkerHandoff(browser, route) {
     await requested;
     await workerTest.started.promise;
     assert.deepEqual(workerTest.workers, [], 'registration started while startup imports were outstanding');
+    if (withForumWorker) {
+      // The host forum can claim its root scope while the lazy renderer
+      // is still downloading, independently of chat's own registration.
+      await page.evaluate(async () => { await globalThis.navigator.serviceWorker.register('/forum-worker.js'); });
+      await page.waitForFunction(() => globalThis.navigator.serviceWorker.controller?.scriptURL.endsWith('/forum-worker.js'));
+    }
     workerTest.release.resolve();
-    await page.waitForFunction(() => !!globalThis.navigator.serviceWorker?.controller);
-    assert.equal(await page.evaluate(async () => (await globalThis.navigator.serviceWorker.ready).scope), site.origin + route);
+    await page.waitForFunction(async scope => {
+      const sw = globalThis.navigator.serviceWorker;
+      const registration = await sw.getRegistration();
+      return registration?.scope === scope && registration.active?.state === 'activated'
+        && sw.controller?.scriptURL === registration.active.scriptURL;
+    }, site.origin + route);
     assert.equal(await page.evaluate(() => globalThis.chatLab.requests.filter(r => r === 'getUserData').length), 1);
-    assert.equal(workerTest.requests.length, new Set(workerTest.requests).size, 'startup script fetched twice');
+    assert.deepEqual(workerTest.requests, [...new Set(workerTest.requests)], 'startup script fetched twice');
     assert.deepEqual(errors, []);
   } finally {
     workerTest.release.resolve();
@@ -1015,6 +1025,7 @@ try {
       await restoreProvider(browser);
       await greetingReload(browser);
       await startupWorkerHandoff(browser, '/pages/ai/');
+      await startupWorkerHandoff(browser, '/pages/ai/', true);
       await startupWorkerHandoff(browser, '/chatpage/');
       await slowForumResource(browser);
       await visibleFrame(browser, true);

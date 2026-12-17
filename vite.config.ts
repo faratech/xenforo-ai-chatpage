@@ -186,7 +186,10 @@ export default defineConfig(({ command, mode }) => {
               // rich text and the rest of MUI can arrive independently.
               { name: 'app', priority: 10, test: /\/src\/index\.tsx$/ },
               { name: 'ChatWindow', priority: 5, test: /\/src\/components\/ChatWindow\.tsx$/ },
-              { name: 'helpers', test: /\/src\/utils\/helpers\.ts$/ },
+              // A forum worker can claim the page between a modulepreload
+              // and its import. Ship Markdown with its lazy renderer so
+              // WebKit never downloads the parser twice during that handoff.
+              { name: 'Message', test: /\/src\/(?:components\/Message\.tsx|utils\/helpers\.ts)$/ },
               {
                 name: 'panels',
                 test: /\/src\/components\/(chatPanels\.ts|ConversationSidebar\.tsx)$/,

@@ -33,6 +33,11 @@ export async function serve(dist, { compress = true, preload = false, workerTest
   };
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://127.0.0.1').pathname;
+    if (workerTest && path === '/forum-worker.js') {
+      res.writeHead(200, { 'Content-Type': 'text/javascript' });
+      res.end('self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));');
+      return;
+    }
     const embedded = path === '/pages/ai/';
     const file = embedded ? 'index.html' : path.slice('/chatpage/'.length) || 'index.html';
     const target = resolve(root, file);
