@@ -219,6 +219,7 @@ export type ClientTelemetryEvent =
   | 'sync_recovered'
   | 'chat_send_started'
   | 'chat_first_token'
+  | 'chat_first_frame'
   | 'chat_completed'
   | 'chat_stopped'
   | 'chat_failed'

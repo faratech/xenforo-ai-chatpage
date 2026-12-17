@@ -856,7 +856,10 @@ describe('Turnstile loading resilience', () => {
       });
       expect(apiMocks.sendMessage).toHaveBeenCalledTimes(2);
       expect(apiMocks.sendMessage).toHaveBeenLastCalledWith('Original question',
-        expect.objectContaining({ captchaToken: 'valid-token', conversationId: chatId }));
+        expect.objectContaining({
+          captchaToken: 'valid-token', conversationId: chatId,
+          turnId: apiMocks.sendMessage.mock.calls[0][1].turnId,
+        }));
       expect(await screen.findByText('Verified reply')).toBeInTheDocument();
       expect(messageParagraphs('Original question')).toHaveLength(1);
     } else if (outcome === 'cancelled') {

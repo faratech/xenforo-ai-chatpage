@@ -511,6 +511,8 @@ type TurnKind = 'send' | 'edit' | 'regenerate' | 'retry';
 
 interface TurnParams {
   conversationId: string;
+  /** A challenge resumes the original logical turn. */
+  turnId?: string;
   content: string;
   kind: TurnKind;
   /** A challenged send can only consume the draft revision it submitted. */
@@ -558,6 +560,24 @@ interface ActiveTurn {
 interface PendingCaptchaTurn {
   params: TurnParams;
   userMessageId: string;
+}
+
+type FrameClock = Pick<ActiveTurn, 'turnId' | 'startedAt' | 'firstFrameMs'>;
+
+// A fast reply can finish before the streaming row is committed. Both row
+// types use the same one-shot check, without putting answer text in telemetry.
+function measureCommittedAnswer(clock: FrameClock, id: string) {
+  if (clock.firstFrameMs !== undefined || document.visibilityState !== 'visible') return;
+  const frame = requestAnimationFrame(() => {
+    if (document.visibilityState !== 'visible' || clock.firstFrameMs !== undefined) return;
+    const element = document.getElementById('wf-message-' + id)?.querySelector('.message-content');
+    if (!element?.textContent?.trim() || element.closest('[aria-hidden=true]')) return;
+    const rect = element.getBoundingClientRect();
+    if (!rect.height || rect.bottom <= 0 || rect.top >= window.innerHeight || getComputedStyle(element).visibility !== 'visible') return;
+    clock.firstFrameMs = performance.now() - clock.startedAt;
+    reportChatLifecycle('chat_first_frame', { eventId: clock.turnId, durationMs: clock.firstFrameMs });
+  });
+  return () => cancelAnimationFrame(frame);
 }
 
 function useInitialChat(userId: string, welcomeMessage: string) {
@@ -669,10 +689,7 @@ const StreamingTurnView = memo<StreamingTurnViewProps>(({
     if (!turn?.firstTokenReported || turn.firstFrameMs !== undefined
       || streamingState?.conversationId !== currentConversationId
       || document.visibilityState !== 'visible') return;
-    const frame = requestAnimationFrame(() => {
-      if (document.visibilityState === 'visible') turn.firstFrameMs = performance.now() - turn.startedAt;
-    });
-    return () => cancelAnimationFrame(frame);
+    return measureCommittedAnswer(turn, streamingState.message.id);
   }, [activeTurnRef, currentConversationId, streamingState]);
 
   useEffect(() => {
@@ -980,6 +997,7 @@ const ChatSession = ({
    */
   const storageLoadUnavailableRef = useRef(initialChatState.unavailable);
   const activeTurnRef = useRef<ActiveTurn | null>(null);
+  const lastAnswerFrame = useRef<(FrameClock & { conversation: string; message: string }) | null>(null);
   const pendingCaptchaRef = useRef<PendingCaptchaTurn | null>(null);
   const draftRevisionRef = useRef(0);
   const turnstileWidgetRef = useRef<string | null>(null);
@@ -1092,6 +1110,12 @@ const ChatSession = ({
   const currentConversation = useMemo(() => captchaMessageId
     ? { ...selectedConversation, messages: selectedConversation.messages.filter(m => m.id !== captchaMessageId) }
     : selectedConversation, [selectedConversation, captchaMessageId]);
+
+  useLayoutEffect(() => {
+    const pending = lastAnswerFrame.current;
+    if (pending?.conversation !== currentConversationId || pending.firstFrameMs !== undefined) return;
+    return measureCommittedAnswer(pending, pending.message);
+  }, [currentConversation.messages, currentConversationId]);
 
   useEffect(() => {
     if (checkedCapabilities !== undefined) return;
@@ -3046,7 +3070,7 @@ const ChatSession = ({
     const controller = new AbortController();
     const turn: ActiveTurn = {
       requestId,
-      turnId: generateTurnId(),
+      turnId: params.turnId ?? generateTurnId(),
       conversationId,
       controller,
       userMessageId: userMessage.id,
@@ -3190,6 +3214,9 @@ const ChatSession = ({
         });
       }
       const answerId = messageId('_ai');
+      lastAnswerFrame.current = turn.firstFrameMs === undefined && document.visibilityState === 'visible'
+        ? { conversation: conversationId, message: answerId, turnId: turn.turnId, startedAt: turn.startedAt }
+        : null;
       const steps = activeTurnRef.current?.activities ?? [];
       updateConversationById(conversationId, conversation => ({
         messages: [...conversation.messages, {
@@ -3257,7 +3284,7 @@ const ChatSession = ({
         } else {
           updateMessage(conversationId, userMessage.id, { status: 'failed' });
         }
-        pendingCaptchaRef.current = { params: { ...params, draftRevision }, userMessageId: userMessage.id };
+        pendingCaptchaRef.current = { params: { ...params, draftRevision, turnId: turn.turnId }, userMessageId: userMessage.id };
         clearActiveTurn(requestId);
         if (consumeDraft && draftRevision === draftRevisionRef.current) {
           inputRef.current = content;

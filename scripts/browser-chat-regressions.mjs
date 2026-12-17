@@ -444,6 +444,28 @@ async function stopFormattedReply(browser) {
   }
 }
 
+async function visibleFrame(browser, streaming) {
+  const { context, errors } = await prepare(browser, { streaming });
+  try {
+    const page = await open(context, '');
+    await ensureOnline(page);
+    await page.locator(composer).fill('Do not include this text in telemetry');
+    await page.locator(composer).press('Enter');
+    await page.waitForFunction(() => globalThis.chatLab.events.some(item => item.event === 'chat_completed')
+      && globalThis.chatLab.events.some(item => item.event === 'chat_first_frame'));
+    const events = await page.evaluate(() => globalThis.chatLab.events.filter(e =>
+      ['chat_send_started', 'chat_first_token', 'chat_first_frame', 'chat_completed'].includes(e.event)));
+    assert.equal(events.length, 4);
+    assert.equal(new Set(events.map(e => e.event_id)).size, 1);
+    assert(events.every(e => e.event_id && e.duration_ms >= 0));
+    assert(!JSON.stringify(events).includes('Do not include'));
+    assert.equal(await page.evaluate(() => globalThis.chatLab.tokens.length), 1);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
 async function restoreProvider(browser) {
   const conversations = histories(5, 9);
   const saved = savedHistories(conversations);
@@ -852,6 +874,8 @@ try {
       await slowCapabilities(browser);
       await earlyAttachment(browser);
       await restoreProvider(browser);
+      await visibleFrame(browser, true);
+      await visibleFrame(browser, false);
       await failedPanelsDuringTurn(browser);
       await lateRestore(browser);
       await earlyTurn(browser, false);
