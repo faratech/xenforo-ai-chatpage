@@ -120,6 +120,11 @@ entry's import map and files on disk. No account can mount before verification.
 On an empty forum chat the formatter waits for the host load event or 500 ms,
 whichever comes first. The composer and escaped plain-text streaming remain
 available during that interval. Saved history and incoming links skip the wait.
+The manifest and install prompt are available at startup. The service worker
+registers once the initial messages and controls have loaded. This avoids a
+controller change between a preload and the matching import. A 15-second
+fallback also covers failed bootstraps. Verify both worker scopes and count
+actual asset requests in a fresh browser with service workers enabled.
 Navigation and rich messages load independently. Rendering the new code
 can yield to ongoing typing. Only the active viewport owns a history list.
 On phones the edge swipe target is ready before the drawer contents mount.

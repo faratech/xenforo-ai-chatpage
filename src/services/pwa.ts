@@ -174,6 +174,26 @@ export const registerPWA = async (): Promise<ServiceWorkerRegistration | null> =
   return registration;
 };
 
+let registrationFallback: number | undefined;
+
+// A first worker can claim the page between a modulepreload and its import.
+// WebKit then fetches the same chunk again under the new controller. Keep
+// the manifest discoverable, but wait for the initial dependency graphs.
+export function preparePWARegistration(): void {
+  if (!window.isSecureContext || !('serviceWorker' in navigator)
+    || !appScopeForPath(window.location.pathname) || registrationFallback !== undefined) return;
+  ensureManifestLink();
+  // Allow offline recovery even when identity or a startup module fails.
+  registrationFallback = window.setTimeout(registerAfterStartupImports, 15_000);
+}
+
+export function registerAfterStartupImports(): void {
+  if (registrationFallback === undefined) return;
+  window.clearTimeout(registrationFallback);
+  registrationFallback = undefined;
+  void registerPWA().catch(() => undefined);
+}
+
 /**
  * Holds the browser's one-shot install prompt without installing anything on
  * its own. A component can subscribe and render an explicit, user-triggered

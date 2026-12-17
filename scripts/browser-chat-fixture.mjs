@@ -19,7 +19,7 @@ export const launch = (name, extraArgs = []) => {
   return chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-background-networking', ...extraArgs] });
 };
 
-export async function serve(dist, { compress = true, preload = false } = {}) {
+export async function serve(dist, { compress = true, preload = false, workerTest } = {}) {
   const root = resolve(dist);
   const hints = (preload ? embeddedPreloads(root) : []).map(href => {
     // A cached forum document can still refer to an older application chunk.
@@ -31,7 +31,7 @@ export async function serve(dist, { compress = true, preload = false } = {}) {
     '.css': 'text/css', '.js': 'text/javascript', '.html': 'text/html',
     '.json': 'application/json', '.webp': 'image/webp', '.png': 'image/png',
   };
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://127.0.0.1').pathname;
     const embedded = path === '/pages/ai/';
     const file = embedded ? 'index.html' : path.slice('/chatpage/'.length) || 'index.html';
@@ -62,11 +62,21 @@ export async function serve(dist, { compress = true, preload = false } = {}) {
       }
       files.set(path, encoded ? gzipSync(body, { level: 9 }) : body);
     }
+    if (workerTest) {
+      if (path.startsWith('/chatpage/static/js/')) workerTest.requests.push(path);
+      if (path.endsWith('service-worker.js')) workerTest.workers.push(path);
+      if (path.includes('/Message-')) {
+        workerTest.started.resolve();
+        await workerTest.release.promise;
+      }
+    }
     const body = files.get(path);
+    const allowed = workerTest ? "'self'" : "'none'";
     res.writeHead(200, {
       'Content-Type': mime[ext] + (encoded || ext === '.html' ? '; charset=utf-8' : ''),
       'Content-Length': body.length,
-      'Content-Security-Policy': "default-src 'self'; connect-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; worker-src 'none'",
+      'Content-Security-Policy': `default-src 'self'; connect-src ${allowed}; img-src 'self' data:; style-src 'self' 'unsafe-inline'; worker-src ${allowed}`,
+      ...(workerTest && path === '/chatpage/service-worker.js' ? { 'Service-Worker-Allowed': '/pages/ai/' } : {}),
       'Cache-Control': file.endsWith('.chunk.js') ? 'public, max-age=31536000, immutable' : 'no-cache',
       ...(encoded ? { 'Content-Encoding': 'gzip' } : {}),
     });
@@ -103,11 +113,11 @@ export function savedHistories(conversations = histories(3, 9)) {
 
 export async function prepare(browser, {
   conversations, mobile = false, member = false, streaming = false, holdCapabilities = false, saved = [],
-  holdIdentity = false, detailDelays = {}, forumReplay = false,
+  holdIdentity = false, detailDelays = {}, forumReplay = false, allowWorker = false,
 } = {}) {
   const context = await browser.newContext({
     viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
-    serviceWorkers: forumReplay ? 'allow' : 'block', ...(mobile ? { isMobile: true, hasTouch: true } : {}),
+    serviceWorkers: forumReplay || allowWorker ? 'allow' : 'block', ...(mobile ? { isMobile: true, hasTouch: true } : {}),
   });
   const errors = [];
   context.on('page', page => page.on('pageerror', e => errors.push(e.message)));

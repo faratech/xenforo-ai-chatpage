@@ -1,5 +1,5 @@
 import { startIdentityBootstrap } from './services/identityBootstrap';
-import { appScopeForPath, PWA_CANONICAL_SCOPE, pwaInstallPrompt, registerPWA } from './services/pwa';
+import { appScopeForPath, PWA_CANONICAL_SCOPE, pwaInstallPrompt, preparePWARegistration } from './services/pwa';
 
 const initialIdentityPromise = startIdentityBootstrap();
 
@@ -13,7 +13,7 @@ if (import.meta.env.PROD && appScopeForPath(window.location.pathname) === PWA_CA
 // The manifest points installed launches at the canonical XenForo /pages/ai/
 // shell; registerPWA selects a separate narrow scope for legacy /chatpage/.
 pwaInstallPrompt.start();
-void registerPWA().catch(() => undefined);
+preparePWARegistration();
 
 // Avoid an unhandled-rejection report while the hashed application graph is
 // loading. App still awaits this exact promise and renders its retry state.

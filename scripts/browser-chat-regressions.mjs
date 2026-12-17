@@ -474,6 +474,34 @@ async function greetingReload(browser) {
   } finally { await context.close(); }
 }
 
+// A worker taking control during interdependent module downloads can cause
+// WebKit to download a module twice. Count actual loopback requests.
+async function startupWorkerHandoff(browser, route) {
+  const workerTest = { requests: [], workers: [], started: Promise.withResolvers(), release: Promise.withResolvers() };
+  const site = await serve('dist', { preload: true, workerTest });
+  const { context, errors } = await prepare(browser, { mobile: true, allowWorker: true });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    const requested = page.waitForRequest(/\/Message-[\w-]+\.chunk\.js$/);
+    await page.goto(site.origin + route, { waitUntil: 'domcontentloaded' });
+    await page.locator(composer).waitFor();
+    await requested;
+    await workerTest.started.promise;
+    assert.deepEqual(workerTest.workers, [], 'registration started while startup imports were outstanding');
+    workerTest.release.resolve();
+    await page.waitForFunction(() => !!globalThis.navigator.serviceWorker?.controller);
+    assert.equal(await page.evaluate(async () => (await globalThis.navigator.serviceWorker.ready).scope), site.origin + route);
+    assert.equal(await page.evaluate(() => globalThis.chatLab.requests.filter(r => r === 'getUserData').length), 1);
+    assert.equal(workerTest.requests.length, new Set(workerTest.requests).size, 'startup script fetched twice');
+    assert.deepEqual(errors, []);
+  } finally {
+    workerTest.release.resolve();
+    await context.close();
+    site.close();
+  }
+}
+
 async function slowForumResource(browser) {
   const { context, errors } = await prepare(browser, { member: true, streaming: true });
   const pending = Promise.withResolvers();
@@ -959,6 +987,8 @@ try {
       await earlyAttachment(browser);
       await restoreProvider(browser);
       await greetingReload(browser);
+      await startupWorkerHandoff(browser, '/pages/ai/');
+      await startupWorkerHandoff(browser, '/chatpage/');
       await slowForumResource(browser);
       await visibleFrame(browser, true);
       await visibleFrame(browser, false);

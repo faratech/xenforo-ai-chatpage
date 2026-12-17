@@ -7,9 +7,12 @@ import {
   PWA_CANONICAL_SCOPE,
   PWA_LEGACY_SCOPE,
   PWA_LEGACY_SERVICE_WORKER_URL,
+  PWA_MANIFEST_URL,
   PWA_SERVICE_WORKER_URL,
   appScopeForPath,
   ensureManifestLink,
+  preparePWARegistration,
+  registerAfterStartupImports,
   registerPWA,
 } from '../services/pwa';
 
@@ -67,6 +70,26 @@ describe('canonical PWA installation', () => {
       scope: PWA_LEGACY_SCOPE,
       updateViaCache: 'none',
     });
+  });
+
+  it.each([true, false])('registers once after imports or the failure fallback, loaded=%s', async loaded => {
+    vi.useFakeTimers();
+    const register = vi.fn().mockResolvedValue({ waiting: null, installing: null, addEventListener: vi.fn() });
+    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { register } });
+    window.history.replaceState({}, '', '/pages/ai/');
+    try {
+      preparePWARegistration();
+      expect(document.querySelector('link[rel="manifest"]')?.getAttribute('href')).toBe(PWA_MANIFEST_URL);
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(register).not.toHaveBeenCalled();
+      if (loaded) registerAfterStartupImports();
+      else await vi.advanceTimersByTimeAsync(1);
+      expect(register).toHaveBeenCalledOnce();
+      registerAfterStartupImports();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(register).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
   });
 
   it('captures the browser prompt and returns its one-shot outcome', async () => {

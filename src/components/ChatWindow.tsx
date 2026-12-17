@@ -22,6 +22,7 @@ import type {
 } from '../types';
 import { serializeConversationHistory } from '../services/historyContext';
 import { useChatDialogs, useChatPanels, useMessageModule, type ChatPanels, type MessageModule, type MessageView } from '../services/chatPanels';
+import { registerAfterStartupImports } from '../services/pwa';
 import { PendingMessage } from './PendingMessage';
 import { TurnInProgress } from './turnState';
 import { InputArea } from './InputArea';
@@ -5107,6 +5108,9 @@ const ChatSession = ({
 export const ChatWindow: React.FC<ChatWindowProps> = (props) => {
   const panels = useChatPanels();
   const messageModule = useMessageModule();
+  useEffect(() => {
+    if (panels && messageModule) registerAfterStartupImports();
+  }, [panels, messageModule]);
   const [shareToken, setShareToken] = useState(safeShareToken);
   useEffect(() => {
     const handleNavigation = () => {
