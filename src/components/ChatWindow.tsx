@@ -917,7 +917,9 @@ const ChatSession = ({
   // Streaming activities & elapsed time live in streamingStore so updates
   // re-render only StreamingTurnView instead of ChatSession.
   const [completedTrail, setCompletedTrail] = useState<CompletedTrail | null>(null);
-  const [captchaMessageId, setCaptchaMessageId] = useState<string>();
+  const [captchaAttempt, setCaptchaAttempt] = useState<PendingCaptchaTurn>();
+  const [captchaNotice, setCaptchaNotice] = useState('');
+  const captchaMessageId = captchaAttempt?.userMessageId;
   const showCaptcha = Boolean(captchaMessageId);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [desktopRailCollapsed, setDesktopRailCollapsed] = useState(() => {
@@ -1606,8 +1608,21 @@ const ChatSession = ({
   const cancelPendingCaptcha = useCallback(() => {
     pendingCaptchaRef.current = null;
     cleanupTurnstileWidget();
-    setCaptchaMessageId(undefined);
+    setCaptchaAttempt(undefined);
+    setCaptchaNotice('');
   }, [cleanupTurnstileWidget]);
+
+  const retrySecurityCheck = () => {
+    const pending = pendingCaptchaRef.current;
+    if (!pending || pending !== captchaAttempt) return;
+    // Invalidate callbacks synchronously, even if remove() delivers an event.
+    // Keep the original turn ID, draft revision and files. Only the widget changes.
+    const next = { ...pending };
+    pendingCaptchaRef.current = next;
+    cleanupTurnstileWidget();
+    setCaptchaNotice('');
+    setCaptchaAttempt(next);
+  };
 
   /**
    * A record that once had a cloud revision but is absent from a complete
@@ -3342,8 +3357,9 @@ const ChatSession = ({
           setInput(content);
           setConversationDraft(conversationId, content);
         }
-        setCaptchaMessageId(userMessage.id);
-        setErrorMessage('Complete the security check to send your message.');
+        setCaptchaNotice('');
+        setCaptchaAttempt(pendingCaptchaRef.current);
+        setErrorMessage('');
         return;
       }
 
@@ -3457,16 +3473,19 @@ const ChatSession = ({
   }, [runTurn]);
 
   useEffect(() => {
-    // A second challenge can arrive in the same batch that closes the old
-    // one. Key setup by the submission, even if the dialog stayed open.
-    if (!captchaMessageId || !dialogs) return;
+    // A retry can replace a challenge without closing the dialog.
+    if (!captchaAttempt || !dialogs) return;
+    const pending = captchaAttempt;
     let cancelled = false;
+    const isCurrent = () => !cancelled && pendingCaptchaRef.current === pending
+      && currentConversationIdRef.current === pending.params.conversationId;
+    const failed = () => {
+      if (isCurrent()) setCaptchaNotice('The security check could not load. Please retry.');
+    };
     void loadTurnstile().then(api => {
-      const pending = pendingCaptchaRef.current;
-      if (cancelled || !pending || pending.userMessageId !== captchaMessageId) return;
-      const isCurrent = () => !cancelled && pendingCaptchaRef.current === pending
-        && currentConversationIdRef.current === pending.params.conversationId;
+      if (!isCurrent()) return;
       cleanupTurnstileWidget();
+      setCaptchaNotice('Complete the security check to send your message.');
       turnstileWidgetRef.current = api.render('#turnstile-container', {
         sitekey: ENV.TURNSTILE_SITE_KEY,
         callback: (token: string) => {
@@ -3486,25 +3505,24 @@ const ChatSession = ({
           void runTurnRef.current({ ...params, baseMessages, captchaToken: token });
         },
         'expired-callback': () => {
-          if (!isCurrent()) return;
-          setErrorMessage('The security check expired. Please complete it again.');
-          if (turnstileWidgetRef.current && window.turnstile) window.turnstile.reset(turnstileWidgetRef.current);
+          if (isCurrent()) setCaptchaNotice('The security check expired. Please complete it again.');
+        },
+        'timeout-callback': () => {
+          if (isCurrent()) setCaptchaNotice('The security check timed out. Please retry.');
         },
         'error-callback': () => {
-          if (!isCurrent()) return;
-          setErrorMessage('The security check failed to load. Please try again.');
-          if (turnstileWidgetRef.current && window.turnstile) window.turnstile.reset(turnstileWidgetRef.current);
+          // Turnstile already retries transient failures. An immediate reset
+          // here can interrupt that recovery and start another challenge.
+          failed();
+          return true;
         },
       });
     }).catch((error: unknown) => {
-      console.error('Turnstile load failed:', error);
-      if (!cancelled) {
-        setErrorMessage('The security check could not load. Please retry.');
-        cancelPendingCaptcha();
-      }
+      if (isCurrent()) console.error('Turnstile load failed:', error);
+      failed();
     });
     return () => { cancelled = true; };
-  }, [cancelPendingCaptcha, captchaMessageId, cleanupTurnstileWidget, dialogs]);
+  }, [cancelPendingCaptcha, captchaAttempt, cleanupTurnstileWidget, dialogs]);
 
   const branchGuard = useCallback((): Conversation | null => {
     if (!optionsReady || activeTurnRef.current || isClearingRef.current || forkInProgressRef.current) return null;
@@ -4945,11 +4963,22 @@ const ChatSession = ({
             onClose={cancelPendingCaptcha}
             keepMounted
             aria-labelledby="wf-captcha-title"
+            aria-describedby="wf-captcha-notice"
+            className="wf-captcha-dialog"
           >
             <dialogs.DialogTitle id="wf-captcha-title" style={{ fontSize: 16 }}>Quick security check</dialogs.DialogTitle>
-            <dialogs.DialogContent style={{ display: 'flex', justifyContent: 'center', paddingBottom: 24 }}>
-              <div id="turnstile-container" aria-label="Security check" />
+            <dialogs.DialogContent>
+              <div id="wf-captcha-notice" role="status">
+                {showCaptcha && (captchaNotice || 'Loading security check…')}
+              </div>
+              <div id="turnstile-container" role="group" aria-label="Security check" tabIndex={0} />
             </dialogs.DialogContent>
+            <dialogs.DialogActions>
+              <button type="button" className="wf-btn" onClick={cancelPendingCaptcha}>Cancel</button>
+              <button type="button" className="wf-btn wf-btn-outlined" onClick={retrySecurityCheck} disabled={!captchaNotice}>
+                Retry check
+              </button>
+            </dialogs.DialogActions>
           </dialogs.Dialog>
 
           <dialogs.Dialog

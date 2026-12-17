@@ -929,6 +929,55 @@ async function pinnedOverflow(browser) {
   }
 }
 
+async function securityCheckRecovery(browser) {
+  const { context, errors } = await prepare(browser, { mobile: true, viewport: { width: 320, height: 640 } });
+  try {
+    const page = await fixturePage(context);
+    await page.goto(server.origin + '/pages/ai/');
+    await page.evaluate(() => { globalThis.chatLab.delayChallenge = true; });
+    const input = page.locator(composer);
+    await input.fill('Original question');
+    await page.getByRole('button', { name: 'Send message' }).click();
+    await page.waitForFunction(() => Boolean(globalThis.chatLab.release));
+    await input.fill('New draft');
+    await page.evaluate(() => globalThis.chatLab.release());
+    const dialog = page.getByRole('dialog', { name: 'Quick security check' });
+    await dialog.waitFor();
+    await page.waitForFunction(() => Boolean(globalThis.chatLab.challenge));
+    const fits = await dialog.locator('#turnstile-container').evaluate(slot => {
+      const host = slot.parentElement;
+      return slot.clientWidth >= 300 && host.scrollWidth <= host.clientWidth + 1;
+    });
+    assert(fits, 'The full security widget must fit in a narrow dialog');
+    const before = await page.evaluate(() => {
+      const lab = globalThis.chatLab;
+      lab.firstWidget = lab.challenge;
+      const count = lab.requests.filter(r => r === 'getUserData').length;
+      globalThis.document.dispatchEvent(new Event('visibilitychange'));
+      globalThis.dispatchEvent(new Event('focus'));
+      globalThis.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+      return count;
+    });
+    await page.waitForFunction(n => globalThis.chatLab.requests.filter(r => r === 'getUserData').length > n, before);
+    await page.evaluate(() => globalThis.chatLab.firstWidget['error-callback']());
+    await dialog.getByRole('status').filter({ hasText: /could not load/i }).waitFor();
+    await dialog.getByRole('button', { name: 'Retry check' }).click();
+    await page.waitForFunction(() => globalThis.chatLab.firstWidget !== globalThis.chatLab.challenge);
+    await page.evaluate(() => {
+      const lab = globalThis.chatLab;
+      lab.firstWidget.callback('old-token');
+      lab.challenge.callback('fresh-token');
+      lab.challenge.callback('duplicate');
+    });
+    await page.getByText('Success 🌍', { exact: true }).waitFor();
+    assert.deepEqual(await page.evaluate(() => globalThis.chatLab.tokens.map(t => [t.message, t.token || ''])), [
+      ['Original question', ''], ['Original question', 'fresh-token'],
+    ]);
+    assert.equal(await input.inputValue(), 'New draft');
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+}
+
 async function challenge(browser) {
   const { context, errors } = await prepare(browser, { conversations: histories(5) });
   try {
@@ -1044,6 +1093,7 @@ try {
       await messageMenus(browser, false);
       await messageMenus(browser, true);
       await challenge(browser);
+      await securityCheckRecovery(browser);
       await restoreHistory(browser);
       console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus and history restore passed');
     } finally {

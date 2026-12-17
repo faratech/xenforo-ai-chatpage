@@ -119,9 +119,10 @@ export function savedHistories(conversations = histories(3, 9)) {
 export async function prepare(browser, {
   conversations, mobile = false, member = false, streaming = false, holdCapabilities = false, saved = [],
   holdIdentity = false, detailDelays = {}, forumReplay = false, allowWorker = false,
+  viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
 } = {}) {
   const context = await browser.newContext({
-    viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+    viewport,
     serviceWorkers: forumReplay || allowWorker ? 'allow' : 'block', ...(mobile ? { isMobile: true, hasTouch: true } : {}),
   });
   const errors = [];

@@ -500,16 +500,6 @@
     max-width: 100%;
     flex-wrap: wrap;
   }
-
-  #react-chat-container .MuiDialog-paper:has(#turnstile-container) {
-    width: calc(100% - 16px);
-    margin: 8px;
-  }
-
-  #react-chat-container .MuiDialogContent-root:has(> #turnstile-container) {
-    padding-right: 2px;
-    padding-left: 2px;
-  }
 }
 
 /* ===== Print ===== */
@@ -566,18 +556,31 @@
   }
 }
 
-/* Turnstile container. It lives in a dialog, so it needs no flow margin of its
-   own — and must not have one, or the reserved slot no longer matches the
-   iframe that lands in it. */
+/* Keep the normal 300px widget fully visible down to a 320px viewport.
+   The dialog scrolls on smaller screens instead of clipping the checkbox. */
+#react-chat-container .wf-dialog-backdrop:has(.wf-captcha-dialog) {
+  padding-inline: 8px;
+}
+
+#react-chat-container .wf-dialog-surface.wf-captcha-dialog {
+  width: 346px;
+  min-width: 0;
+  max-width: calc(100vw - 16px);
+}
+
+#react-chat-container .wf-captcha-dialog .wf-dialog-content {
+  padding: 0 1px;
+}
+
+#react-chat-container #wf-captcha-notice {
+  margin: 0 21px 12px;
+}
+
 #react-chat-container #turnstile-container {
   display: block;
-  margin: 0;
-  /* Turnstile's normal widget size, reserved before the iframe arrives so its
-     async injection resizes nothing. */
-  min-width: 300px;
-  max-width: 100%;
+  margin: 0 auto;
+  width: 300px;
   min-height: 65px;
-  overflow: hidden;
 }
 
 #react-chat-container .wf-tip {

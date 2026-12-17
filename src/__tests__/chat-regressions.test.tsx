@@ -797,6 +797,41 @@ describe('server deletion retries', () => {
 });
 
 describe('Turnstile loading resilience', () => {
+  it('retries the widget in place without sending or accepting an old callback', async () => {
+    const widgets: Array<Record<string, unknown>> = [];
+    window.turnstile = {
+      render: vi.fn((_selector, config) => { widgets.push(config); return 'widget-' + widgets.length; }),
+      reset: vi.fn(), remove: vi.fn(),
+    };
+    apiMocks.sendMessage.mockRejectedValueOnce(new CaptchaRequiredError())
+      .mockResolvedValueOnce({ text: 'Resumed once', annotations: [] });
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_widget_retry" />);
+    sendText('Park this question');
+    const dialog = within(await screen.findByRole('dialog', { name: 'Quick security check' }));
+    await waitFor(() => expect(widgets).toHaveLength(1));
+    act(() => { (widgets[0]['error-callback'] as () => void)(); });
+    expect(dialog.getByRole('status')).toHaveTextContent(/could not load/i);
+    expect(window.turnstile.reset).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole('button', { name: 'Retry check' }));
+    await waitFor(() => expect(widgets).toHaveLength(2));
+    expect(window.turnstile.remove).toHaveBeenCalledWith('widget-1');
+    expect(composer()).toHaveValue('Park this question');
+    act(() => {
+      (widgets[1]['timeout-callback'] as () => void)();
+      (widgets[0].callback as (token: string) => void)('stale');
+      (widgets[0]['error-callback'] as () => void)();
+    });
+    expect(dialog.getByRole('status')).toHaveTextContent(/timed out/i);
+    expect(apiMocks.sendMessage).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      (widgets[1].callback as (token: string) => void)('new');
+      (widgets[1].callback as (token: string) => void)('duplicate');
+    });
+    expect(await screen.findByText('Resumed once')).toBeInTheDocument();
+    expect(apiMocks.sendMessage.mock.calls.map(([, options]) => options.captchaToken)).toEqual([undefined, 'new']);
+    expect(apiMocks.sendMessage.mock.calls[1][1].turnId).toBe(apiMocks.sendMessage.mock.calls[0][1].turnId);
+  });
+
   it('does not replace a newer draft from another tab when a delayed challenge returns', async () => {
     const user = 'guest_peer_draft';
     const key = 'chat_store:v5:' + user;
@@ -918,14 +953,19 @@ describe('Turnstile loading resilience', () => {
     expect(document.querySelector('script[data-wf-turnstile]')).toBeNull();
     expect(screen.getByText('The security check could not load. Please retry.')).toBeInTheDocument();
 
-    // The failed message came back; retrying injects a fresh script.
-    apiMocks.sendMessage.mockRejectedValueOnce(new CaptchaRequiredError());
-    fireEvent.click(screen.getByLabelText('Retry message'));
+    // Recreate the script without resubmitting the message.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry check' }));
     await act(async () => { await Promise.resolve(); });
 
     const secondScript = document.querySelector('script[data-wf-turnstile]');
     expect(secondScript).not.toBeNull();
     expect(secondScript).not.toBe(firstScript);
+    expect(apiMocks.sendMessage).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByLabelText('Retry message')).toBeInTheDocument();
+    expect(composer()).toHaveValue('Guest question');
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_001); });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
 
