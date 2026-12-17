@@ -248,6 +248,13 @@ const matchesSavedSummary = (local: Conversation | undefined, saved: SavedConver
   && local.lineage?.parent_conversation_id === saved.lineage?.parent_conversation_id
   && local.lineage?.fork_message_id === saved.lineage?.fork_message_id;
 
+const localLibraryState = (local: Conversation) => ({
+  metadataRevision: local.metadataRevision,
+  metadataUpdatedAt: local.metadataUpdatedAt,
+  pinnedAt: local.pinnedAt,
+  archivedAt: local.archivedAt,
+});
+
 const savedConversationToLocal = (
   saved: SavedConversation,
   local?: Conversation,
@@ -265,12 +272,7 @@ const savedConversationToLocal = (
   clearPending: !!saved.clear_pending,
   cloudUpdatedAt: saved.updated_at,
   cloudSyncedLocalUpdatedAt: saved.updated_at,
-  ...(preserveLocalMetadata && local ? {
-    metadataRevision: local.metadataRevision,
-    metadataUpdatedAt: local.metadataUpdatedAt,
-    pinnedAt: local.pinnedAt,
-    archivedAt: local.archivedAt,
-  } : savedMetadata(saved)),
+  ...(preserveLocalMetadata && local ? localLibraryState(local) : savedMetadata(saved)),
   needsServerResync: !(saved.clear_revision && !saved.messages.length),
   ...(saved.lineage ? { lineage: saved.lineage } : local?.lineage ? { lineage: local.lineage } : {}),
 });
@@ -1990,6 +1992,10 @@ const ChatSession = ({
   ) => {
     const before = conversationsRef.current[conversationId];
     if (!before) return;
+    if (!before.cloudRevision && activeClear.current?.id === conversationId) {
+      setAnnouncement('Wait for messages to finish clearing before organizing this chat.');
+      return;
+    }
     if (activeTurnRef.current?.conversationId === conversationId) {
       setAnnouncement('Stop the current response before moving this chat.');
       return;
@@ -2922,6 +2928,7 @@ const ChatSession = ({
         const response = await ChatAPI.clearSavedConversation({
           id: conversationId, expectedRevision: snapshot.cloudRevision ?? 0,
           title: snapshot.title, operationId: operation.operationId, resumeOnly: !!snapshot.clearPending,
+          ...(!snapshot.cloudRevision ? { initialPinned: !!snapshot.pinnedAt, initialArchived: !!snapshot.archivedAt } : {}),
         }, operation.controller.signal);
         account = response.conversation;
       }
@@ -2941,8 +2948,11 @@ const ChatSession = ({
       setConversations(previous => {
         const current = previous[conversationId];
         if (!current || (current.cloudRevision ?? 0) > (cleared.cloudRevision ?? 0)) return previous;
+        const keepLibrary = !account || !!metadataDesiredStateRef.current[conversationId]
+          || (current.metadataRevision ?? 0) > account.metadata_revision;
         const newer = (current.draftUpdatedAt ?? 0) > (draftAt ?? 0);
         const next = { ...previous, [conversationId]: { ...cleared,
+          ...(keepLibrary ? localLibraryState(current) : {}),
           draft: newer ? current.draft : nextDraft, draftUpdatedAt: newer ? current.draftUpdatedAt : draftAt,
         } };
         conversationsRef.current = next;

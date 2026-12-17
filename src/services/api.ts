@@ -1295,7 +1295,10 @@ export class ChatAPI {
   }
 
   static async clearSavedConversation(
-    request: { id: string; title: string; expectedRevision: number; operationId: string; resumeOnly?: boolean },
+    request: {
+      id: string; title: string; expectedRevision: number; operationId: string; resumeOnly?: boolean;
+      initialPinned?: boolean; initialArchived?: boolean;
+    },
     signal: AbortSignal,
   ): Promise<SavedConversationResponse> {
     const result = await fetchAPI<SavedConversationResponse>(ENV.ENDPOINTS.CHAT, {
@@ -1304,6 +1307,9 @@ export class ChatAPI {
         action: 'clearSavedConversation', client_conversation_id: request.id,
         title: request.title, expected_revision: request.expectedRevision,
         operation_id: request.operationId, resume_only: !!request.resumeOnly, clear_intent: 'user_confirmed_v1',
+        ...(request.expectedRevision === 0 && !request.resumeOnly ? {
+          initial_pinned: !!request.initialPinned, initial_archived: !!request.initialArchived,
+        } : {}),
       })),
     });
     const row = result?.conversation;

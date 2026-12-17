@@ -52,6 +52,17 @@ describe('attachment and share management API contracts', () => {
     }
     await ChatAPI.clearSavedConversation({ ...args, expectedRevision: 5, resumeOnly: true }, signal);
     expect(jsonBodyAt(3).resume_only).toBe(true);
+    expect(jsonBodyAt(3)).not.toHaveProperty('initial_pinned');
+    expect(jsonBodyAt(0)).not.toHaveProperty('initial_archived');
+  });
+
+  it('sends device-only library state only when creating the empty account snapshot', async () => {
+    const row = { id: 'local', revision: 1, clear_revision: 1, clear_pending: false, messages: [], message_count: 0 };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonResponse({ success: true, conversation: row })));
+    await ChatAPI.clearSavedConversation({
+      id: 'local', expectedRevision: 0, title: '0', operationId: 'op', initialPinned: true, initialArchived: true,
+    }, new AbortController().signal);
+    expect(jsonBodyAt(0)).toMatchObject({ initial_pinned: true, initial_archived: true, title: '0', expected_revision: 0 });
   });
 
   it('marks only explicitly confirmed single-chat deletions on the wire', async () => {

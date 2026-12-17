@@ -1481,6 +1481,61 @@ describe('authenticated history, feedback, and sharing', () => {
     expect(apiMocks.sendMessage.mock.calls[0][1]).toMatchObject({ clearRevision: 4, history: [] });
   });
 
+  it('preserves a device-only pin when a first account clear creates an empty record', async () => {
+    localStorage.setItem('chat_store:v5:42', JSON.stringify({
+      version: 5, tombstones: {}, pendingServerDeletions: {}, conversations: {
+        local: { id: 'local', createdAt: 1000, updatedAt: 2000, pinnedAt: 3000, title: 'Local',
+          messages: [{ role: 'user', id: 'question', rawContent: 'Unsent account history', timestamp: 2000 }],
+          saveIssue: { updatedAt: 2000, code: 'messages_too_large' } },
+      },
+    }));
+    localStorage.setItem('current_conversation_id:v5:42', 'local');
+    apiMocks.clearSavedConversation.mockResolvedValueOnce({ success: true, conversation: savedConversation({
+      id: 'local', title: 'Local', revision: 1, clear_revision: 1, clear_pending: false,
+      metadata_revision: 1, pinned_at: 4000, messages: [], message_count: 0,
+    }) });
+    renderThemed(<ChatWindow userAvatar="" userName="Member" userId="42" />);
+    await screen.findByText('Unsent account history');
+    fireEvent.click(screen.getByLabelText('Chat actions'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Clear messages' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Clear messages?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear messages' }));
+    await waitFor(() => expect(apiMocks.clearSavedConversation).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'local', expectedRevision: 0, initialPinned: true, initialArchived: false }),
+      expect.any(AbortSignal),
+    ));
+    expect(apiMocks.upsertSavedConversation).not.toHaveBeenCalled();
+  });
+
+  it('keeps a newer confirmed pin when a clear acknowledgement arrives late', async () => {
+    const remote = savedConversation();
+    mockCloudList(remote);
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const empty = savedConversation({ revision: 4, messages: [], clear_revision: 4, clear_pending: false, updated_at: 4000 });
+    apiMocks.clearSavedConversation.mockImplementationOnce(async () => {
+      await gate;
+      return { success: true, conversation: empty };
+    });
+    apiMocks.setSavedConversationState.mockResolvedValueOnce({
+      success: true, conversation: { ...empty, metadata_revision: 8, pinned_at: 5000, message_count: 0 },
+    });
+    renderThemed(<ChatWindow userAvatar="" userName="Member" userId="42" />);
+    await screen.findByText('Cloud answer');
+    fireEvent.click(screen.getByLabelText('Chat actions'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Clear messages' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Clear messages?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear messages' }));
+    await screen.findByText('Clearing messages…');
+    fireEvent.click((await screen.findAllByLabelText('Actions for Cloud chat'))[0]);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin' }));
+    await waitFor(() => expect(apiMocks.setSavedConversationState).toHaveBeenCalledOnce());
+    await act(async () => { finish(); });
+    expect(screen.queryByText('Cloud answer')).toBeNull();
+    fireEvent.click((await screen.findAllByLabelText('Actions for Cloud chat'))[0]);
+    expect(await screen.findByRole('menuitem', { name: 'Unpin' })).toBeInTheDocument();
+  });
+
   it('applies an account clear over a future-dated offline copy and finishes pending cleanup', async () => {
     const stale = { id: 'conv_cloud', title: 'Stale', createdAt: 1000, updatedAt: Date.now() + 60000,
       messages: savedConversation().messages, cloudRevision: 3, draft: 'Do not lose me', draftUpdatedAt: 8900 };
