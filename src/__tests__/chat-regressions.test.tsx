@@ -987,6 +987,25 @@ describe('citation rendering', () => {
     </>
   );
 
+  it('keeps ordinary parentheticals stable across timer ticks and numbers real domains together', () => {
+    vi.useFakeTimers();
+    const initial = '### First\n\nUse Settings (if present) and check (1) and (2).\n\n### Second\n\n';
+    const { rerender } = render(view(initial));
+    const head = screen.getByText('Second');
+    const prose = screen.getByText(/Use Settings/);
+    const withSource = initial + 'First source (example.com).\n\nSecond source (example.org).\n\n';
+    rerender(view(withSource));
+    act(() => vi.advanceTimersByTime(160));
+    expect(screen.getByText('Second')).toBe(head);
+    expect(screen.getByText(/Use Settings/)).toBe(prose);
+    const refs = document.querySelectorAll('.message-content sup');
+    expect(refs).toHaveLength(2);
+    expect(refs[1]).toHaveTextContent('2');
+    rerender(view('### Changed\n\nReplacement (text).\n\n'));
+    expect(screen.queryByText('Second')).toBeNull();
+    expect(screen.getByText('Replacement (text).')).toBeVisible();
+  });
+
   it('keeps formatted sections mounted while appending blocks and reconciles a changed prefix', () => {
     const first = '### Check the version\n\nOpen **Settings** and run `winver`.\n\n';
     const { rerender } = render(view(first));

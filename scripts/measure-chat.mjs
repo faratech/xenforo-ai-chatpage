@@ -13,13 +13,14 @@ const { values: options } = parseArgs({ options: {
 } });
 const runs = Number(options.runs);
 const memory = options.profile === 'memory';
-const markdown = options.profile === 'markdown';
+const punctuation = options.profile === 'punctuation';
+const markdown = options.profile === 'markdown' || punctuation;
 const restore = options.profile === 'restore';
 const conversations = Number(options.conversations ?? (memory ? 10 : 1));
 assert(Number.isInteger(conversations) && conversations >= (memory ? 2 : 1) && conversations <= 50);
 const sizes = options.sizes.split(',').map(Number);
 assert(Number.isSafeInteger(runs) && runs > 0 && sizes.every(n => Number.isSafeInteger(n) && n > 0));
-assert(['startup', 'actions', 'memory', 'history', 'markdown', 'restore', 'all'].includes(options.profile));
+assert(['startup', 'actions', 'memory', 'history', 'markdown', 'punctuation', 'restore', 'all'].includes(options.profile));
 
 function installProbe(markdown) {
   if (globalThis.location.hostname !== '127.0.0.1') return;
@@ -286,7 +287,10 @@ try {
   }
   for (let run = 1; run <= runs; run++) {
     const scenarios = [];
-    if (markdown) scenarios.push(...(run % 2 ? [16, 32, 64] : [64, 32, 16]).map(n => [n]));
+    if (punctuation) {
+      const variants = ['commas', 'parentheses'];
+      for (const variant of run % 2 ? variants : variants.reverse()) scenarios.push([64, undefined, variant]);
+    } else if (markdown) scenarios.push(...(run % 2 ? [16, 32, 64] : [64, 32, 16]).map(n => [n]));
     else if (restore) scenarios.push(...(run % 2 ? [80, 500] : [500, 80]).map(n => [n]));
     else if (memory) scenarios.push([33]);
     else if (options.profile === 'actions') {
@@ -297,10 +301,15 @@ try {
       if (options.profile !== 'history') scenarios.push(['/chatpage/'], ['/pages/ai/']);
       if (options.profile !== 'startup') scenarios.push(...(run % 2 ? sizes : sizes.slice().reverse()).map(n => [n]));
     }
-    for (const [scenario, action] of scenarios) {
+    for (const [scenario, action, variant] of scenarios) {
       for (const { origin, build } of run % 2 ? builds : builds.slice().reverse()) {
         const mobile = typeof scenario === 'string';
         const chunks = markdown ? formattedAnswer(scenario) : undefined;
+        if (variant) {
+          const clause = variant === 'commas' ? ', if present,' : ' (if present)';
+          chunks[0] = chunks[0].replace('entry.', 'entry' + clause + ' on this device.');
+          assert.equal(Buffer.byteLength(chunks.join('')), 10332);
+        }
         const messages = markdown ? 33 : scenario;
         const saved = restore ? savedHistories() : null;
         const { context, errors } = await prepare(browser, saved ? {
@@ -308,7 +317,7 @@ try {
         } : mobile ? { mobile, member: true, streaming: action === 'send' }
           : { conversations: histories(messages, conversations), streaming: chunks ?? true });
         const report = values => console.log(JSON.stringify({
-          run, build, scenario, conversations: mobile ? 0 : saved?.length ?? conversations, ...values,
+          run, build, scenario, variant, conversations: mobile ? 0 : saved?.length ?? conversations, ...values,
         }));
         try {
           await context.addInitScript(installProbe, markdown);

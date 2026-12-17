@@ -10,6 +10,7 @@ import {
   canonicalHttpUrlKey,
   parseHttpUrl,
   sanitizeAndParseToFragment,
+  hasBareCitation,
   sanitizeEnhancedHtml,
   splitStreamingMarkdown,
 } from '../utils/helpers';
@@ -418,19 +419,31 @@ const SourcesList = ({
 // Only split simple single-line paragraphs and ATX headings. Keep everything
 // from the first list, table, fence, link, raw tag or citation together so
 // later text can still affect numbering, reference links and block structure.
-function partitionPrefix(closed: string) {
-  const blocks: string[] = [];
-  let start = 0;
-  const boundaries = /\n[ \t]*\n+/g;
-  // Bound the number of wrappers even for a response made of tiny lines.
-  while (start < closed.length && blocks.length < 128) {
-    const boundary = boundaries.exec(closed);
-    const block = closed.slice(start, boundary?.index ?? closed.length).replace(/\n$/, '');
-    if (!/^(?:\p{L}|#{1,6}[ \t])/u.test(block) || /[\n\r<[(@]|(?:https?|ftp):|www\.|\bsources\b/i.test(block)) break;
-    blocks.push(block);
-    start = boundary ? boundaries.lastIndex : closed.length;
-  }
-  return { blocks, rest: closed.slice(start) };
+function makePrefixPartitioner() {
+  // Per reply, retain only blocks ending at an actual blank line. Check the
+  // exact prefix on every call so corrections and discarded renders are safe.
+  let prefix = '';
+  let stable: string[] = [];
+  return (closed: string) => {
+    const reuse = closed.startsWith(prefix);
+    const blocks = reuse ? stable.slice() : [];
+    let start = reuse ? prefix.length : 0;
+    const boundaries = /\n[ \t]*\n+/g;
+    boundaries.lastIndex = start;
+    let next = start;
+    while (start < closed.length && blocks.length < 128) {
+      const boundary = boundaries.exec(closed);
+      const block = closed.slice(start, boundary?.index ?? closed.length).replace(/\n$/, '');
+      if (!/^(?:\p{L}|#{1,6}[ \t])/u.test(block)
+        || /[\n\r<[@]|(?:https?|ftp):|www\.|\bsources\b/i.test(block) || hasBareCitation(block)) break;
+      blocks.push(block);
+      start = boundary ? boundaries.lastIndex : closed.length;
+      if (boundary) next = start;
+    }
+    prefix = closed.slice(0, next);
+    stable = blocks.slice(0, next === start ? blocks.length : -1);
+    return { blocks, rest: closed.slice(start) };
+  };
 }
 
 const StreamingBlock = memo(function StreamingBlock({ source }: { source: string }) {
@@ -473,7 +486,8 @@ function RevisableBlocks({ closed, trailing }: { closed: string; trailing: strin
 
 function StreamingMarkdown({ content }: { content: string }) {
   const { closed, trailing } = splitStreamingMarkdown(content);
-  const { blocks, rest } = useMemo(() => partitionPrefix(closed), [closed]);
+  const partition = useMemo(() => makePrefixPartitioner(), []);
+  const { blocks, rest } = useMemo(() => partition(closed), [closed, partition]);
   return (
     <>
       {blocks.map((source, index) => <StreamingBlock key={index} source={source} />)}
