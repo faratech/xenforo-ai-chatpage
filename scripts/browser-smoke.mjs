@@ -402,11 +402,11 @@ const createPage = async (
 const waitForComposer = page => page.getByRole('textbox', { name: 'Type your message' }).waitFor();
 
 const assertAccessible = async (page, label) => {
-  // Visibility alone permits an in-progress MUI fade or drawer slide. Audit
-  // after finite modal animations finish; loading spinners may keep running.
+  // A visible modal can still be fading or sliding. Wait for finite
+  // animations before the audit. Loading spinners may keep running.
   for (const dialog of await page.getByRole('dialog').all()) {
     await dialog.evaluate(async element => {
-      const root = element.closest('.MuiModal-root') ?? element;
+      const root = element.closest('.wf-dialog-backdrop, .MuiModal-root') ?? element;
       await Promise.all(root.getAnimations({ subtree: true })
         .filter(animation => animation.effect?.getTiming().iterations !== Infinity)
         .map(animation => animation.finished.catch(() => {})));

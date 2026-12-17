@@ -381,7 +381,7 @@ async function requestedHistory(browser) {
 
 async function stopFormattedReply(browser) {
   const chunks = [
-    '### Before you start\n\nOpen **Settings**.\n\n',
+    '### Before you start\n\nOpen **Settings** (if available).\n\n',
     '### Instructions\n\n~~~txt\none\n\ntwo\n~~~\n\nSee (example.org).\n\n',
     'This must never be displayed.',
   ];
@@ -402,7 +402,14 @@ async function stopFormattedReply(browser) {
     const heading = page.getByRole('heading', { name: 'Before you start' });
     await heading.waitFor();
     assert.equal(await controls.count(), 0);
-    await heading.evaluate(node => { globalThis.chatLab.firstHeading = node; });
+    await heading.evaluate(node => {
+      globalThis.chatLab.firstHeading = node;
+      const range = globalThis.document.createRange();
+      range.selectNodeContents(node);
+      const selection = globalThis.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
     const pane = page.locator('.chat-messages-container');
     // Establish the reader's position before releasing another section.
     // The scroll event and layout of previously skipped rows run on frames.
@@ -422,6 +429,7 @@ async function stopFormattedReply(browser) {
     await page.waitForFunction(() => !!globalThis.chatLab.resume);
     await page.getByRole('button', { name: 'Copy code', exact: true }).waitFor();
     assert(await heading.evaluate(node => node === globalThis.chatLab.firstHeading));
+    assert.equal(await page.evaluate(() => globalThis.getSelection().toString()), 'Before you start');
     const after = await position();
     assert(after.scrollable && after.top <= 2, 'new answer moved the reader to ' + after.top);
     await page.getByRole('button', { name: 'Stop generation' }).click();

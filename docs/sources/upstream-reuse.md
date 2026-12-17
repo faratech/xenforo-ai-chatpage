@@ -1,6 +1,6 @@
 # Upstream techniques and support evaluation
 
-This implementation adapts interaction and protocol techniques to WindowsForum's existing React/MUI, XenForo/PHP and FastAPI application. It does not embed another chat application or copy upstream source files. The implementations and tests in this change are original project code; the following references describe design provenance, not a claim of byte-for-byte reuse.
+WindowsForum's application uses React with native controls, XenForo/PHP and FastAPI. The implementations and tests are original project code. The references below document the interaction and protocol techniques that informed their design.
 
 ## Pinned references
 
