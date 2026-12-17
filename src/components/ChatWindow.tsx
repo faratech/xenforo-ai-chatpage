@@ -740,6 +740,7 @@ interface ComposerSectionProps {
   inputStore: ExternalStore<string>;
   setInput: (value: string) => void;
   isLoading: boolean;
+  busyAction?: string;
   isListening: boolean;
   isSpeechRecognitionSupported: boolean;
   isMuted: boolean;
@@ -812,7 +813,8 @@ const ChatSession = ({
   ));
   const [streamingStore] = useState(() => createExternalStore<StreamingTurnSnapshot>(INITIAL_STREAMING_SNAPSHOT));
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
-  const [isClearing, setIsClearing] = useState(false);
+  const [busyAction, setBusyAction] = useState<string>();
+  const isClearing = !!busyAction;
   const initialDraft = initialChatState.conversations[initialChatState.currentId]?.draft ?? '';
   const [inputStore] = useState(() => createExternalStore<string>(initialDraft));
   const setStreamingState = useCallback((next: { conversationId: string; message: Message } | null) => {
@@ -863,7 +865,13 @@ const ChatSession = ({
   const [renameTitle, setRenameTitle] = useState('');
   const [deleteConversationId, setDeleteConversationId] = useState<string | null>(null);
   const [bulkDeleteConversationIds, setBulkDeleteConversationIds] = useState<readonly string[]>([]);
-  const [clearConversationId, setClearConversationId] = useState<string | null>(null);
+  const [clearDialog, setClearDialog] = useState<{ id: string; typed: boolean }>();
+  const clearConversationId = clearDialog?.id;
+  const activeClear = useRef<{ id: string; operation: string; controller: AbortController } | null>(null);
+  useEffect(() => () => {
+    activeClear.current?.controller.abort();
+    activeClear.current = null;
+  }, []);
   const [cloudReady, setCloudReady] = useState(isGuest);
   const [cloudStatus, setCloudStatus] = useState<'device' | 'loading' | 'saving' | 'synced' | 'offline' | 'error'>(
     isGuest ? 'device' : 'loading'
@@ -1091,7 +1099,8 @@ const ChatSession = ({
       const entry = pending[id];
       const existing = base[id];
       if (!existing) continue;
-      if (existing.draft === entry.draft && (existing.draftUpdatedAt ?? 0) >= entry.draftUpdatedAt) continue;
+      if ((existing.draftUpdatedAt ?? 0) > entry.draftUpdatedAt
+        || (existing.draft === entry.draft && existing.draftUpdatedAt === entry.draftUpdatedAt)) continue;
       if (!next) next = { ...base };
       next[id] = { ...existing, draft: entry.draft, draftUpdatedAt: entry.draftUpdatedAt };
     }
@@ -1175,7 +1184,8 @@ const ChatSession = ({
       for (const [id, entry] of Object.entries(pending)) {
         const existing = previous[id];
         if (!existing) continue;
-        if (existing.draft === entry.draft && (existing.draftUpdatedAt ?? 0) >= entry.draftUpdatedAt) continue;
+        if ((existing.draftUpdatedAt ?? 0) > entry.draftUpdatedAt
+          || (existing.draft === entry.draft && existing.draftUpdatedAt === entry.draftUpdatedAt)) continue;
         if (!next) next = { ...previous };
         next[id] = { ...existing, draft: entry.draft, draftUpdatedAt: entry.draftUpdatedAt };
       }
@@ -1347,7 +1357,7 @@ const ChatSession = ({
     if (currentDraft === value) return;
     pendingDraftsRef.current[conversationId] = {
       draft: value,
-      draftUpdatedAt: Date.now(),
+      draftUpdatedAt: Math.max(Date.now(), (pendingDraftsRef.current[conversationId]?.draftUpdatedAt ?? existing.draftUpdatedAt ?? 0) + 1),
     };
     if (persistTimerRef.current !== null) window.clearTimeout(persistTimerRef.current);
     persistTimerRef.current = window.setTimeout(() => {
@@ -2832,44 +2842,65 @@ const ChatSession = ({
   }, [isGuest, setConversationDraft, setInput, updateConversationById]);
 
   /** Transactionally resets the current conversation after the server confirms. */
-  const handleClearCommand = useCallback(async (conversationId: string) => {
-    setIsClearing(true);
+  const handleClearCommand = useCallback(async (conversationId: string, typed: boolean) => {
+    if (activeClear.current || isClearingRef.current || activeTurnRef.current) return;
+    const snapshot = foldPendingDrafts(conversationsRef.current)[conversationId];
+    if (!snapshot || tombstonesRef.current[conversationId] !== undefined) return;
+    const operation = { id: conversationId, operation: generateTurnId(), controller: new AbortController() };
+    activeClear.current = operation;
+    const revision = draftRevisionRef.current;
+    const command = typed && snapshot.draft?.trim().toLowerCase() === '/clear';
+    isClearingRef.current = true;
+    setBusyAction('Clearing messages…');
     setErrorMessage('');
     try {
       await ChatAPI.clearConversation(conversationId);
-      updateConversationById(conversationId, () => ({
+      if (operation !== activeClear.current || tombstonesRef.current[conversationId] !== undefined) return;
+      // The debounce timer, pagehide and storage events can each advance the
+      // draft independently of React's last render while the request runs.
+      const latest = foldPendingDrafts(conversationsRef.current)[conversationId];
+      if (!latest) return;
+      const consume = command && revision === draftRevisionRef.current
+        && latest.draft === snapshot.draft && latest.draftUpdatedAt === snapshot.draftUpdatedAt;
+      const nextDraft = consume ? '' : latest.draft ?? '';
+      const draftAt = consume ? Math.max(Date.now(), (latest.draftUpdatedAt ?? 0) + 1) : latest.draftUpdatedAt;
+      delete pendingDraftsRef.current[conversationId];
+      updateConversationById(conversationId, current => ({
         messages: [createWelcomeMessage(welcomeMessage)],
-        draft: '',
-        draftUpdatedAt: Date.now(),
+        ...((current.draftUpdatedAt ?? 0) <= (draftAt ?? 0) ? { draft: nextDraft, draftUpdatedAt: draftAt } : {}),
         needsServerResync: false,
       }));
       if (currentConversationIdRef.current === conversationId) {
-        inputRef.current = '';
-        setInput('');
+        inputRef.current = nextDraft;
+        setInput(nextDraft);
         setShowExamples(true);
         setAutoFollow(true);
       }
       setAnnouncement('Chat messages cleared. The chat remains in history.');
     } catch (error) {
+      if (activeClear.current !== operation) return;
       console.error('Failed to clear conversation:', error);
       if (currentConversationIdRef.current === conversationId) {
         setErrorMessage('The server could not clear this conversation, so nothing was reset. Please retry.');
       }
     } finally {
-      setIsClearing(false);
+      if (activeClear.current === operation) {
+        activeClear.current = null;
+        isClearingRef.current = false;
+        setBusyAction(undefined);
+      }
     }
-  }, [setInput, updateConversationById, welcomeMessage]);
+  }, [foldPendingDrafts, setInput, updateConversationById, welcomeMessage]);
 
-  const requestClearConversation = useCallback((conversationId: string) => {
-    if (conversationsRef.current[conversationId]) setClearConversationId(conversationId);
+  const requestClearConversation = useCallback((conversationId: string, typed = false) => {
+    if (conversationsRef.current[conversationId] && !activeClear.current) setClearDialog({ id: conversationId, typed });
   }, []);
 
   const confirmClearConversation = useCallback(() => {
-    if (!clearConversationId) return;
-    const conversationId = clearConversationId;
-    setClearConversationId(null);
-    void handleClearCommand(conversationId);
-  }, [clearConversationId, handleClearCommand]);
+    if (!clearDialog) return;
+    setClearDialog(undefined);
+    void handleClearCommand(clearDialog.id, clearDialog.typed);
+  }, [clearDialog, handleClearCommand]);
 
   /**
    * Runs one chat turn transactionally: nothing is mutated until validation
@@ -2915,7 +2946,7 @@ const ChatSession = ({
     setAutoFollow(true);
 
     if (params.kind === 'send' && content.toLowerCase() === '/clear') {
-      requestClearConversation(conversationId);
+      requestClearConversation(conversationId, true);
       return;
     }
 
@@ -3368,7 +3399,7 @@ const ChatSession = ({
     const controller = new AbortController();
     forkControllerRef.current = controller;
     isClearingRef.current = true;
-    setIsClearing(true);
+    setBusyAction('Creating approach…');
     try {
       let fork: Conversation;
       let clonedAttachments: MessageAttachment[] = [];
@@ -3414,7 +3445,7 @@ const ChatSession = ({
       setPendingFork(undefined);
       setAnnouncement('Created an alternate approach. The original chat is preserved.');
       isClearingRef.current = false;
-      setIsClearing(false);
+      setBusyAction(undefined);
       forkInProgressRef.current = false;
       if (request.kind !== 'branch') {
         let base = fork.messages;
@@ -3432,7 +3463,7 @@ const ChatSession = ({
     } finally {
       forkInProgressRef.current = false;
       isClearingRef.current = false;
-      setIsClearing(false);
+      setBusyAction(undefined);
       forkControllerRef.current = null;
     }
   }, [branchGuard, handleSelectConversation, isGuest, runTurn, setConversationDraft, syncConversationToCloud]);
@@ -4723,6 +4754,7 @@ const ChatSession = ({
           inputStore={inputStore}
           setInput={setCurrentDraft}
           isLoading={isLoading}
+          busyAction={busyAction}
           isListening={isListening}
           isSpeechRecognitionSupported={isSpeechRecognitionSupported}
           isMuted={isMuted}
@@ -4817,7 +4849,7 @@ const ChatSession = ({
 
           <dialogs.Dialog
             open={Boolean(clearConversationId)}
-            onClose={() => setClearConversationId(null)}
+            onClose={() => setClearDialog(undefined)}
             aria-labelledby="wf-clear-chat-title"
           >
             <dialogs.DialogTitle id="wf-clear-chat-title">Clear messages?</dialogs.DialogTitle>
@@ -4827,7 +4859,7 @@ const ChatSession = ({
               </p>
             </dialogs.DialogContent>
             <dialogs.DialogActions>
-              <button type="button" className="wf-btn" onClick={() => setClearConversationId(null)}>Cancel</button>
+              <button type="button" className="wf-btn" onClick={() => setClearDialog(undefined)}>Cancel</button>
               <button type="button" className="wf-btn wf-btn-error" onClick={confirmClearConversation}>Clear messages</button>
             </dialogs.DialogActions>
           </dialogs.Dialog>

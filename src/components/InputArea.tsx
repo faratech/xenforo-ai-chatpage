@@ -18,6 +18,7 @@ export const InputArea = memo<InputAreaProps>(({
   input,
   setInput,
   isLoading,
+  busyAction,
   isListening,
   isSpeechRecognitionSupported,
   isMuted,
@@ -111,7 +112,9 @@ export const InputArea = memo<InputAreaProps>(({
                 </Tooltip>
               )}
 
-              {isLoading ? (
+              {busyAction ? (
+                <span role="status" className="wf-composer-caption">{busyAction}</span>
+              ) : isLoading ? (
                 <Tooltip title="Stop generation">
                   <button
                     type="button"

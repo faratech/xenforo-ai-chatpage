@@ -514,6 +514,86 @@ describe('ChatWindow state ownership', () => {
     expect(saveEvent.defaultPrevented).toBe(false);
   });
 
+  describe('draft ownership during a clear', () => {
+    const key = 'chat_store:v5:guest_clear_race';
+    const saved = () => JSON.parse(localStorage.getItem(key)!).conversations.conv_race;
+    const start = async (command = false) => {
+      localStorage.setItem(key, JSON.stringify({
+        version: 5, conversations: { conv_race: {
+          id: 'conv_race', title: 'Original title', createdAt: 1000, updatedAt: 2000,
+          messages: [{ id: 'answer', role: 'ai', rawContent: 'Old text', timestamp: 2000 }],
+          draft: command ? '/clear' : 'Original draft', draftUpdatedAt: 2000,
+        } }, tombstones: {}, pendingServerDeletions: {},
+      }));
+      localStorage.setItem('current_conversation_id:v5:guest_clear_race', 'conv_race');
+      let finish!: () => void;
+      const gate = new Promise<void>(resolve => { finish = resolve; });
+      apiMocks.clearConversation.mockImplementationOnce(async () => { await gate; return { success: true }; });
+      const view = <ChatWindow userAvatar="" userName="Guest" userId="guest_clear_race" />;
+      const { unmount } = renderThemed(view);
+      await screen.findByText('Old text');
+      const input = screen.getByLabelText('Type your message');
+      if (command) fireEvent.keyDown(input, { key: 'Enter' });
+      else {
+        fireEvent.click(screen.getByLabelText('Chat actions'));
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Clear messages' }));
+      }
+      const dialog = await screen.findByRole('dialog', { name: 'Clear messages?' });
+      const confirm = within(dialog).getByRole('button', { name: 'Clear messages' });
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+      expect(apiMocks.clearConversation).toHaveBeenCalledOnce();
+      return { input, finish, view, unmount };
+    };
+
+    it.each([0, 299, 301, 850])('retains newer input at %i ms and after reload', async ms => {
+      const { input, finish, unmount, view } = await start(true);
+      vi.useFakeTimers();
+      try {
+        fireEvent.change(input, { target: { value: 'Newer draft' } });
+        await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+        if (ms === 299) act(() => { window.dispatchEvent(new Event('pagehide')); });
+        await act(async () => { finish(); });
+        expect(input).toHaveValue('Newer draft');
+        act(() => { window.dispatchEvent(new Event('pagehide')); });
+        expect(saved().draft).toBe('Newer draft');
+        expect(saved().messages).toHaveLength(1);
+      } finally { vi.useRealTimers(); }
+      unmount();
+      renderThemed(view);
+      expect(await screen.findByLabelText('Type your message')).toHaveValue('Newer draft');
+      expect(apiMocks.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('uses a clearing status and keeps the pre-existing menu draft', async () => {
+      const { input, finish } = await start();
+      expect(screen.queryByLabelText('Stop generation')).toBeNull();
+      expect(screen.getByText('Clearing messages…')).toBeInTheDocument();
+      await act(async () => { finish(); });
+      expect(input).toHaveValue('Original draft');
+      expect(saved().draft).toBe('Original draft');
+    });
+
+    it('consumes a confirmed literal command only when it is still current', async () => {
+      const { input, finish } = await start(true);
+      await act(async () => { finish(); });
+      expect(input).toHaveValue('');
+      expect(saved().draft).toBe('');
+    });
+
+    it('keeps a newer cross-tab draft when a typed clear resolves', async () => {
+      const { input, finish } = await start(true);
+      const store = JSON.parse(localStorage.getItem(key)!);
+      Object.assign(store.conversations.conv_race, { draft: 'Remote edit', draftUpdatedAt: Date.now() });
+      const newValue = JSON.stringify(store);
+      localStorage.setItem(key, newValue);
+      act(() => { window.dispatchEvent(new StorageEvent('storage', { key, newValue })); });
+      await act(async () => { finish(); });
+      expect(saved().draft).toBe('Remote edit');
+      expect(input).toHaveValue('Remote edit');
+    });
+  });
+
   it('keeps chat B and its draft selected when an in-flight clear of chat A completes', async () => {
     window.localStorage.setItem('chat_store:v5:guest_clear_switch', JSON.stringify({
       version: 5,

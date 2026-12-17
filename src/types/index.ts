@@ -298,6 +298,7 @@ export interface InputAreaProps {
   input: string;
   setInput: (value: string) => void;
   isLoading: boolean;
+  busyAction?: string;
   isListening: boolean;
   isSpeechRecognitionSupported: boolean;
   isMuted: boolean;
