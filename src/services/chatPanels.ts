@@ -58,10 +58,9 @@ const hasSavedHistory = (): boolean => {
   return false;
 };
 
-// Wait until React commits before fetching panels so they never compete with
-// the startup chunks or FCP/LCP on cold mobile loads.
+// The entry warms this module independently. Subscribe only after mount.
 const controls = deferredModule(() => import('../components/chatPanels'), false);
-// Rare MUI modal dialogs only load when one actually opens.
+// Rare modal dialogs only load when one actually opens.
 const modalDialogs = deferredModule(() => import('../components/chatDialogs'), false);
 // Returning users block on Message before restoring saved scroll positions, so
 // start fetching the formatter as soon as ChatWindow evaluates instead of

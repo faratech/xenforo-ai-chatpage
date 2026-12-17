@@ -11,12 +11,12 @@ import { embeddedPreloads } from './embedded-preloads.mjs';
 
 export const composer = 'textarea[aria-label="Type your message"]';
 export const fixtureId = number => 'conv_fixture_' + String(number).padStart(2, '0');
-export const launch = name => {
+export const launch = (name, extraArgs = []) => {
   if (name === 'firefox' || name === 'webkit') return ({ firefox, webkit })[name].launch();
   assert.equal(name, 'chromium');
   const executablePath = [process.env.WF_CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chromium']
     .find(candidate => candidate && existsSync(candidate));
-  return chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-background-networking'] });
+  return chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-background-networking', ...extraArgs] });
 };
 
 export async function serve(dist, { compress = true, preload = false } = {}) {
@@ -103,16 +103,16 @@ export function savedHistories(conversations = histories(3, 9)) {
 
 export async function prepare(browser, {
   conversations, mobile = false, member = false, streaming = false, holdCapabilities = false, saved = [],
-  holdIdentity = false, detailDelays = {},
+  holdIdentity = false, detailDelays = {}, forumReplay = false,
 } = {}) {
   const context = await browser.newContext({
     viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
-    serviceWorkers: 'block', ...(mobile ? { isMobile: true, hasTouch: true } : {}),
+    serviceWorkers: forumReplay ? 'allow' : 'block', ...(mobile ? { isMobile: true, hasTouch: true } : {}),
   });
   const errors = [];
   context.on('page', page => page.on('pageerror', e => errors.push(e.message)));
-  await context.addInitScript(({ conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays }) => {
-    if (globalThis.location.hostname !== '127.0.0.1') return;
+  await context.addInitScript(({ conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay }) => {
+    if (globalThis.top !== globalThis || globalThis.location.hostname !== (forumReplay ? 'windowsforum.com' : '127.0.0.1')) return;
     const user = member ? '42' : 'guest_lab';
     const key = 'chat_store:v5:' + user;
     const storage = globalThis.localStorage;
@@ -132,7 +132,9 @@ export async function prepare(browser, {
       render(_element, config) { lab.challenge = config; return 'local-widget'; },
       reset() {}, remove() {},
     };
+    const browserFetch = globalThis.fetch.bind(globalThis);
     globalThis.fetch = async (url, options) => {
+      if (forumReplay && !String(url).endsWith('/chat.php')) return browserFetch(url, options);
       if (!String(url).endsWith('/chat.php')) throw new Error('Unexpected fixture request');
       if (options.body instanceof FormData) {
         lab.requests.push('upload');
@@ -144,6 +146,7 @@ export async function prepare(browser, {
       const reply = (data, status = 200) => new Response(JSON.stringify(data), {
         status, headers: { 'content-type': 'application/json' },
       });
+      if (action === 'getUserData' && forumReplay) await new Promise(resolve => setTimeout(resolve, 150));
       if (action === 'getUserData' && holdIdentity) {
         await new Promise(resolve => { lab.releaseIdentity = resolve; });
       }
@@ -248,6 +251,6 @@ export async function prepare(browser, {
         },
       }), { headers });
     };
-  }, { conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays });
+  }, { conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay });
   return { context, errors };
 }

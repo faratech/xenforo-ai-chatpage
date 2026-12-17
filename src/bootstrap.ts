@@ -3,6 +3,11 @@ import { pwaInstallPrompt, registerPWA } from './services/pwa';
 
 const initialIdentityPromise = startIdentityBootstrap();
 
+// Discover the menu and drawer while the forum parses its shell. Their
+// modules contain code only. Mounting controls still requires a verified
+// session, and a failed warm-up uses the normal retry path.
+if (import.meta.env.PROD) void import('./components/chatPanels').catch(() => undefined);
+
 // The manifest points installed launches at the canonical XenForo /pages/ai/
 // shell; registerPWA selects a separate narrow scope for legacy /chatpage/.
 pwaInstallPrompt.start();
