@@ -254,7 +254,8 @@ async function usageBreakpoint(browser) {
     await input.fill('/usage');
     assert.equal(await count(), 0);
     await input.press('Enter');
-    await page.getByText('Messages today:', { exact: true }).waitFor();
+    await page.getByRole('complementary', { name: 'Usage' }).getByText('Messages today', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('log').getByText('Messages today', { exact: true }).count(), 0);
     assert.equal(await count(), 1);
     assert.equal(await page.evaluate(() => globalThis.chatLab.tokens.length), 1);
     const badge = page.getByText('0 / 10 today', { exact: true });

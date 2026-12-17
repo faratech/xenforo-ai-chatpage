@@ -140,7 +140,7 @@ function wfChatSupportForkConversation(array $input, int $owner, $db): void
         $source = $db->fetchRow('SELECT * FROM openai_chatpage_saved_conversations WHERE owner_user_id = ? AND client_conversation_id = ? FOR UPDATE', [$owner, $sourceId]);
         if (!$source) { $db->rollback(); respond(['error' => 'Conversation not found.', 'code' => 'not_found'], 404); }
         if ((int)$source['revision'] !== $revision) { $db->rollback(); wfChatProductRevisionConflict((int)$source['revision']); }
-        $messages = wfChatProductDecodeJson($source['messages_json']);
+        $messages = array_values(array_filter(wfChatProductDecodeJson($source['messages_json']), 'wfChatProductIsTranscriptMessage'));
         $prefix = wfChatSupportForkPrefix($messages, $messageId, $kind);
         if ($prefix === null) { $db->rollback(); respond(['error' => 'Fork message not found or unsuitable.', 'code' => 'invalid_fork_message'], 400); }
         if ((int)$db->fetchOne('SELECT COUNT(*) FROM openai_chatpage_saved_conversations WHERE owner_user_id = ?', [$owner]) >= WF_CHAT_PRODUCT_MAX_SAVED_CONVERSATIONS) {

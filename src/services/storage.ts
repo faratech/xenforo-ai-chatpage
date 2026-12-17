@@ -21,6 +21,7 @@ import type {
   StreamActivity,
 } from '../types';
 import { ENV } from '../config/env';
+import { isTranscriptMessage } from './localMessages';
 import { normalizeLineage, normalizeResponseDetails } from './supportContracts';
 
 const UNSCOPED_LEGACY_CONVERSATIONS_KEY = 'chat_conversations';
@@ -219,7 +220,7 @@ const normalizeConversation = (id: string, value: unknown): Conversation | null 
   const conversation: Conversation = {
     id,
     title: value.title,
-    messages,
+    messages: messages.filter(isTranscriptMessage),
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
   };

@@ -1,4 +1,5 @@
 import type { Message, ChatMessageHistoryItem } from '../types';
+import { isTranscriptMessage } from './localMessages';
 
 const HISTORY_CONTEXT_ITEMS = 20;
 const HISTORY_CONTEXT_ITEM_BYTES = 4_000;
@@ -15,7 +16,7 @@ export function serializeConversationHistory(messages: readonly Message[]): Chat
   let buffer: Uint8Array | undefined;
   for (let i = messages.length - 1; i >= 0 && history.length < HISTORY_CONTEXT_ITEMS; i--) {
     const message = messages[i];
-    if (message.status === 'failed' || message.status === 'sending') continue;
+    if (message.status === 'failed' || message.status === 'sending' || !isTranscriptMessage(message)) continue;
     const text = message.rawContent.trim();
     if (i === 0 && message.role === 'ai' && text.startsWith('Welcome to WindowsForum.com')) continue;
     let content = text.replace(INTERRUPTION_MARKER, '').trim();

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Conversation } from '../types';
+import { serializeConversationHistory } from '../services/historyContext';
 import {
   conversationToJSON,
   conversationToMarkdown,
@@ -8,6 +9,25 @@ import {
   createConversationExport,
   shareConversationPrivately,
 } from '../services/conversationExport';
+
+it('omits legacy local quota entries from model context and exports but retains user and model quotations', () => {
+  const content = '**Messages today:** 5 of 10\n\n_Answered locally — this did not use an AI message._';
+  const old = { id: 'msg_1234567890123_abcd_usage', role: 'ai' as const, timestamp: 120, status: 'complete' as const, rawContent: content };
+  const history: Conversation = { id: 'conv_old', title: 'Notes', createdAt: 100, updatedAt: 200, messages: [
+    old,
+    { ...old, id: 'msg_1234567890123_bbb_usage', role: 'user', rawContent: 'user quotation ' + content },
+    { ...old, id: 'msg_1234567890123_ccc_usage', turnId: 'model', rawContent: 'model quotation ' + content },
+  ] };
+  expect(serializeConversationHistory(history.messages).map(row => row.content)).toEqual([
+    'user quotation ' + content, 'model quotation ' + content,
+  ]);
+  for (const format of [conversationToPlainText, conversationToMarkdown, conversationToJSON]) {
+    const text = format(history);
+    expect(text.match(/Messages today/g)).toHaveLength(2);
+    expect(text).toContain('user quotation');
+    expect(text).toContain('model quotation');
+  }
+});
 
 const conversation: Conversation = {
   id: 'conv_private_1',

@@ -267,6 +267,46 @@ describe('transactional branch operations', () => {
     });
   });
 
+  it.each(['command', 'menu'])('keeps a pending usage %s out of the next turn and the transcript', async kind => {
+    mobileViewport = true;
+    await bootWithExchange();
+    let finish!: () => void;
+    apiMocks.getUsage.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ logged_in: true, used: 8, limit: 10 });
+    }));
+    if (kind === 'command') sendText('/usage');
+    else {
+      fireEvent.click(screen.getByLabelText('Chat actions'));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Usage' }));
+    }
+    await waitFor(() => expect(apiMocks.getUsage).toHaveBeenCalledOnce());
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Second answer', annotations: [] });
+    sendText('A question while checking quota');
+    await act(async () => { finish(); });
+    expect(apiMocks.sendMessage).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText('Second answer')).toBeInTheDocument();
+    expect(screen.queryByText(/8 of 10/)).toBeNull();
+    expect(JSON.stringify(readStore('42'))).not.toContain('Answered locally');
+  });
+
+  it('cancels an outstanding menu quota read on clear', async () => {
+    mobileViewport = true;
+    await bootWithExchange();
+    let finish!: () => void;
+    apiMocks.getUsage.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ logged_in: true, used: 6, limit: 10 });
+    }));
+    fireEvent.click(screen.getByLabelText('Chat actions'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Usage' }));
+    await waitFor(() => expect(apiMocks.getUsage).toHaveBeenCalledOnce());
+    sendText('/clear');
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Clear messages?' })).getByRole('button', { name: 'Clear messages' }));
+    await waitFor(() => expect(screen.queryByText('First answer')).toBeNull());
+    await act(async () => { finish(); });
+    expect(screen.queryByText(/6 of 10/)).toBeNull();
+    expect(screen.getByRole('log').querySelectorAll('article')).toHaveLength(1);
+  });
+
   it('skips invisible usage refreshes but honors a narrow-screen /usage command', async () => {
     mobileViewport = true;
     await bootWithExchange();
@@ -274,6 +314,8 @@ describe('transactional branch operations', () => {
     apiMocks.getUsage.mockResolvedValueOnce({ logged_in: true, used: 7, limit: 100, remaining: 93 });
     sendText('/usage');
     expect(await screen.findByText(/7 of 100/)).toBeInTheDocument();
+    expect(screen.getByRole('log')).not.toHaveTextContent('7 of 100');
+    expect(JSON.stringify(readStore('42'))).not.toContain('7 of 100');
     expect(apiMocks.getUsage).toHaveBeenCalledTimes(1);
     expect(apiMocks.sendMessage).toHaveBeenCalledTimes(1);
   });

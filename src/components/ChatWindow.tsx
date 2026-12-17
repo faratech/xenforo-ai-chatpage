@@ -25,6 +25,8 @@ import { useChatDialogs, useChatPanels, useMessageModule, type ChatPanels, type 
 import { PendingMessage } from './PendingMessage';
 import { TurnInProgress } from './turnState';
 import { InputArea } from './InputArea';
+import { UsagePanel, type UsageResult } from './UsagePanel';
+import { isTranscriptMessage } from '../services/localMessages';
 import type { ConversationExportOutcome } from './ExportConversationDialog';
 import { generateConversationId, generateTurnId } from '../utils/ids';
 import {
@@ -252,7 +254,7 @@ const savedConversationToLocal = (
 ): Conversation => ({
   id: saved.id,
   title: saved.title,
-  messages: !saved.messages.length && saved.clear_revision ? [createWelcomeMessage(MEMBER_WELCOME)] : saved.messages,
+  messages: !saved.messages.length && saved.clear_revision ? [createWelcomeMessage(MEMBER_WELCOME)] : saved.messages.filter(isTranscriptMessage),
   createdAt: saved.created_at,
   updatedAt: saved.updated_at,
   ...(local?.draft !== undefined ? { draft: local.draft } : {}),
@@ -983,8 +985,15 @@ const ChatSession = ({
   const inputRef = useRef(initialDraft);
   const mutedRef = useRef(isMuted);
   const isClearingRef = useRef(false);
-  /** A /usage fetch runs outside activeTurnRef; this keeps it single-flight too. */
-  const usageInFlightRef = useRef(false);
+  const usageRequest = useRef<AbortController | null>(null);
+  const meterRequest = useRef<AbortController | null>(null);
+  const [usagePanel, setUsagePanel] = useState<UsageResult>();
+  const dismissUsage = useCallback(() => {
+    usageRequest.current?.abort();
+    usageRequest.current = null;
+    setUsagePanel(undefined);
+  }, []);
+  useLayoutEffect(() => dismissUsage, [currentConversationId, dismissUsage, identityVerificationGeneration, userId]);
   const isOnlineRef = useRef(isOnline);
   const requestedConversationIdRef = useRef(initialChatState.requestedId);
   const cloudInitialSelectionResolvedRef = useRef(false);
@@ -1626,7 +1635,7 @@ const ChatSession = ({
       id: conversation.id,
       ...(conversation.clearRevision ? { clear_revision: conversation.clearRevision } : {}),
       title: conversation.title,
-      messages: conversation.messages,
+      messages: conversation.messages.filter(isTranscriptMessage),
       created_at: conversation.createdAt,
     }, revision, { signal });
 
@@ -2772,8 +2781,9 @@ const ChatSession = ({
   useEffect(() => {
     // Only the optional header read follows the breakpoint. Explicit /usage
     // requests and server-side quota enforcement are independent.
-    if (!showUsageMeter) return;
+    if (!showUsageMeter || usageRequest.current) return;
     const controller = new AbortController();
+    meterRequest.current = controller;
     ChatAPI.getUsage(controller.signal)
       .then(value => { if (!controller.signal.aborted) setUsage(value); })
       .catch(() => { if (!controller.signal.aborted) setUsage(null); });
@@ -2787,84 +2797,38 @@ const ChatSession = ({
     return () => media.removeEventListener('change', handleChange);
   }, []);
 
-  /**
-   * Answers `/usage` locally. It fetches the quota fresh rather than reading
-   * the cached value behind the header badge: that value is never populated
-   * for guests (the fetch is skipped for them) and may not have arrived yet
-   * for anyone else, which made the command report "not available" to people
-   * who had a perfectly good quota.
-   *
-   * Still spends no AI message — asking how much you have left should not
-   * consume any of it.
-   */
+  // Both entry points share a transient read. The result never becomes a
+  // message and cannot block a send or arrive in a different conversation.
   const handleUsageCommand = useCallback(async (
     conversationId: string,
     options: { clearComposer?: boolean } = {},
   ) => {
-    // Only the typed `/usage` command owns the composer. The menu entry runs
-    // while a draft may be sitting unsent in the input; wiping it here used to
-    // destroy that work with no way back.
+    if (conversationId !== currentConversationIdRef.current) return;
     if (options.clearComposer) {
       inputRef.current = '';
       setInput('');
       setConversationDraft(conversationId, '');
     }
-    setErrorMessage('');
-    setShowExamples(false);
-
-    const lines: string[] = [];
-
+    if (usageRequest.current) return;
     if (isGuest) {
-      lines.push('You are chatting as a guest, so no per-account quota is tracked.');
-      lines.push('');
-      lines.push('[Register](/register) or [log in](/login) for higher limits and saved history.');
-    } else {
-      let current: UsageData | null;
-      try {
-        current = await ChatAPI.getUsage();
-        setUsage(current);
-      } catch {
-        current = null;
-      }
-
-      if (!current || current.unavailable) {
-        lines.push('Usage information is not available right now — the quota service did not respond.');
-      } else if (!current.logged_in) {
-        lines.push('You are chatting as a guest, so no per-account quota is tracked.');
-      } else {
-        const tier = current.tier === 'premium'
-          ? 'Premium Supporter'
-          : current.tier === 'unlimited' ? 'Staff' : 'Free';
-        lines.push(`**Tier:** ${tier}`);
-        lines.push(current.unlimited
-          ? `**Messages today:** ${current.used ?? 0} (no limit)`
-          : `**Messages today:** ${current.used ?? 0} of ${current.limit ?? 0}`);
-        if (!current.unlimited && typeof current.remaining === 'number') {
-          lines.push(`**Remaining:** ${current.remaining}`);
-        }
-        if (typeof current.tokens_today === 'number') {
-          lines.push(`**Tokens today:** ${current.tokens_today.toLocaleString()}`);
-        }
-        if (current.reset_at) {
-          const reset = new Date(current.reset_at);
-          lines.push(`**Resets:** ${Number.isNaN(reset.getTime()) ? current.reset_at : reset.toLocaleString()}`);
-        }
-      }
+      setUsagePanel({ logged_in: false });
+      return;
     }
-
-    lines.push('');
-    lines.push('_Answered locally — this did not use an AI message._');
-
-    updateConversationById(conversationId, conversation => ({
-      messages: [...conversation.messages, {
-        id: messageId('_usage'),
-        role: 'ai' as const,
-        rawContent: lines.join('\n'),
-        timestamp: Date.now(),
-        status: 'complete' as const,
-      }],
-    }));
-  }, [isGuest, setConversationDraft, setInput, updateConversationById]);
+    meterRequest.current?.abort();
+    const controller = new AbortController();
+    usageRequest.current = controller;
+    setUsagePanel('loading');
+    try {
+      const value = await ChatAPI.getUsage(controller.signal);
+      if (controller.signal.aborted) return;
+      setUsage(value);
+      setUsagePanel(value);
+    } catch {
+      if (!controller.signal.aborted) setUsagePanel(null);
+    } finally {
+      if (usageRequest.current === controller) usageRequest.current = null;
+    }
+  }, [isGuest, setConversationDraft, setInput]);
 
   /** Transactionally resets the current conversation after the server confirms. */
   const handleClearCommand = useCallback(async (conversationId: string, typed: boolean) => {
@@ -2872,6 +2836,7 @@ const ChatSession = ({
     const snapshot = foldPendingDrafts(conversationsRef.current)[conversationId];
     if (!snapshot || tombstonesRef.current[conversationId] !== undefined) return;
     const operation = { id: conversationId, operationId: messageId('_clear'), controller: new AbortController() };
+    dismissUsage();
     activeClear.current = operation;
     const revision = draftRevisionRef.current;
     const command = typed && snapshot.draft?.trim().toLowerCase() === '/clear';
@@ -2939,7 +2904,7 @@ const ChatSession = ({
         setBusyAction(undefined);
       }
     }
-  }, [foldPendingDrafts, isGuest, setInput, welcomeMessage]);
+  }, [dismissUsage, foldPendingDrafts, isGuest, setInput, welcomeMessage]);
 
   const requestClearConversation = useCallback((conversationId: string, typed = false) => {
     if (conversationsRef.current[conversationId] && !activeClear.current) setClearDialog({ id: conversationId, typed });
@@ -2959,7 +2924,7 @@ const ChatSession = ({
   const runTurn = useCallback(async (params: TurnParams) => {
     const startedAt = performance.now();
     const content = params.content.trim();
-    if (!content || activeTurnRef.current || isClearingRef.current || usageInFlightRef.current) return;
+    if (!content || activeTurnRef.current || isClearingRef.current) return;
     if (!isOnlineRef.current) {
       setErrorMessage('You are offline. Your draft is saved and can be sent after you reconnect.');
       return;
@@ -3004,17 +2969,10 @@ const ChatSession = ({
     }
 
     if (params.kind === 'send' && content.toLowerCase() === '/usage') {
-      // The usage turn never registers in activeTurnRef, so without this flag
-      // a normal message could be sent while the quota fetch was still in
-      // flight and the usage bubble would land after it, out of ask order.
-      usageInFlightRef.current = true;
-      try {
-        await handleUsageCommand(conversationId, { clearComposer: true });
-      } finally {
-        usageInFlightRef.current = false;
-      }
+      void handleUsageCommand(conversationId, { clearComposer: true });
       return;
     }
+    dismissUsage();
 
     const userMessage: Message = {
       id: messageId('_user'),
@@ -3353,6 +3311,7 @@ const ChatSession = ({
     clearActiveTurn,
     clearSentAttachments,
     enforceCapWithLocalTrim,
+    dismissUsage,
     handleUsageCommand,
     requestClearConversation,
     setActivities,
@@ -4816,6 +4775,7 @@ const ChatSession = ({
             ))}
           </div>
         )}
+        {usagePanel !== undefined && <UsagePanel value={usagePanel} onDismiss={dismissUsage} />}
         <ComposerSection
           inputStore={inputStore}
           setInput={setCurrentDraft}

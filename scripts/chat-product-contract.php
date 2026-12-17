@@ -170,6 +170,15 @@ function wfChatProductNormalizeAnnotation($value): ?array
     return count($result) > 1 ? $result : null;
 }
 
+function wfChatProductIsTranscriptMessage($row): bool
+{
+    return !(is_array($row) && ($row['role'] ?? null) === 'ai' && ($row['status'] ?? null) === 'complete'
+        && empty($row['turnId']) && empty($row['responseId'])
+        && is_string($row['id'] ?? null) && preg_match('/^msg_[a-zA-Z0-9_-]+_usage$/D', $row['id'])
+        && is_string($row['rawContent'] ?? null)
+        && str_ends_with(rtrim($row['rawContent']), '_Answered locally — this did not use an AI message._'));
+}
+
 function wfChatProductNormalizeMessages($value, ?string &$error = null): ?array
 {
     $error = null;
@@ -180,6 +189,7 @@ function wfChatProductNormalizeMessages($value, ?string &$error = null): ?array
 
     $messages = [];
     foreach ($value as $message) {
+        if (!wfChatProductIsTranscriptMessage($message)) continue;
         if (!is_array($message)) {
             $error = 'invalid_message';
             return null;
@@ -325,6 +335,7 @@ function wfChatProductPublicShareMessages($value): array
     $messages = [];
     foreach (array_slice($value, 0, WF_CHAT_PRODUCT_MAX_MESSAGES) as $message) {
         if (!is_array($message)) continue;
+        if (!wfChatProductIsTranscriptMessage($message)) continue;
         $role = $message['role'] ?? null;
         if ($role === 'ai') $role = 'assistant';
         $content = wfChatProductCleanText(

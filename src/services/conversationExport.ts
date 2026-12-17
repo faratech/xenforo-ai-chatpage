@@ -1,4 +1,5 @@
 import { lexer, walkTokens, type Token } from 'marked';
+import { isTranscriptMessage } from './localMessages';
 import type { Annotation, Conversation, Message } from '../types';
 import { canonicalHttpUrlKey, normalizeAssistantMarkup, parseHttpUrl } from '../utils/helpers';
 
@@ -225,7 +226,7 @@ const mergeSourceAnnotations = (
 
 /** A deterministic speaker-labelled transcript for the clipboard. */
 export const conversationToPlainText = (conversation: Conversation): string => {
-  const transcript = conversation.messages.flatMap(message => [
+  const transcript = conversation.messages.filter(isTranscriptMessage).flatMap(message => [
     messageHeading(message),
     humanReadableMessageContent(message).trim(),
   ]);
@@ -245,6 +246,7 @@ export const conversationToMarkdown = (
   ];
 
   for (const message of conversation.messages) {
+    if (!isTranscriptMessage(message)) continue;
     let content = humanReadableMessageContent(message).trim();
     let annotations = mergeSourceAnnotations([], message.annotations ?? []);
     if (message.role === 'ai' && annotations.length) {
@@ -285,7 +287,7 @@ const conversationToJSONRecord = (conversation: Conversation): ConversationJSONR
   created_at: conversation.createdAt,
   updated_at: conversation.updatedAt,
   ...(conversation.lineage ? { lineage: conversation.lineage } : {}),
-  messages: conversation.messages.map(message => ({
+  messages: conversation.messages.filter(isTranscriptMessage).map(message => ({
     id: message.id,
     role: message.role,
     raw_content: message.rawContent,

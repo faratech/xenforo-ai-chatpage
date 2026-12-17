@@ -1262,6 +1262,24 @@
   white-space: nowrap;
   flex-shrink: 0;
 }
+#react-chat-container .wf-usage-panel {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  color: var(--wf-text);
+  background: var(--wf-surface);
+  border-top: 1px solid var(--wf-border);
+  font-size: 0.875rem;
+}
+#react-chat-container .wf-usage-panel > div {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  max-height: 22dvh;
+  overflow: auto;
+}
 #react-chat-container .wf-sync-status {
   appearance: none;
   border: 0;
