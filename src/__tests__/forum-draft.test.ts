@@ -8,6 +8,17 @@ const chat = (rows: Array<Partial<Message> & { rawContent: string }>): Conversat
 });
 
 describe('local forum drafts', () => {
+  it('skips greeting and test-only notes without losing short real topics', () => {
+    const chatWithTests = chat([{ rawContent: 'Test 1 2 3' }, { rawContent: 'Test' }]);
+    const blank = buildForumDraft(chatWithTests, 'Hello!');
+    expect(blank).toMatchObject({ title: '', body: '', notes: [], needsTopic: true });
+    expect(editedPostNotes({ title: '', body: 'Test 1 2 3\nTest' })).toEqual([]);
+    expect(buildForumDraft(chatWithTests, '0x80070005').notes).toEqual(['0x80070005']);
+    expect(buildForumDraft(chatWithTests, 'Test printing fails').notes).toEqual(['Test printing fails']);
+    expect(buildForumDraft(chatWithTests, 'Write a welcome post for new members').notes).toHaveLength(1);
+    expect(buildForumDraft(chat([]), 'Hello\nMy Bluetooth is missing.').notes).toHaveLength(1);
+  });
+
   it('keeps the initial symptom and latest corrections within the request budget', () => {
     const source = chat(Array.from({ length: 17 }, (_, i) => ({ rawContent: 'Observation ' + i })));
     const result = buildForumDraft(source, 'A different cable worked.');

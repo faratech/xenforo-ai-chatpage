@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Conversation } from '../types';
 import { APIError, ChatAPI } from '../services/api';
-import { buildForumDraft, editedPostNotes, redactPost, type ForumPost } from '../services/forumDraft';
+import { buildForumDraft, editedPostNotes, needsForumTopic, redactPost, type ForumPost } from '../services/forumDraft';
 import { writeClipboardText } from './managementDialogHelpers';
 import { ForumPostVerification } from './ForumPostVerification';
 import { Spinner } from './StartupPrimitives';
@@ -38,13 +38,16 @@ function requestFor(notes: string[], revision: number): Request | null {
   return { id, notes, revision };
 }
 
+const topicPrompt = 'What should the post be about? Add a question or describe the issue below, then choose Write with AI.';
+
 function errorNotice(error: unknown): string {
   if (error instanceof APIError) {
+    if (error.code === 'post_needs_topic') return topicPrompt;
     if (error.code === 'rate_limited') return 'Please wait before requesting another AI draft.';
     if (error.code === 'draft_in_progress') return 'A draft is already being written. Try again shortly.';
     if (error.code === 'captcha_required') return 'Verification didn’t finish. Try the security check again.';
     if (error.code === 'invalid_post_notes') return 'Remove sensitive details or long logs before trying again.';
-    if (error.code === 'draft_incomplete') return 'The AI version didn’t pass the draft checks. Your text is still here.';
+    if (error.code === 'draft_incomplete' || error.status === 502) return 'The draft didn’t pass the checks. Add a specific question or error and try again. Your text is still here.';
     if (error.code?.startsWith('csrf') || error.code?.startsWith('identity')) {
       return 'Your session needs a refresh. Copy any edits before reloading.';
     }
@@ -118,7 +121,8 @@ export function ForumPostDialog({ conversation, draft, onClose, onGenerated }: P
     if (job || needsReview) return;
     const notes = editor.revision === 0 && source.notes.length ? source.notes : editedPostNotes(post);
     if (!notes.length) {
-      setNotice('Use up to 8 short lines including the title, each at most 650 characters. Leave out links, logs and private details.');
+      setNotice(needsForumTopic(body) ? topicPrompt :
+        'Use up to 8 short lines including the title, each at most 650 characters. Leave out links, logs and private details.');
       return;
     }
     setNotice('');
@@ -148,7 +152,8 @@ export function ForumPostDialog({ conversation, draft, onClose, onGenerated }: P
           ) : needsReview ? 'Remove possible private details before copying or rewriting.'
             : alternative ? 'Your edits are intact. An AI version is ready to compare.'
               : notice || (editor.generated ? 'AI draft ready. Check the facts before sharing.'
-                : !job && !source.notes.length ? 'Describe your issue below, then choose Write with AI.' : '')}
+                : !job && !source.notes.length ? source.needsTopic ? topicPrompt
+                  : 'Describe your issue below, then choose Write with AI.' : '')}
         </div>
         {alternative && (
           <details className="wf-post-alternative">

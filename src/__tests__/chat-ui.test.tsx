@@ -855,6 +855,33 @@ describe('ChatWindow state ownership', () => {
     },
   );
 
+  it('asks a guest with only test messages for a topic and makes one paid request after editing', async () => {
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Hello, how can I help?', annotations: [] });
+    renderThemed(<ChatWindow userAvatar="" userName="Guest" userId="guest_post_test" />);
+    const input = await screen.findByLabelText('Type your message');
+    fireEvent.change(input, { target: { value: 'Test 1 2 3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByText('Hello, how can I help?');
+    fireEvent.change(input, { target: { value: 'Test' } });
+    fireEvent.click(screen.getByLabelText('Chat actions'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Write a support post' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Forum post draft' }));
+    expect(dialog.getByText(/What should the post be about/)).toBeInTheDocument();
+    expect(apiMocks.draftForumPost).not.toHaveBeenCalled();
+    const body = dialog.getByLabelText('Post preview');
+    expect(body).toHaveValue('');
+    fireEvent.change(body, { target: { value: 'Test' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Write with AI' }));
+    expect(apiMocks.draftForumPost).not.toHaveBeenCalled();
+    apiMocks.draftForumPost.mockResolvedValueOnce({ title: 'Wi-Fi unavailable', body: 'How can I get my Wi-Fi back?' });
+    fireEvent.change(body, { target: { value: 'Wi-Fi is missing' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Write with AI' }));
+    await dialog.findByDisplayValue('Wi-Fi unavailable');
+    expect(apiMocks.draftForumPost).toHaveBeenCalledOnce();
+    expect(apiMocks.draftForumPost.mock.calls[0][0]).toEqual(['Wi-Fi is missing']);
+    expect(input).toHaveValue('Test');
+  });
+
   it('writes a post immediately from redacted notes, keeping the chat and composer intact', async () => {
     apiMocks.draftForumPost.mockResolvedValueOnce({ title: 'Monitor disappears', body: 'My display failed. What can I check?' });
     renderThemed(<ChatWindow userAvatar="" userName="Guest" userId="guest_post" />);

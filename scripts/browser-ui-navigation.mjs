@@ -83,6 +83,34 @@ async function draftAndOutcome(browser, origin, fixturePage) {
   } finally { await context.close(); }
 }
 
+async function guestNeedsTopic(browser, origin, fixturePage) {
+  const { context, errors } = await prepare(browser, { mobile: true });
+  try {
+    const page = await fixturePage(context);
+    await page.goto(origin + '/pages/ai/');
+    const input = page.locator(composer);
+    await input.fill('Test 1 2 3');
+    await input.press('Enter');
+    await page.waitForFunction(() => globalThis.chatLab.events.some(e => e.event === 'chat_completed'));
+    await input.fill('Test');
+    await page.getByRole('button', { name: 'Chat actions' }).click();
+    await page.getByRole('menuitem', { name: 'Write a support post' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Forum post draft' });
+    await dialog.getByText(/What should the post be about/).waitFor();
+    assert.equal(await page.evaluate(() => globalThis.chatLab.drafts?.length ?? 0), 0);
+    assert.equal(await dialog.getByLabel('Post preview').inputValue(), '');
+    assert(!await dialog.getByText(/AI writing is unavailable/).count());
+    const note = 'KB5034441 fails with 0x80070005.';
+    await dialog.getByLabel('Post preview').fill(note);
+    await dialog.getByRole('button', { name: 'Write with AI' }).click();
+    await dialog.getByText(/AI draft ready/).waitFor();
+    assert.deepEqual(await page.evaluate(() => globalThis.chatLab.drafts.map(r => r.notes)), [[note]]);
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    assert.equal(await input.inputValue(), 'Test');
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+}
+
 async function verifiedPost(browser, origin, fixturePage) {
   const { context, errors } = await prepare(browser, { member: true, mobile: true, viewport: { width: 320, height: 640 } });
   try {
@@ -245,6 +273,7 @@ async function returnToAnswer(browser, origin, fixturePage) {
 
 export async function checkChatNavigation(browser, origin, fixturePage) {
   await draftAndOutcome(browser, origin, fixturePage);
+  await guestNeedsTopic(browser, origin, fixturePage);
   await verifiedPost(browser, origin, fixturePage);
   await memberOutcome(browser, origin, fixturePage);
   await returnToAnswer(browser, origin, fixturePage);

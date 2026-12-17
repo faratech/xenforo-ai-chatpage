@@ -21,6 +21,12 @@ export interface ForumPost { title: string; body: string }
 // Match the server's bounded list. Leave the original text in the composer.
 const byteCount = (value: string) => new TextEncoder().encode(value).length;
 const meaningful = (text: string) => /[\p{L}\p{N}]/u.test(text.replace(/\[REDACTED[^\]]*\]/g, ''));
+// Keep symptom fragments, single error codes and genuine questions eligible.
+// "Test 1 2 3" and greetings by themselves give the writer no facts.
+export function needsForumTopic(text: string): boolean {
+  const words = text.toLowerCase().replace(/[\s.,!?…_-]+/g, ' ').trim();
+  return /^(?:test(?:ing)?(?: (?:test(?:ing)?|[0-9]{1,3}|one|two|three))*|(?:hi|hello|hey)(?: there| world| everyone)?|(?:please )?(?:write|draft|create)(?: me)? a(?: support| forum)? post(?: please)?)$/.test(words);
+}
 const problemHint = '[Describe the problem and any error code]';
 const versionHint = '[Windows version and build]';
 const deviceHint = '[Device or app]';
@@ -34,8 +40,8 @@ export function editedPostNotes(post: ForumPost): string[] {
   const body = post.body.split(/\r?\n/).map(line => line.trim()
     .replace(problemHint, '').replace(versionHint, '').replace(deviceHint, '').replace(attemptsHint, '')
     .trim().replace(/^[-·]\s+|·$/g, '').trim())
-    .filter(line => line && !headings.has(line));
-  const notes = [post.title.trim(), ...body].filter(Boolean);
+    .filter(line => line && !headings.has(line) && !needsForumTopic(line));
+  const notes = [post.title.trim(), ...body].filter(line => line && !needsForumTopic(line));
   if (!meaningful(body.join(' ')) || notes.length > 8 || notes.some(line => !usable(line) || redactPost(line) !== line)
       || byteCount(notes.join('')) > 12_000) return [];
   return notes;
@@ -46,14 +52,15 @@ export function buildForumDraft(conversation: Conversation, draft: string) {
     .filter(m => m.role === 'user' && m.status !== 'failed' && !m.attachments?.length)
     .map(m => m.rawContent.trim());
   if (draft.trim()) inputs.push(draft.trim());
-  const unique = [...new Set(inputs.filter(text => text && usable(text)).map(redactPost).filter(meaningful))];
+  const candidates = inputs.filter(text => text && usable(text)).map(redactPost).filter(meaningful);
+  const unique = [...new Set(candidates.filter(text => !needsForumTopic(text)))];
   // Keep the opening symptom and most recent corrections. Select before
   // the request so the UI can disclose exactly which notes were included.
   const notes = unique.length ? [unique[0]] : [];
   for (let i = unique.length - 1; i > 0 && notes.length < 8; --i) {
     if (byteCount(notes.join('') + unique[i]) <= 12_000) notes.splice(1, 0, unique[i]);
   }
-  if (!notes.length) return { title: '', body: '', notes, omitted: inputs.length > 0 };
+  if (!notes.length) return { title: '', body: '', notes, omitted: inputs.length > candidates.length, needsTopic: candidates.length > 0 };
   const [first = '', ...later] = unique;
   // Move only explicit first-person attempts. A period inside a build
   // number belongs to the number, and the wording stays the user's own.
@@ -68,5 +75,5 @@ export function buildForumDraft(conversation: Conversation, draft: string) {
     'System\n' + (system?.[0] ?? versionHint) + ' · ' + deviceHint,
     'What I tried and what happened\n' + (recent.length ? recent.map(line => '- ' + line).join('\n') : attemptsHint),
   ].join('\n\n');
-  return { title, body, notes, omitted: inputs.length > notes.length };
+  return { title, body, notes, omitted: inputs.length > notes.length, needsTopic: false };
 }
