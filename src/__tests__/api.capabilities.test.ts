@@ -24,6 +24,36 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('isolated forum writing', () => {
+  const requestId = 'f'.repeat(32);
+  it('sends only the authored notes and current verification fields once', async () => {
+    const post = { title: 'Update fails', body: 'How can I finish installing this update?' };
+    const request = vi.fn().mockResolvedValue(jsonResponse({ success: true, post }));
+    vi.stubGlobal('fetch', request);
+    expect(await ChatAPI.draftForumPost(['My update fails'], requestId, { captchaToken: 'synthetic' })).toEqual(post);
+    expect(request).toHaveBeenCalledOnce();
+    expect(lastJSONBody()).toEqual({
+      action: 'draftForumPost', request_id: requestId, notes: ['My update fails'],
+      expected_identity_id: 'identity_test', _xfToken: 'csrf_test', captcha_token: 'synthetic',
+    });
+  });
+
+  it.each([null, { title: '', body: 'body' }, { title: 'two\nlines', body: 'body' },
+    { title: 'Question', body: 'x'.repeat(6001) }])('rejects malformed model output', async post => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ success: true, post })));
+    await expect(ChatAPI.draftForumPost(['Example'], requestId)).rejects.toMatchObject({ code: 'draft_incomplete' });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('does not retry ambiguous failures or dispatch with no identity', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
+    await expect(ChatAPI.draftForumPost(['Example'], requestId)).rejects.toMatchObject({ code: 'network_error' });
+    ChatAPI.setExpectedIdentityId('');
+    await expect(ChatAPI.draftForumPost(['Example'], requestId)).rejects.toMatchObject({ code: 'identity_required' });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+});
+
 describe('identity bootstrap security token', () => {
   it('installs the response token immediately for subsequent protected calls', async () => {
     ChatAPI.setCsrfToken('');

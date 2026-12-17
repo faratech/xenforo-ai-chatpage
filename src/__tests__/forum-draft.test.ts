@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildForumDraft, redactPost } from '../services/forumDraft';
+import { buildForumDraft, editedPostNotes, redactPost } from '../services/forumDraft';
 import type { Conversation, Message } from '../types';
 
 const chat = (rows: Array<Partial<Message> & { rawContent: string }>): Conversation => ({
@@ -8,6 +8,24 @@ const chat = (rows: Array<Partial<Message> & { rawContent: string }>): Conversat
 });
 
 describe('local forum drafts', () => {
+  it('keeps the initial symptom and latest corrections within the request budget', () => {
+    const source = chat(Array.from({ length: 17 }, (_, i) => ({ rawContent: 'Observation ' + i })));
+    const result = buildForumDraft(source, 'A different cable worked.');
+    expect(result.notes).toEqual(['Observation 0', ...Array.from({ length: 6 }, (_, i) => 'Observation ' + (11 + i)),
+      'A different cable worked.']);
+    expect(result.omitted).toBe(true);
+    const multibyte = chat(Array.from({ length: 8 }, (_, i) => ({ rawContent: '版'.repeat(640) + i })));
+    expect(new TextEncoder().encode(buildForumDraft(multibyte, '').notes.join('')).length).toBeLessThanOrEqual(12000);
+  });
+
+  it('does not request an empty or secret-only draft, and accepts a short standalone error', () => {
+    expect(buildForumDraft(chat([]), '').notes).toEqual([]);
+    expect(buildForumDraft(chat([]), 'name@example.com').notes).toEqual([]);
+    expect(buildForumDraft(chat([]), 'Error: 0x80070005').notes).toEqual(['Error: 0x80070005']);
+    expect(editedPostNotes({ title: 'Monitor', body: 'name@example.com' })).toEqual([]);
+    expect(editedPostNotes({ title: 'Monitor', body: 'Line one\n\nLine two' })).toEqual(['Monitor', 'Line one', 'Line two']);
+  });
+
   it('separates an explicitly stated attempt and keeps a build number intact', () => {
     const post = buildForumDraft(chat([]),
       'Windows 11 24H2 build 26100.1 stops at 25% with 0x80070005. I already restarted twice.');
@@ -15,6 +33,17 @@ describe('local forum drafts', () => {
     expect(post.body).toContain('System\nWindows 11 24H2 build 26100.1');
     expect(post.body).toContain('What I tried and what happened\n- I already restarted twice.');
     expect(post.body.match(/already restarted/g)).toHaveLength(1);
+  });
+
+  it('can rewrite an edited local preview without sending the template or restoring removed notes', () => {
+    const local = buildForumDraft(chat([{ rawContent: 'Camera missing.' }]), 'I reset the app.');
+    const updated = { title: 'Camera missing in Teams', body: local.body.replace('I reset the app.', 'I restarted Teams.') };
+    expect(editedPostNotes(updated)).toEqual(['Camera missing in Teams', 'Camera missing.', 'I restarted Teams.']);
+    const partial = buildForumDraft(chat([]), 'My Bluetooth headset disappears on Windows 11.');
+    expect(editedPostNotes({ title: 'Bluetooth question', body: partial.body }))
+      .toEqual(['Bluetooth question', 'My Bluetooth headset disappears on Windows 11.', 'Windows 11']);
+    expect(editedPostNotes({ title: 'Bluetooth question', body: partial.body + '\nhttps://example.com/private' })).toEqual([]);
+    expect(editedPostNotes({ title: 'Title', body: '[Add attempts and results]' })).toEqual([]);
   });
 
   it('excludes logs, attachments, assistant content and repeated messages', () => {

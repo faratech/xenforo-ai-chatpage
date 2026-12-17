@@ -4613,6 +4613,7 @@ const ChatSession = ({
     if (!isNewChat && !messageModule) requestFormatting();
   }, [isNewChat, messageModule, requestFormatting]);
   const openPreferences = useCallback(() => setPreferencesOpen(true), []);
+  const refreshDraftUsage = useCallback(() => setUsageRefresh(value => value + 1), []);
   const openForumDraft = () => {
     setChatMenuAnchor(null);
     setForumDraft({ id: currentConversationId, revision: currentConversation.clearRevision, draft: inputRef.current });
@@ -4980,6 +4981,7 @@ const ChatSession = ({
                 type="button"
                 aria-pressed={starter.id === 'support_post' ? undefined : starterHint === starter.hint}
                 aria-haspopup={starter.id === 'support_post' ? 'dialog' : undefined}
+                aria-description={starter.id === 'support_post' ? 'Uses AI to draft from your text. Counts toward AI usage.' : undefined}
                 onClick={() => {
                   if (starter.id === 'support_post') {
                     openForumDraft();
@@ -4990,7 +4992,7 @@ const ChatSession = ({
                   reportClientEvent('starter_selected', { outcome: starter.id });
                 }}
               >
-                {starter.title}
+                {starter.title}{starter.id === 'support_post' && <span className="wf-post-ai-tag" aria-hidden="true">AI</span>}
               </button>
             ))}
           </div>
@@ -5270,6 +5272,7 @@ const ChatSession = ({
           <ForumPostDialog
             conversation={currentConversation}
             draft={forumDraft.draft}
+            onGenerated={refreshDraftUsage}
             onClose={() => {
               setForumDraft(undefined);
               textFieldRef.current?.querySelector('textarea')?.focus({ preventScroll: true });

@@ -3,12 +3,20 @@
 A React 19 and TypeScript chat interface for XenForo-based sites. It provides
 a streaming AI chat page that runs standalone at `/chatpage/` and embedded in a
 XenForo page, with conversation history, attachments, sharing, feedback,
-text-to-speech and an editable local forum-post preview.
+text-to-speech and an editable AI forum-post writer.
 
 Starters leave the composer intact. Windows error codes and KB numbers can
-trigger optional hints in the browser. Use **Write a support post** to review
-and edit a separate copy of short user messages before copying it. Check
-the text for private details. The preview never publishes to a forum.
+trigger optional hints in the browser. **Write a support post** opens an
+editor and starts an AI request when there are usable notes. It draws from
+the current draft and short messages you wrote in this chat, including the
+opening issue and recent corrections. It excludes files, assistant replies
+and long logs. Known sensitive patterns are masked locally. Check for private
+details before choosing the action and before copying the result.
+
+With an empty chat, describe the issue in the editor first. You can stop
+generation, edit locally if the service is unavailable, compare a late
+suggestion with your edits, or request a rewrite. Each generation counts
+toward AI usage. Nothing is posted automatically or added to chat history.
 
 Search results can open the matching message. Use **Previous** and **Next**
 for other matching messages. The latest completed reply also has optional
@@ -163,6 +171,7 @@ Successful responses are JSON objects whose exact shapes are typed in
 | --- | --- |
 | `getUserData` | Verifies identity and returns the CSRF token and optional capabilities. Older responses use a separate capabilities request. |
 | `getUsage` | Returns `UsageData` (login state, tier, used/limit/remaining, reset). |
+| `draftForumPost` | Separate JSON request with `notes`, `request_id`, current identity and CSRF fields, and optional `captcha_token`. Returns `{success: true, post: {title, body}}`. On `captcha_required` only, continue the pending request after verification with the same ID. |
 | `getChatCapabilities` | Returns capability flags, modes, and attachment limits; older backends leave new features disabled (`normalizeCapabilities`). |
 | `verifyCaptcha` | Body `{ action, token, expected_identity_id }`; returns `{ success }`. |
 | `clientTelemetry` | Fire-and-forget client events (also sent by `src/bootstrap.ts` on load failure). |

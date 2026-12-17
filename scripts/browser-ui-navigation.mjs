@@ -40,6 +40,12 @@ async function draftAndOutcome(browser, origin, fixturePage) {
     const dialog = page.getByRole('dialog', { name: 'Forum post draft' });
     await dialog.waitFor();
     assert(await page.evaluate(draftLoaded));
+    await dialog.getByText(/AI draft ready/).waitFor();
+    assert.equal(await dialog.getByLabel('Post title').inputValue(), 'KB5034441 fails with 0x80070005');
+    const requestsForDraft = await page.evaluate(() => globalThis.chatLab.drafts);
+    assert.equal(requestsForDraft.length, 1);
+    assert.deepEqual(requestsForDraft[0].notes, [initial]);
+    assert(!Object.hasOwn(requestsForDraft[0], 'client_conversation_id'));
     assert((await dialog.getByLabel('Post preview').inputValue()).includes('0x80070005'));
     await dialog.getByLabel('Post preview').fill('Different text for a public post.');
     await page.keyboard.press('Escape');
@@ -73,6 +79,49 @@ async function draftAndOutcome(browser, origin, fixturePage) {
     await page.getByText('Solved', { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => globalThis.chatLab.tokens.length), 0);
     assert(!await page.evaluate(() => globalThis.chatLab.events.some(e => e.event === 'message_feedback')));
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+}
+
+async function verifiedPost(browser, origin, fixturePage) {
+  const { context, errors } = await prepare(browser, { member: true, mobile: true, viewport: { width: 320, height: 640 } });
+  try {
+    const page = await fixturePage(context);
+    await page.goto(origin + '/pages/ai/');
+    const input = page.locator(composer);
+    await input.waitFor();
+    await page.evaluate(() => Object.assign(globalThis.chatLab, { draftCheck: true, holdPost: true }));
+    await page.getByRole('button', { name: 'Chat actions' }).click();
+    await page.getByRole('menuitem', { name: 'Write a support post' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Forum post draft' });
+    await dialog.waitFor();
+    assert.equal(await page.evaluate(() => globalThis.chatLab.drafts?.length ?? 0), 0);
+    const preview = dialog.getByLabel('Post preview');
+    await preview.fill('KB5034441 fails with 0x80070005.');
+    await dialog.getByRole('button', { name: 'Write with AI' }).click();
+    await page.waitForFunction(() => !!globalThis.chatLab.challenge);
+    assert((await dialog.getByRole('group', { name: 'Security check' }).boundingBox()).width >= 300);
+    await page.evaluate(() => {
+      const old = globalThis.chatLab.challenge;
+      old.callback('check-once');
+      old.callback('stale');
+    });
+    await page.waitForFunction(() => !!globalThis.chatLab.finishPost);
+    await preview.fill('My own revised text');
+    await page.evaluate(() => globalThis.chatLab.finishPost());
+    await dialog.getByText('Compare AI version').click();
+    assert.equal(await preview.inputValue(), 'My own revised text');
+    await dialog.getByRole('button', { name: 'Use AI version' }).click();
+    assert((await preview.inputValue()).includes('0x80070005'));
+    await dialog.getByRole('button', { name: 'Restore previous text' }).click();
+    assert.equal(await preview.inputValue(), 'My own revised text');
+    const { drafts, tokens } = await page.evaluate(() => globalThis.chatLab);
+    assert.equal(drafts.length, 2);
+    assert.equal(drafts[0].request_id, drafts[1].request_id);
+    assert.equal(drafts[1].captcha_token, 'check-once');
+    assert.equal(tokens.length, 0);
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    assert.equal(await input.inputValue(), '');
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 }
@@ -196,6 +245,7 @@ async function returnToAnswer(browser, origin, fixturePage) {
 
 export async function checkChatNavigation(browser, origin, fixturePage) {
   await draftAndOutcome(browser, origin, fixturePage);
+  await verifiedPost(browser, origin, fixturePage);
   await memberOutcome(browser, origin, fixturePage);
   await returnToAnswer(browser, origin, fixturePage);
 }

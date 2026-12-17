@@ -591,6 +591,33 @@ export class ChatAPI {
     return normalizeCapabilities(result);
   }
 
+  /** A standalone, user-initiated edit. Never append to or retry a chat turn. */
+  static async draftForumPost(
+    notes: readonly string[],
+    requestId: string,
+    options: { signal?: AbortSignal; captchaToken?: string } = {},
+  ): Promise<{ title: string; body: string }> {
+    if (!this.expectedIdentityId) throw new APIError('Recheck your session.', { code: 'identity_required' });
+    const response = await fetchAPI<{ success: boolean; post?: { title: string; body: string } }>(
+      ENV.ENDPOINTS.CHAT,
+      {
+        method: 'POST', signal: options.signal,
+        body: JSON.stringify(this.protectedPayload({
+          action: 'draftForumPost', request_id: requestId, notes,
+          ...(options.captchaToken ? { captcha_token: options.captchaToken } : {}),
+        })),
+      },
+      48_000,
+    );
+    const post = response?.post;
+    if (response?.success !== true || typeof post?.title !== 'string' || !post.title.trim()
+      || /[\r\n]/.test(post.title) || post.title.length > 150 || typeof post.body !== 'string'
+      || !post.body.trim() || post.body.length > 6000) {
+      throw new APIError('No usable draft was returned.', { code: 'draft_incomplete' });
+    }
+    return { title: post.title.trim(), body: post.body.trim() };
+  }
+
   static async forkConversation(options: {
     sourceConversationId: string; expectedRevision: number; forkMessageId: string;
     kind: 'branch' | 'edit' | 'regenerate'; attachmentIds?: string[];

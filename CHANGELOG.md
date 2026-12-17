@@ -12,7 +12,13 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
-## Unreleased — chat usability and outcome measurement
+## 2026-12-17 — AI forum drafts
+
+- Start an isolated AI writing request when the author chooses **Write a support post** with usable notes. Leave the composer and chat history alone.
+- Preserve local editing during delays and failures. Offer a comparison when
+  the author edits while waiting and keep publication under their control.
+
+## 2026-12-17 — chat usability and outcome measurement
 
 - Keep draft text and selection across starters. Recognize Windows update
   identifiers and error codes locally. Prepare an editable forum draft only

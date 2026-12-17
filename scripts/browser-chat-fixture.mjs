@@ -181,6 +181,18 @@ export async function prepare(browser, {
       if (action === 'getChatCapabilities') return reply(capabilities);
       if (action === 'getUsage') return lab.failUsage ? reply({ code: 'unavailable' }, 503)
         : reply({ logged_in: member, limit: 10, used: 0 });
+      if (action === 'draftForumPost') {
+        if (request._xfToken !== 'synthetic' || request.expected_identity_id !== '1'.repeat(64)) {
+          return reply({ code: 'identity_changed' }, 409);
+        }
+        (lab.drafts ??= []).push(request);
+        if (lab.draftCheck && !request.captcha_token) return reply({ code: 'captcha_required' }, 403);
+        if (lab.holdPost) await new Promise(resolve => { lab.finishPost = resolve; });
+        return reply({ success: true, post: {
+          title: 'KB5034441 fails with 0x80070005',
+          body: 'I restarted, but KB5034441 still fails with error 0x80070005. What should I check?',
+        } });
+      }
       if (action === 'listSavedConversations') return reply({
         success: true, conversations: saved.map(({ messages, ...row }) => ({ ...row, message_count: messages.length })),
         next_cursor: null,

@@ -258,8 +258,9 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
           </button>
         </>
       )}
-      <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading} onClick={onSupportPost}>
-        <Icon name="chat" />Write a support post
+      <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading} onClick={onSupportPost}
+        aria-description="Uses AI to draft from your text. Counts toward AI usage.">
+        <Icon name="chat" />Write a support post<span className="wf-post-ai-tag" aria-hidden="true">AI</span>
       </button>
       <div className="wf-menu-divider" role="separator" />
       <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading || !isOnline} onClick={onUsage}>
