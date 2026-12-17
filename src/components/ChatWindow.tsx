@@ -64,7 +64,8 @@ import {
   reportClientEvent,
   reportConversationExport,
 } from '../services/telemetry';
-import { loadLazyModule, reloadDeferred } from '../services/lazyImport';
+import { loadLazyModule, mayReloadChat, reloadDeferred } from '../services/lazyImport';
+import type { AttachmentTrayProps } from './AttachmentTray';
 import { announceCompletedConversation } from '../services/completionNotifications';
 import { writeClipboardText } from './managementDialogHelpers';
 import { DEFAULT_CHAT_CAPABILITIES, normalizeCapabilities, normalizeResponseDetails, type ChatCapabilities, type ChatResponseDetails } from '../services/supportContracts';
@@ -81,7 +82,27 @@ const AccountDataDialog = lazyComponent(async () => (await import('./AccountData
 const PreferencesDialog = lazyComponent(async () => (await import('./PreferencesDialog')).PreferencesDialog);
 const ExportConversationDialog = lazyComponent(async () => (await import('./ExportConversationDialog')).ExportConversationDialog);
 const ExportConversationCollectionDialog = lazyComponent(async () => (await import('./ExportConversationCollectionDialog')).ExportConversationCollectionDialog);
-const AttachmentTray = lazyComponent(async () => (await import('./AttachmentTray')).AttachmentTray);
+// A failed optional import must leave the composer, drafts and active stream
+// mounted. Reuse the save-before-reload veto for explicit file recovery.
+function UnavailableAttachments({ disabled }: AttachmentTrayProps) {
+  return (
+    <Tooltip title="File attachments are unavailable. Reload chat to try again.">
+      <button type="button" className="wf-icon-btn" disabled={disabled}
+        aria-label="Reload chat to restore file attachments"
+        onClick={() => { if (mayReloadChat()) window.location.reload(); }}>
+        <Icon name="refresh" size={18} />
+      </button>
+    </Tooltip>
+  );
+}
+const AttachmentTray = lazyComponent<AttachmentTrayProps>(async () => {
+  try {
+    return (await import('./AttachmentTray')).AttachmentTray;
+  } catch {
+    reportClientEvent('app_error', { errorCode: 'attachment_module' });
+    return UnavailableAttachments;
+  }
+});
 const AdSlot = lazyComponent(async () => (await import('./AdSlot')).AdSlot);
 const SharedChatView = lazyComponent(async () => (await import('./SharedChatView')).SharedChatView);
 

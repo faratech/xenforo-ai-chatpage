@@ -25,6 +25,11 @@ the markup.
   Fetch branch metadata once per page of saved chats.
 - Add a full forum replay, first-frame telemetry and an offline comparison
   for retrieval settings. The existing search settings remain the default.
+- Defer service worker registration until startup imports finish. If the
+  optional attachment control fails to load, keep typing and streaming
+  available and provide a guarded reload for file recovery.
+- Refresh compatible transitive npm packages and pin the current Checkout
+  and Setup Node releases in both CI jobs.
 
 ## 2026-12-16 — guided support removed, one icon set
 

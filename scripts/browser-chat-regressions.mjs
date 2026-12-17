@@ -3,17 +3,22 @@ import { readFile } from 'node:fs/promises';
 import { composer, fixtureId, histories, launch, prepare, savedHistories, serve } from './browser-chat-fixture.mjs';
 
 const server = await serve('dist', { preload: true });
-// In headless WebKit a new context can report an offline system interface
-// even while loopback works. Force an actual state transition in that case.
-const ensureOnline = async page => {
-  if (await page.evaluate(() => globalThis.navigator.onLine)) return;
-  await page.context().setOffline(true);
-  await page.context().setOffline(false);
-  await page.waitForFunction(() => globalThis.navigator.onLine);
-};
-const open = async (context, id) => {
+// Headless WebKit can report the system network as offline on loopback.
+// Establish its network state before navigating. A false/true transition
+// during startup can cancel the very module requests being tested.
+const fixturePage = async context => {
+  const first = !context.pages().length;
   const page = await context.newPage();
   page.setDefaultTimeout(8_000);
+  if (first && context.browser()?.browserType().name() === 'webkit') {
+    await context.setOffline(true);
+    await context.setOffline(false);
+    await page.waitForFunction(() => globalThis.navigator.onLine);
+  }
+  return page;
+};
+const open = async (context, id) => {
+  const page = await fixturePage(context);
   await page.goto(server.origin + '/chatpage/?conversation=' + id);
   await page.locator(composer).waitFor();
   return page;
@@ -49,13 +54,11 @@ async function holdPanels(page) {
 async function dismissDelayedControls(browser) {
   const { context, errors } = await prepare(browser, { member: true });
   try {
-    const page = await context.newPage();
-    page.setDefaultTimeout(8_000);
+    const page = await fixturePage(context);
     await page.setViewportSize({ width: 390, height: 844 });
     const release = await holdPanels(page);
     const input = page.locator(composer);
     await input.waitFor();
-    await context.setOffline(false);
     for (const name of ['Chat actions', 'Open chat history', 'History status: Synced']) {
       const button = page.getByRole('button', { name, exact: true });
       await button.click();
@@ -95,12 +98,10 @@ async function dismissDelayedControls(browser) {
 async function earlyTurn(browser, challenge) {
   const { context, errors } = await prepare(browser, { member: !challenge });
   try {
-    const page = await context.newPage();
-    page.setDefaultTimeout(8_000);
+    const page = await fixturePage(context);
     const release = await holdPanels(page);
     const input = page.locator(composer);
     await input.waitFor();
-    await context.setOffline(false);
     await input.evaluate((element, challenge) => {
       globalThis.chatLab.composer = element;
       globalThis.chatLab.delayChallenge = challenge;
@@ -149,7 +150,6 @@ async function slowCapabilities(browser) {
   const { context, errors } = await prepare(browser, { member: true, holdCapabilities: true });
   try {
     const page = await open(context, '');
-    await context.setOffline(false);
     const input = page.locator(composer);
     await input.fill('Plain chat while checking file rules');
     await page.getByRole('button', { name: 'Send message', disabled: false }).click();
@@ -181,10 +181,8 @@ async function slowCapabilities(browser) {
 async function earlyAttachment(browser) {
   const { context, errors } = await prepare(browser, { member: true });
   try {
-    const page = await context.newPage();
-    page.setDefaultTimeout(8_000);
+    const page = await fixturePage(context);
     const release = await holdPanels(page);
-    await context.setOffline(false);
     await page.getByRole('button', { name: 'Attach screenshots or files', disabled: false }).waitFor();
     await page.locator('input[type=file]').setInputFiles(localFile);
     await page.getByText('Loading diagnostic review…').waitFor();
@@ -207,15 +205,13 @@ async function embeddedStartup(browser, stale) {
   const { context, errors } = await prepare(browser, { member: true, holdIdentity: true });
   const cached = stale ? await serve('dist', { preload: 'stale' }) : null;
   try {
-    const page = await context.newPage();
-    page.setDefaultTimeout(8_000);
+    const page = await fixturePage(context);
     const scripts = [];
     page.on('request', request => {
       if (request.url().endsWith('.chunk.js')) scripts.push(request.url());
     });
     await page.goto((cached ?? server).origin + '/pages/ai/');
     await page.waitForFunction(() => !!globalThis.chatLab.releaseIdentity);
-    await ensureOnline(page);
     const hints = await page.locator('link[rel=modulepreload]').evaluateAll(links => links.map(link => link.href));
     assert(hints.some(href => href.includes('/ChatWindow-')));
     assert.equal(hints.some(href => href.includes('stale123')), stale);
@@ -252,14 +248,11 @@ async function embeddedStartup(browser, stale) {
 async function usageBreakpoint(browser) {
   const { context, errors } = await prepare(browser, { member: true });
   try {
-    const page = await context.newPage();
-    page.setDefaultTimeout(8_000);
-    await context.setOffline(false);
+    const page = await fixturePage(context);
     const resize = width => page.setViewportSize({ width, height: 844 });
     const count = () => page.evaluate(() => globalThis.chatLab.requests.filter(r => r === 'getUsage').length);
     await resize(390);
     await page.goto(server.origin + '/pages/ai/');
-    await ensureOnline(page);
     const input = page.locator(composer);
     await input.fill('Test narrow usage');
     await input.press('Enter');
@@ -304,7 +297,6 @@ async function clearAccountHistory(browser) {
   const { context, errors } = await prepare(browser, { member: true, saved: savedHistories(histories(5)) });
   try {
     const page = await open(context, id);
-    await ensureOnline(page);
     await page.getByRole('log').getByText('Hello in conversation 0').waitFor();
     await page.evaluate(() => { globalThis.chatLab.holdClear = true; });
     await page.getByRole('button', { name: 'Chat actions', exact: true }).click();
@@ -325,7 +317,6 @@ async function clearAccountHistory(browser) {
     const other = await prepare(browser, { member: true, saved: serverRows });
     try {
       const again = await open(other.context, id);
-      await ensureOnline(again);
       await again.getByRole('button', { name: 'History status: Synced' }).waitFor();
       // The empty-chat screen intentionally hides the transcript heading.
       await again.locator('button[id^="wf-history-desktop-result-"][aria-current=page]')
@@ -349,7 +340,6 @@ async function exportOversizedHistory(browser) {
   const { context, errors } = await prepare(browser, { member: true, conversations: rows });
   try {
     const page = await open(context, fixtureId(0));
-    await ensureOnline(page);
     await page.getByRole('button', { name: 'Export local copy' }).click();
     const [download] = await Promise.all([
       page.waitForEvent('download'),
@@ -369,9 +359,7 @@ async function requestedHistory(browser) {
   const saved = savedHistories();
   const { context, errors } = await prepare(browser, { member: true, saved, detailDelays: { [fixtureId(0)]: 'hold' } });
   try {
-    await context.setOffline(false);
     const page = await open(context, fixtureId(8));
-    await ensureOnline(page);
     await page.waitForFunction(() => !!globalThis.chatLab.releaseDetail);
     const loading = page.getByText(/Loading history… Search/);
     await loading.waitFor();
@@ -398,11 +386,9 @@ async function stopFormattedReply(browser) {
   ];
   const { context, errors } = await prepare(browser, { conversations: histories(33), streaming: chunks });
   try {
-    const page = await context.newPage();
-    page.setDefaultTimeout(8_000);
+    const page = await fixturePage(context);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(server.origin + '/chatpage/?conversation=' + fixtureId(0));
-    await ensureOnline(page);
     const input = page.locator(composer);
     const controls = page.locator('button[aria-label="Regenerate response"]');
     await controls.nth(15).waitFor({ state: 'attached' });
@@ -470,7 +456,7 @@ async function greetingReload(browser) {
     await first.locator(composer).fill('Unsent after reload');
     await first.waitForFunction(() => globalThis.localStorage.getItem(globalThis.chatLab.key)?.includes('Unsent after reload'));
     await first.close();
-    const second = await context.newPage();
+    const second = await fixturePage(context);
     second.setDefaultTimeout(8000);
     const release = await holdPanels(second);
     const input = second.locator(composer);
@@ -492,7 +478,7 @@ async function startupWorkerHandoff(browser, route) {
   const site = await serve('dist', { preload: true, workerTest });
   const { context, errors } = await prepare(browser, { mobile: true, allowWorker: true });
   try {
-    const page = await context.newPage();
+    const page = await fixturePage(context);
     page.setDefaultTimeout(10_000);
     const requested = page.waitForRequest(/\/Message-[\w-]+\.chunk\.js$/);
     await page.goto(site.origin + route, { waitUntil: 'domcontentloaded' });
@@ -517,7 +503,7 @@ async function slowForumResource(browser) {
   const { context, errors } = await prepare(browser, { member: true, streaming: true });
   const pending = Promise.withResolvers();
   try {
-    const page = await context.newPage();
+    const page = await fixturePage(context);
     page.setDefaultTimeout(10_000);
     await page.route('**/bot-avatar.webp?host-slow', async route => {
       await pending.promise;
@@ -542,7 +528,6 @@ async function slowForumResource(browser) {
     await page.goto(server.origin + '/pages/ai/', { waitUntil: 'domcontentloaded' });
     const input = page.locator(composer);
     await input.waitFor();
-    await ensureOnline(page);
     await input.fill('Early question');
     await input.press('Enter');
     await page.waitForFunction(() => globalThis.chatLab.events.some(e => e.event === 'chat_first_frame'));
@@ -567,7 +552,6 @@ async function visibleFrame(browser, streaming) {
   const { context, errors } = await prepare(browser, { streaming });
   try {
     const page = await open(context, '');
-    await ensureOnline(page);
     await page.locator(composer).fill('Do not include this text in telemetry');
     await page.locator(composer).press('Enter');
     await page.waitForFunction(() => globalThis.chatLab.events.some(item => item.event === 'chat_completed')
@@ -596,7 +580,6 @@ async function restoreProvider(browser) {
   const { context, errors } = await prepare(browser, { member: true, conversations, saved });
   try {
     const page = await open(context, fixtureId(0));
-    await context.setOffline(false);
     await page.getByRole('button', { name: 'History status: Synced' }).waitFor();
     const requests = await page.evaluate(() => globalThis.chatLab.requests);
     assert.equal(requests.filter(r => r === 'listSavedConversations').length, 1);
@@ -626,15 +609,50 @@ async function restoreProvider(browser) {
   }
 }
 
+async function failedAttachmentDownload(browser) {
+  const { context, errors } = await prepare(browser, { member: true, streaming: true });
+  const next = Promise.withResolvers();
+  try {
+    const page = await fixturePage(context);
+    const pattern = /\/AttachmentTray-[\w-]+\.chunk\.js$/;
+    const requested = page.waitForRequest(pattern);
+    const held = async route => {
+      await next.promise;
+      await route.abort('connectionfailed');
+    };
+    await page.route(pattern, held);
+    await page.goto(server.origin + '/chatpage/', { waitUntil: 'domcontentloaded' });
+    const input = page.locator(composer);
+    await input.fill('Keep typing if files fail');
+    await requested;
+    const failed = page.waitForEvent('requestfailed', req => pattern.test(req.url()));
+    next.resolve();
+    await failed;
+    await page.unroute(pattern, held);
+    const retry = page.getByRole('button', { name: 'Reload chat to restore file attachments' });
+    await retry.waitFor();
+    assert.equal(await input.inputValue(), 'Keep typing if files fail');
+    await input.press('Enter');
+    await page.waitForFunction(() => !!globalThis.chatLab.started);
+    assert(await retry.isDisabled());
+    await input.fill('Keep this new draft');
+    await page.waitForFunction(() => globalThis.chatLab.events.some(e => e.event === 'chat_completed'));
+    assert.equal(await page.evaluate(() => globalThis.chatLab.tokens.length), 1);
+    await retry.click();
+    await page.getByRole('button', { name: 'Attach screenshots or files' }).waitFor();
+    assert.equal(await input.inputValue(), 'Keep this new draft');
+    assert.equal(await page.evaluate(() => globalThis.chatLab.tokens.length), 0);
+    assert.deepEqual(errors, []);
+  } finally { next.resolve(); await context.close(); }
+}
+
 async function failedPanelsDuringTurn(browser) {
   const { context, errors } = await prepare(browser, { streaming: true });
   try {
-    const page = await context.newPage();
-    page.setDefaultTimeout(8_000);
+    const page = await fixturePage(context);
     const release = await holdPanels(page);
     const input = page.locator(composer);
     await input.waitFor();
-    await context.setOffline(false);
     await input.fill('Question during load');
     await page.getByRole('button', { name: 'Send message', disabled: false }).click();
     await page.waitForFunction(() => globalThis.chatLab.started);
@@ -658,8 +676,7 @@ async function failedPanelsDuringTurn(browser) {
 async function lateRestore(browser) {
   const { context, errors } = await prepare(browser, { conversations: histories(5) });
   try {
-    const first = await context.newPage();
-    first.setDefaultTimeout(8_000);
+    const first = await fixturePage(context);
     const release = await holdPanels(first);
     await first.getByText('Loading chat history…', { exact: true }).waitFor();
     const second = await open(context, fixtureId(0));
@@ -721,8 +738,7 @@ async function composerLayout(browser, fallback = false) {
       const supports = globalThis.CSS.supports.bind(globalThis.CSS);
       globalThis.CSS.supports = (...args) => args[0] !== 'field-sizing' && supports(...args);
     });
-    const page = await context.newPage();
-    page.setDefaultTimeout(8_000);
+    const page = await fixturePage(context);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(server.origin + '/pages/ai/');
     const input = page.locator(composer);
@@ -1003,6 +1019,7 @@ try {
       await slowForumResource(browser);
       await visibleFrame(browser, true);
       await visibleFrame(browser, false);
+      await failedAttachmentDownload(browser);
       await failedPanelsDuringTurn(browser);
       await lateRestore(browser);
       await earlyTurn(browser, false);
