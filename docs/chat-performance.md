@@ -117,6 +117,9 @@ The standalone page starts the history and menu downloads when the core
 modules resolve. Vite lists those two hashed modules in inert metadata
 for XenForo. The forum loads them early. Both hints must match the stable
 entry's import map and files on disk. No account can mount before verification.
+On an empty forum chat the formatter waits for the host load event or 500 ms,
+whichever comes first. The composer and escaped plain-text streaming remain
+available during that interval. Saved history and incoming links skip the wait.
 Navigation and rich messages load independently. Rendering the new code
 can yield to ongoing typing. Only the active viewport owns a history list.
 On phones the edge swipe target is ready before the drawer contents mount.

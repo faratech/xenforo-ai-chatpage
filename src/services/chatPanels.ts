@@ -1,5 +1,6 @@
 import { startTransition, useEffect, useState } from 'react';
 import { loadLazyModule } from './lazyImport';
+import { appScopeForPath, PWA_CANONICAL_SCOPE } from './pwa';
 
 export type ChatPanels = typeof import('../components/chatPanels');
 export type ChatDialogs = typeof import('../components/chatDialogs');
@@ -63,10 +64,30 @@ const hasSavedHistory = (): boolean => {
 const controls = deferredModule(() => import('../components/chatPanels'), import.meta.env.PROD);
 // Rare modal dialogs only load when one actually opens.
 const modalDialogs = deferredModule(() => import('../components/chatDialogs'), false);
-// Returning users block on Message before restoring saved scroll positions, so
-// start fetching the formatter as soon as ChatWindow evaluates instead of
-// waiting for getUserData + React mount. New visitors keep it deferred.
-const messages = deferredModule<MessageModule>(() => import('../components/Message'), import.meta.env.PROD && hasSavedHistory());
+// On the busy host page, a new chat can already display plain text. Avoid
+// competing with the first stream for bandwidth while the shell finishes.
+// A slow third-party asset cannot defer formatting indefinitely.
+export function waitForForumLoad(restoring: boolean, pathname: string): Promise<void> | undefined {
+  if (restoring || appScopeForPath(pathname) !== PWA_CANONICAL_SCOPE || document.readyState === 'complete') return;
+  return new Promise(resolve => {
+    const finish = () => {
+      window.clearTimeout(timeout);
+      window.removeEventListener('load', finish);
+      resolve();
+    };
+    const timeout = window.setTimeout(finish, 500);
+    window.addEventListener('load', finish, { once: true });
+  });
+}
+
+// Capture the incoming URL before the app selects a fresh conversation.
+// Restores and deep links need measured rows before scroll restoration.
+const restore = import.meta.env.PROD && (hasSavedHistory() || !!window.location.search || !!window.location.hash);
+const messages = deferredModule<MessageModule>(async () => {
+  const pending = import.meta.env.PROD && waitForForumLoad(restore, window.location.pathname);
+  if (pending) await pending;
+  return import('../components/Message');
+}, restore);
 
 export const useChatPanels = () => useModule(controls, true);
 export const useChatDialogs = (enabled: boolean) => useModule(modalDialogs, enabled);

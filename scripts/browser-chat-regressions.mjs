@@ -474,6 +474,56 @@ async function greetingReload(browser) {
   } finally { await context.close(); }
 }
 
+async function slowForumResource(browser) {
+  const { context, errors } = await prepare(browser, { member: true, streaming: true });
+  const pending = Promise.withResolvers();
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    await page.route('**/bot-avatar.webp?host-slow', async route => {
+      await pending.promise;
+      await route.continue();
+    });
+    await page.addInitScript(selector => {
+      const doc = globalThis.document;
+      doc.addEventListener('DOMContentLoaded', () => {
+        const slow = doc.createElement('img');
+        slow.hidden = true;
+        slow.alt = '';
+        slow.src = '/chatpage/bot-avatar.webp?host-slow';
+        doc.body.append(slow);
+      }, { once: true });
+      const observer = new globalThis.MutationObserver(() => {
+        if (!doc.querySelector(selector)) return;
+        globalThis.inputMountedAt = performance.now();
+        observer.disconnect();
+      });
+      observer.observe(doc, { childList: true, subtree: true });
+    }, composer);
+    await page.goto(server.origin + '/pages/ai/', { waitUntil: 'domcontentloaded' });
+    const input = page.locator(composer);
+    await input.waitFor();
+    await ensureOnline(page);
+    await input.fill('Early question');
+    await input.press('Enter');
+    await page.waitForFunction(() => globalThis.chatLab.events.some(e => e.event === 'chat_first_frame'));
+    await page.waitForFunction(() => performance.getEntriesByType('resource').some(e => e.name.includes('/Message-')));
+    const result = await page.evaluate(() => ({
+      delay: performance.getEntriesByType('resource').find(e => e.name.includes('/Message-')).startTime
+        - globalThis.inputMountedAt,
+      sent: globalThis.chatLab.tokens.length,
+      state: globalThis.document.readyState,
+    }));
+    assert.equal(result.state, 'interactive');
+    assert.equal(result.sent, 1);
+    assert(result.delay > 300, 'formatter started before the empty forum chat could use its initial bandwidth');
+    pending.resolve();
+    await page.waitForLoadState('load');
+    await page.getByRole('log').getByText(/FINALTEST/).waitFor();
+    assert.deepEqual(errors, []);
+  } finally { pending.resolve(); await context.close(); }
+}
+
 async function visibleFrame(browser, streaming) {
   const { context, errors } = await prepare(browser, { streaming });
   try {
@@ -909,6 +959,7 @@ try {
       await earlyAttachment(browser);
       await restoreProvider(browser);
       await greetingReload(browser);
+      await slowForumResource(browser);
       await visibleFrame(browser, true);
       await visibleFrame(browser, false);
       await failedPanelsDuringTurn(browser);
