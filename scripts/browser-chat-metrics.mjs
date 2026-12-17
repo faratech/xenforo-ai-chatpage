@@ -69,12 +69,12 @@ async function throttleMobile(cdp) {
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
 }
 
-export async function startup(page, cdp, url, report) {
+export async function startup(page, cdp, url, report, settleMs = 600) {
   await throttleMobile(cdp);
   for (const cache of ['cold', 'warm']) {
     await page.goto(url, { waitUntil: 'commit' });
     await page.waitForFunction(() => globalThis.chatMetrics?.ready);
-    await page.waitForTimeout(600);
+    await page.waitForTimeout(cache === 'cold' ? settleMs : 600);
     const metrics = await page.evaluate(() => {
       const scripts = performance.getEntriesByType('resource').filter(e => e.name.includes('/chatpage/static/js/'));
       const downloads = scripts.filter(e => e.transferSize && e.encodedBodySize).map(e => e.name);
@@ -107,12 +107,13 @@ export async function assertAnswer(page) {
 
 // Use a fresh context per action. Start as soon as the composer is visible
 // so work deferred past first paint cannot disappear from the measurements.
-export async function firstAction(page, cdp, url, report, action) {
+export async function firstAction(page, cdp, url, report, action, settleMs = 0) {
   await throttleMobile(cdp);
   await page.goto(url, { waitUntil: 'commit' });
   await page.waitForFunction(() => globalThis.chatMetrics?.ready);
   const ready = await page.evaluate(() => globalThis.chatMetrics.ready);
   assert(await page.evaluate(() => globalThis.chatMetrics.editableInViewport));
+  if (settleMs) await page.waitForTimeout(settleMs);
   if (action === 'send') {
     const box = page.locator(composer);
     await box.fill('Question');

@@ -93,9 +93,9 @@ const versionStableEntries = (): Plugin => ({
           return tag;
         },
       );
-      // Standalone HTML can discover the two always-requested JS graphs as
-      // soon as the parser sees the head. Walk only static dependencies of
-      // these roots, leaving optional dialogs and tools lazy.
+      // Walk the static dependencies of the entry's dynamic imports. Record
+      // the forum-only hints as inert metadata so release staging can verify
+      // the entire graph without racing the standalone editor for bandwidth.
       const entry = bundle?.['static/js/main.js'];
       if (entry?.type !== 'chunk') return transformed;
       const preload = new Set(entry.dynamicImports);
@@ -109,11 +109,15 @@ const versionStableEntries = (): Plugin => ({
         html: transformed,
         tags: Array.from(preload)
           .filter(file => file.endsWith('.chunk.js') && !transformed.includes(`/chatpage/${file}`))
-          .map(file => ({
+          .map(file => /^static\/js\/(?:chatPanels|panels)-/.test(file) ? {
+            tag: 'meta',
+            attrs: { name: 'wf-chat-embedded-module', content: `/chatpage/${file}` },
+            injectTo: 'head' as const,
+          } : {
             tag: 'link',
             attrs: { rel: 'modulepreload', crossorigin: true, href: `/chatpage/${file}` },
             injectTo: 'head' as const,
-          })),
+          }),
       };
     },
   },

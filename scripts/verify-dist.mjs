@@ -1,6 +1,7 @@
 import { access, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { embeddedPreloads } from './embedded-preloads.mjs';
 
 const dist = path.resolve(process.argv[2] || 'dist');
 const CONTAINER_ID = '#react-chat-container';
@@ -19,6 +20,9 @@ const requiredFiles = [
 await Promise.all(requiredFiles.map(file => access(path.join(dist, file))));
 
 const html = await readFile(path.join(dist, 'index.html'), 'utf8');
+if (html.includes('wf-chat-embedded-module') && !embeddedPreloads(dist).length) {
+  throw new Error('Forum control preloads must match the verified Vite entry graph.');
+}
 const manifest = JSON.parse(
   await readFile(path.join(dist, 'manifest.json'), 'utf8'),
 );

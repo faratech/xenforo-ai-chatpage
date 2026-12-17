@@ -58,7 +58,12 @@ node scripts/measure-chat.mjs --baseline "$BASE" --profile punctuation --runs 6
 ```
 
 Use `--guest` for guest startup. The default identity is a simulated member.
-`--profile send` isolates the first question. For a noise check, supply the
+`--profile send` isolates the first question. The default reload follows
+readiness by 600 ms. The first action starts immediately. Use
+`--settle-ms 2000` to check a fully warmed cache or a user who pauses
+before sending. Report the two timings separately. The synthetic stream
+uses browser timers, so heavy host work can delay generation of its chunks.
+For a noise check, supply the
 same release twice with `--same-build`. The replay rotates variant order,
 reverses it on even rounds and reloads each cold startup for a warm sample.
 If the host header policy changes, supply `--candidate-hints` with a private
@@ -108,6 +113,10 @@ browser, hardware, compression or backend makes a new baseline necessary.
 
 The initial graph includes the verified chat session and real composer.
 New conversations accept input while formatted messages and dialogs load.
+The standalone page starts the history and menu downloads when the core
+modules resolve. Vite lists those two hashed modules in inert metadata
+for XenForo. The forum loads them early. Both hints must match the stable
+entry's import map and files on disk. No account can mount before verification.
 Navigation and rich messages load independently. Rendering the new code
 can yield to ongoing typing. Only the active viewport owns a history list.
 On phones the edge swipe target is ready before the drawer contents mount.

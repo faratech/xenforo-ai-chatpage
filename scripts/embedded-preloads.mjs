@@ -43,16 +43,17 @@ export function validateManagedPreloads(source, origin = 'https://windowsforum.c
   return blocks[0];
 }
 
-// Only mirror hints from the generated standalone build. The stable entry
-// names every startup dependency in its Vite preload map. An older or mixed
-// release without that graph can still start through main.js alone.
+// Only mirror the generated graph. The standalone head also describes the
+// controls requested early only on the forum. The stable Vite entry must
+// identify every script, including these optional host hints.
 export function embeddedPreloads(root) {
   const index = readFileSync(join(root, 'index.html'), 'utf8');
   const main = readFileSync(join(root, 'static/js/main.js'), 'utf8');
   const graph = new Set(Array.from(main.matchAll(/"static\/js\/([\w-]+\.chunk\.js)"/g), match => match[1]));
   const files = new Set();
-  for (const tag of index.match(/<link\b[^>]*\bmodulepreload\b[^>]*>/gi) ?? []) {
-    const match = tag.match(/^<link rel="modulepreload" crossorigin href="\/chatpage\/static\/js\/([\w-]+-[\w-]{8,}\.chunk\.js)"\s*\/?>$/);
+  for (const tag of index.match(/<(?:link\b[^>]*\bmodulepreload\b|meta\b[^>]*\bwf-chat-embedded-module\b)[^>]*>/gi) ?? []) {
+    const match = tag.match(/^<link rel="modulepreload" crossorigin href="\/chatpage\/static\/js\/([\w-]+-[\w-]{8,}\.chunk\.js)"\s*\/?>$/)
+      ?? tag.match(/^<meta name="wf-chat-embedded-module" content="\/chatpage\/static\/js\/((?:chatPanels|panels)-[\w-]{8,}\.chunk\.js)"\s*\/?>$/);
     if (!match) return [];
     const file = match[1];
     if (!graph.has(file)

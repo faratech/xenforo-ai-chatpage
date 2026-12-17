@@ -20,8 +20,11 @@ const { values } = parseArgs({ options: {
   runs: { type: 'string', default: '1' }, profile: { type: 'string', default: 'startup' },
   'test-headers': { type: 'boolean' }, 'same-build': { type: 'boolean' },
   'candidate-hints': { type: 'string' }, guest: { type: 'boolean' },
+  'settle-ms': { type: 'string' },
 } });
 const runs = Number(values.runs);
+const settleMs = Number(values['settle-ms'] ?? (values.profile === 'startup' ? 600 : 0));
+assert(Number.isSafeInteger(settleMs) && settleMs >= 0 && settleMs <= 60000);
 assert(values.capture && values.baseline && Number.isSafeInteger(runs) && runs > 0);
 assert(['startup', 'actions', 'send'].includes(values.profile));
 assert(!values.guest || values.profile === 'startup', 'Guest startup has no account-only controls');
@@ -144,10 +147,10 @@ try {
             if (result.cache !== 'warm') {
               for (const url of variant.entries) assert.equal(counts.get(url), 1, 'startup transfer count for ' + url);
             }
-            console.log(JSON.stringify({ run, build: variant.name, scenario: route, guest: !!values.guest, ...result }));
+            console.log(JSON.stringify({ run, build: variant.name, scenario: route, guest: !!values.guest, settleMs, ...result }));
           };
-          if (action) await firstAction(page, cdp, origin + route, report, action);
-          else await startup(page, cdp, origin + route, report);
+          if (action) await firstAction(page, cdp, origin + route, report, action, settleMs);
+          else await startup(page, cdp, origin + route, report, settleMs);
           assert.equal(await page.evaluate(() => globalThis.chatLab.requests.filter(a => a === 'getUserData').length), 1);
           assert.deepEqual(errors, []);
         } finally { await context.close(); }

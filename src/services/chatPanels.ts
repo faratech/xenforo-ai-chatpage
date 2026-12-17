@@ -58,8 +58,9 @@ const hasSavedHistory = (): boolean => {
   return false;
 };
 
-// The entry warms this module independently. Subscribe only after mount.
-const controls = deferredModule(() => import('../components/chatPanels'), false);
+// The forum already requested these modules. Standalone starts them here,
+// once the critical graph has resolved but before the first React commit.
+const controls = deferredModule(() => import('../components/chatPanels'), import.meta.env.PROD);
 // Rare modal dialogs only load when one actually opens.
 const modalDialogs = deferredModule(() => import('../components/chatDialogs'), false);
 // Returning users block on Message before restoring saved scroll positions, so

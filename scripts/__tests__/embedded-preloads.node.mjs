@@ -52,6 +52,25 @@ test('mirror the complete graph in index order once, ignoring unrelated tags', t
     files.map(file => '/chatpage/static/js/' + file));
 });
 
+test('forum-only controls must match the same complete, hashed graph and exist on disk', t => {
+  const { render, js } = release(t);
+  const controls = ['chatPanels-abcdefgh.chunk.js', 'panels-12345678.chunk.js'];
+  const all = [...files, ...controls];
+  const markers = controls.map(file => '<meta name="wf-chat-embedded-module" content="/chatpage/static/js/' + file + '">');
+  for (const file of controls) writeFileSync(join(js, file), 'export {};');
+  assert.deepEqual(render([...links, ...markers]), []);
+  writeFileSync(join(js, 'main.js'), 'const graph=' + JSON.stringify(all.map(file => 'static/js/' + file)) + ';');
+  assert.deepEqual(render([...links, ...markers]), all.map(file => '/chatpage/static/js/' + file));
+  assert.deepEqual(render([...links, markers[0]]), []);
+  for (const wrong of [markers[0].replace('chatPanels-', 'other-'),
+    markers[0].replace('/chatpage/', 'https://other.invalid/chatpage/'),
+    markers[0].replace('content=', 'nonce="x" content=')]) {
+    assert.deepEqual(render([...links, ...markers, wrong]), []);
+  }
+  rmSync(join(js, controls[0]));
+  assert.deepEqual(render([...links, ...markers]), []);
+});
+
 test('omit hints for old, incomplete, stale, foreign or non-anonymous HTML', t => {
   const { render, js } = release(t);
   assert.deepEqual(render([]), []);
