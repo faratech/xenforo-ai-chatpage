@@ -151,12 +151,13 @@ Successful responses are JSON objects whose exact shapes are typed in
 
 | Action | Purpose (client method in `src/services/api.ts`) |
 | --- | --- |
-| `getUserData` | Identity bootstrap; returns `UserData` including `csrf_token`. |
+| `getUserData` | Verifies identity and returns the CSRF token and optional capabilities. Older responses use a separate capabilities request. |
 | `getUsage` | Returns `UsageData` (login state, tier, used/limit/remaining, reset). |
 | `getChatCapabilities` | Returns capability flags, modes, and attachment limits; older backends leave new features disabled (`normalizeCapabilities`). |
 | `verifyCaptcha` | Body `{ action, token, expected_identity_id }`; returns `{ success }`. |
 | `clientTelemetry` | Fire-and-forget client events (also sent by `src/bootstrap.ts` on load failure). |
-| `clearConversation` / `deleteConversation` | Server forgets a conversation; client requires `{ success: true }`. |
+| `clearConversation` / `deleteConversation` | Resets provider context or deletes the conversation. Context recovery preserves the account transcript. |
+| `clearSavedConversation` | Confirms a member clear against the saved revision and returns the empty conversation and its clear revision. |
 | `listSavedConversations` / `getSavedConversation` / `upsertSavedConversation` / `deleteSavedConversation` / `setSavedConversationState` | Saved-conversation CRUD with cursor paging and revision checks (`expected_revision`). |
 | `submitChatFeedback` | Per-response rating with `response_id` and `turn_id`. |
 | `uploadChatAttachment` | `multipart/form-data` upload (`file`, `_xfToken`); 60-second deadline. Not JSON. |
@@ -177,7 +178,7 @@ Sending a message is a separate call shape on the same endpoint: `POST
 /chat.php` with a JSON body and **no** `action` field. The payload
 (`SendMessagePayload` in `src/services/api.ts`) is `{ message, ... }` with
 optional `expected_identity_id`, `captcha_token`,
-`client_conversation_id`, `reset_conversation`, `has_local_history`,
+`client_conversation_id`, `clear_revision`, `reset_conversation`, `has_local_history`,
 `history` (`[{ role, content }]`), `attachment_ids`, and
 `support_contract_version: 1`. The request carries an `X-WF-Turn-Id` header.
 
@@ -218,7 +219,7 @@ drafts, trim markers and explicit deletions. Draft edits have an independent
 clock. A pending CAPTCHA can replay only the submitted question. A newer
 follow-up remains in the composer. A local history trim never requests a
 server deletion. The current conversation is protected first, followed by
-unfinished drafts, pinned history and recency. If a peer evicts an active
+local-only exports, unfinished drafts, pinned history and recency. If a peer evicts an active
 chat before its draft is saved, recovery carries over text only. A second
 automatic recovery waits for a local change or page-hide flush so tabs cannot
 repeatedly evict each other's work. A later account detail read can retire an
@@ -229,6 +230,20 @@ including content and metadata revisions, sync clocks, message count and branch
 details. A missing or incomplete record still needs a detail read. A valid
 cache hit preserves any pending server-context reset. If the server has lost
 context it can request history with `history_required` on the same turn.
+
+Clear messages keeps the chat title, pin, archive status and unsent drafts.
+It revokes the chat's share links and removes saved messages and response
+details. Uploaded files retain their own expiry and other branches keep their
+copies. A pending clear blocks sends until the provider cleanup succeeds.
+Clients must include the latest clear revision on saves and turns, including
+retries. An older offline copy can never replace the cleared transcript.
+
+The account accepts 250 messages, up to 32,768 UTF-8 bytes per message and
+220,000 bytes for the normalized message array. A hard limit or a mismatched
+acknowledgement pauses sync for that version. Use **Export local copy** to
+download the full transcript before continuing in a new chat. The new chat
+starts with independent context. Usage results appear only in a temporary
+panel and stay out of account history, shares, exports and model requests.
 
 ### What you must implement on the XenForo side
 
@@ -303,7 +318,8 @@ All commands are the `scripts` in `package.json`; there are no others.
 | `npm run test:browser` | Browser smoke and chat regressions | Chromium tests with synthetic API/SSE responses, including multi-tab drafts, delayed verification and restored history. |
 | `npm run test:browsers` | Chat regressions across three engines | Run the same recovery cases in Chromium, Firefox and WebKit. Install the matching Playwright browser binaries first. |
 | `npm run measure:chat` | `node scripts/measure-chat.mjs` | [Compare local production builds](docs/chat-performance.md) with synthetic startup, first-action, memory, typing and streaming workloads. |
-| `npm run test:public` | Node's test runner | Tests for the shipped support evaluation and embedded startup helpers. Works in a public checkout. |
+| `npm run test:public` | Node's test runner | Offline evaluation and embedded startup tests for a public checkout. |
+| `npm run test:retrieval` | `node scripts/evaluate-chat-retrieval.mjs` | [Validate the 40-case corpus or compare reviewed retrieval trials](docs/chat-retrieval.md). |
 | `npm run test:ops` | `node --test scripts/__tests__/*.node.mjs` | Node tests for the ops/eval scripts. |
 | `npm run test:release` | `bash scripts/run-release-tests.sh` | Failure-injection harness for the (private) `deploy.sh`. |
 | `npm run test:support-eval` | `node scripts/evaluate-support.mjs` | Offline validation of the 30-case synthetic support corpus; no model or network calls. |
@@ -386,7 +402,7 @@ the named upstream projects.
 ## Stack
 
 - Vite 8, React 19, and TypeScript (Node engines in `package.json`)
-- Material UI and Emotion, with all CSS scoped to `#react-chat-container`
+- Native controls, inline SVG icons and CSS scoped to `#react-chat-container`
 - Marked and DOMPurify for safe message rendering
 - Vitest, Testing Library, ESLint, and Playwright Core for tests and checks
 

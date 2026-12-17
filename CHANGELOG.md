@@ -12,6 +12,20 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## 2026-12-17 — pending release
+
+- Preserve unsent drafts during a clear. For members, clear the saved copy,
+  revoke its share links and prevent stale saves or replays on other devices.
+  This release needs the updated account schema and compatible handlers first.
+- Keep usage responses out of chat history. Check transcript bytes and the
+  accepted revision before showing sync success. Offer a local export when
+  the saved copy cannot represent the full conversation.
+- Load the forum module after its root becomes available and warm common
+  controls. Show the first text immediately and reuse safe Markdown blocks.
+  Fetch branch metadata once per page of saved chats.
+- Add a full forum replay, first-frame telemetry and an offline comparison
+  for retrieval settings. The existing search settings remain the default.
+
 ## 2026-12-16 — guided support removed, one icon set
 
 - Guided troubleshooting (support cases, check cards, the "Did this fix it?"

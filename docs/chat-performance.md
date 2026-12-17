@@ -41,6 +41,48 @@ requested chat from nine remote records on an empty device. Each request
 takes 80 ms except for one unrelated chat, which takes 80 or 500 ms. These
 two profiles run separately from the default startup and history checks.
 
+## Full forum replay
+
+Use the guest page with no stored account cookies. Keep the temporary
+archive outside version control in a private directory. It contains public
+HTML and first-party resources, which can include short-lived host values.
+Remove it when the run finishes. The capture needs a verified current
+public edge address. Replay uses local HTTP/2 with an ephemeral certificate,
+a disposable browser and simulated identity and chat responses.
+
+```sh
+node scripts/capture-forum.mjs "$LAB/forum.json" "$EDGE_IP"
+node scripts/measure-forum.mjs --capture "$LAB/forum.json" --baseline "$BASE" --dist dist --runs 20 --profile startup
+node scripts/measure-forum.mjs --capture "$LAB/forum.json" --baseline "$BASE" --dist dist --runs 20 --profile actions
+node scripts/measure-chat.mjs --baseline "$BASE" --profile punctuation --runs 6
+```
+
+Use `--guest` for guest startup. The default identity is a simulated member.
+`--profile send` isolates the first question. For a noise check, supply the
+same release twice with `--same-build`. The replay rotates variant order,
+reverses it on even rounds and reloads each cold startup for a warm sample.
+If the host header policy changes, supply `--candidate-hints` with a private
+JSON object containing the filtered `hints` (103) and `link` (200) strings.
+The optional `--test-headers` arm adds the startup graph to the final response
+only. It is an experiment. Never mirror these hints into both responses.
+Validate actual edge transfers, eligibility, consent, icons, header position
+and both worker scopes before promotion. The replay excludes third-party
+traffic and cannot establish ad delivery or live edge behavior.
+
+Require one identity request, one cold transfer per startup asset, at least
+20% faster median cold readiness, and no repeatable regression over 5% in
+warm readiness, click-to-control or Enter-to-frame latency. The mobile
+median goal is 2,400 ms. For punctuation, compare equal-length comma and
+parenthetical answers within a build. Check exact final text, fewer than
+100 heading insertions and at most 10% added browser task time.
+
+`node scripts/verify-live-page.mjs https://windowsforum.com --dist dist --all`
+checks a matching installed release in fresh guest contexts. The optional
+`--first-party` mode restricts requests and suppresses telemetry for a
+diagnostic check. Interception changes caching and timings. Test member
+history, authenticated streaming, stop, retry, citations and files separately
+with an approved test account.
+
 ## Reading the results
 
 Each line is one JSON observation. The runner alternates build order between
@@ -94,7 +136,7 @@ container so their controls and update veto remain active.
 
 ## Client telemetry
 
-The client reuses the existing event names. Compare like releases. No message
+Compare like releases. No message
 contents, URLs, filenames, DOM targets or account identifiers belong in these
 measurements.
 
@@ -103,6 +145,7 @@ measurements.
 | `surface_ready` | `duration_ms` measures time from navigation start to the chat mount effect. |
 | `chat_send_started` | `duration_ms` measures local preparation through the first fetch dispatch. `value` is attachment count. |
 | `chat_first_token` | `duration_ms` measures elapsed time to the first nonblank text callback, including any retry. |
+| `chat_first_frame` | `duration_ms` measures the first frame callback with a visible, committed answer, including a reply that completed before its first streaming render. This is a paint estimate. |
 | `chat_completed` | `duration_ms` records stream completion. When present, `value` is seconds to the first visible streaming frame after React commits the row. It is absent when no intermediate frame was observed. |
 | `layout_shift` | `outcome=window_v1` identifies the maximum [layout shift session](https://web.dev/articles/cls) score in `value`. |
 | `navigation` | `duration_ms` records DOMContentLoaded. `interaction_max_s_v1` marks the slowest observed nonzero-interaction Event Timing duration in seconds in `value`. A restored page uses `restored_interaction_max_s_v1` and omits the old navigation duration. This maximum is not INP. |
