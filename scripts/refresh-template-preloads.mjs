@@ -5,9 +5,7 @@
 // usage: refresh-template-preloads.mjs <release-dir> <template-bundle-dir> [origin]
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { embeddedPreloads } from './embedded-preloads.mjs';
-
-const BLOCK = /<xf:head option="wfChatModulePreloads">[\s\S]*?<\/xf:head>/g;
+import { embeddedPreloads, validateManagedPreloads } from './embedded-preloads.mjs';
 
 const [release, bundle, origin = 'https://windowsforum.com'] = process.argv.slice(2);
 if (!release || !bundle) {
@@ -22,10 +20,8 @@ let refreshed = 0;
 let hints;
 for (const file of files) {
   const source = readFileSync(file, 'utf8');
-  const blocks = source.match(BLOCK) ?? [];
-  // A template may legitimately carry no hints; two blocks are a bad edit.
-  if (blocks.length === 0) continue;
-  if (blocks.length > 1) throw new Error(`${file} has ${blocks.length} preload blocks; expected one.`);
+  const prior = validateManagedPreloads(source, origin);
+  if (!prior) continue;
   hints ??= embeddedPreloads(release);
   if (hints.length === 0) {
     throw new Error('The release has no verifiable startup graph, so its preload hints cannot be refreshed.');
@@ -35,7 +31,7 @@ for (const file of files) {
     ...hints.map(href => `<link rel="modulepreload" crossorigin href="${origin}${href}" />`),
     '</xf:head>',
   ].join('\n');
-  if (block !== blocks[0]) writeFileSync(file, source.replace(BLOCK, () => block));
+  if (block !== prior) writeFileSync(file, source.replace(prior, () => block));
   refreshed += 1;
 }
 console.log(`Matched preload hints to this release in ${refreshed} of ${files.length} staged templates.`);
