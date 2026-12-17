@@ -1887,6 +1887,25 @@ describe('authenticated history, feedback, and sharing', () => {
     expect(local().messages[1].rawContent).toBe(text);
   });
 
+  it('does not claim a permanent issue in a different chat is still saving', async () => {
+    localStorage.setItem('chat_store:v5:42', JSON.stringify({
+      version: 5, tombstones: {}, pendingServerDeletions: {}, trimmed: {}, conversations: {
+        paused: { id: 'paused', title: 'Keep local', createdAt: 1000, updatedAt: 3000,
+          saveIssue: { updatedAt: 3000, code: 'messages_too_large' },
+          messages: [{ id: 'm_user', role: 'user', rawContent: 'Preserve me', timestamp: 2000 }] },
+      },
+    }));
+    localStorage.setItem('current_conversation_id:v5:42', 'paused');
+    renderThemed(<ChatWindow userAvatar="" userName="Member" userId="42" />);
+    await screen.findByRole('button', { name: 'Export local copy' });
+    fireEvent.click(screen.getAllByLabelText('New chat')[0]);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Export local copy' })).toBeNull());
+    fireEvent.click(await screen.findByLabelText('History status: Sync paused'));
+    expect(await screen.findByText(/another chat.*export/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry sync now' })).toBeNull();
+    expect(apiMocks.upsertSavedConversation).not.toHaveBeenCalled();
+  });
+
   it('retries a dirty cloud write before reporting sync recovery', async () => {
     window.localStorage.setItem('chat_store:v5:42', JSON.stringify({
       version: 5,

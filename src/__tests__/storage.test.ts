@@ -387,6 +387,18 @@ describe('tombstones', () => {
     expect(persisted?.pendingServerDeletions.conv_deleted).toBe(deletedAt);
   });
 
+  it('never applies another tab’s acknowledgement to different content at the same clock', () => {
+    const edited = conversation('c', 1000, { title: 'New title', cloudRevision: 2 });
+    const saved = conversation('c', 1000, { title: 'Previous', cloudRevision: 3, cloudSyncedLocalUpdatedAt: 1000 });
+    const merged = mergeStores(
+      { ...emptyStore(), conversations: { c: edited } },
+      { ...emptyStore(), conversations: { c: saved } },
+    ).conversations.c;
+    expect(merged.title).toBe('New title');
+    expect(merged.cloudRevision).toBe(3);
+    expect(merged.cloudSyncedLocalUpdatedAt).toBeUndefined();
+  });
+
   it('merges draft and transcript clocks independently across tabs', () => {
     const localConversation = conversation('conv_a', 1_000, {
       title: 'older transcript',
@@ -550,6 +562,18 @@ describe('quota pressure', () => {
     expect(saved.evictedIds).toEqual(['old']);
     expect(saved.store.conversations.old).toBeUndefined();
     expect(mergeStores(store, saved.store).conversations.old).toBeUndefined();
+  });
+
+  it('retains a local-only export across quota pressure even after starting a new chat', () => {
+    const keys = storageKeys('42');
+    const store = emptyStore();
+    store.conversations.blocked = conversation('blocked', 1, { saveIssue: { code: 'message_too_large', updatedAt: 1 } });
+    store.conversations.saved = conversation('saved', 2, { cloudRevision: 2, cloudSyncedLocalUpdatedAt: 2 });
+    store.conversations.current = conversation('current', 3);
+    storage.failWrites(keys.store, 1);
+    const result = saveStore('42', store, 'current');
+    expect(result.evictedIds).toEqual(['saved']);
+    expect(parseStore(storage.getItem(keys.store))?.conversations.blocked.saveIssue?.updatedAt).toBe(1);
   });
 
   it('evicts the oldest non-current conversations until the write fits', () => {

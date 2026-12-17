@@ -22,7 +22,7 @@ import type {
 } from '../types';
 import { ENV } from '../config/env';
 import { isTranscriptMessage } from './localMessages';
-import { isSaveIssue } from './historyLimits';
+import { isSaveIssue, sameTranscript, saveWarning } from './historyLimits';
 import { normalizeLineage, normalizeResponseDetails } from './supportContracts';
 
 const UNSCOPED_LEGACY_CONVERSATIONS_KEY = 'chat_conversations';
@@ -399,7 +399,8 @@ export const applyTombstones = (store: ChatStoreV5): ChatStoreV5 => {
 // Unsent work has no cloud copy. Protect it first, then pinned history.
 // Use the same order for cap and quota pressure.
 const retentionOrder = (a: Conversation, b: Conversation): number =>
-  Number(Boolean(b.draft)) - Number(Boolean(a.draft))
+  Number(Boolean(saveWarning(b))) - Number(Boolean(saveWarning(a)))
+  || Number(Boolean(b.draft)) - Number(Boolean(a.draft))
   || Number(Boolean(b.pinnedAt)) - Number(Boolean(a.pinnedAt))
   || b.updatedAt - a.updatedAt
   || a.id.localeCompare(b.id);
@@ -460,7 +461,9 @@ export const mergeStores = (local: ChatStoreV5, remote: ChatStoreV5): ChatStoreV
       clearPending: generation ? contentWinner.clearPending : existing.clearPending && conversation.clearPending,
       cloudUpdatedAt: cloudWinner.cloudUpdatedAt,
       cloudReadAt: Math.max(existing.cloudReadAt ?? 0, conversation.cloudReadAt ?? 0) || undefined,
-      cloudSyncedLocalUpdatedAt: cloudWinner.cloudSyncedLocalUpdatedAt,
+      cloudSyncedLocalUpdatedAt: cloudWinner.cloudSyncedLocalUpdatedAt === contentWinner.updatedAt
+        && contentWinner !== cloudWinner && !sameTranscript(contentWinner, cloudWinner)
+        ? undefined : cloudWinner.cloudSyncedLocalUpdatedAt,
       pinnedAt: metadataWinner.pinnedAt,
       archivedAt: metadataWinner.archivedAt,
       metadataRevision: metadataWinner.metadataRevision,
@@ -778,7 +781,7 @@ export const saveStore = (
         return { persisted: false, evictedIds, trimmedIds, store: prepared };
       }
       const evictable = Object.values(prepared.conversations)
-        .filter(conversation => conversation.id !== currentId)
+        .filter(conversation => conversation.id !== currentId && !saveWarning(conversation))
         .sort((a, b) => retentionOrder(b, a));
       if (!evictable.length) {
         return { persisted: false, evictedIds, trimmedIds, store: prepared };

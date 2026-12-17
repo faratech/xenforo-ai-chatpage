@@ -27,7 +27,7 @@ import { TurnInProgress } from './turnState';
 import { InputArea } from './InputArea';
 import { UsagePanel, type UsageResult } from './UsagePanel';
 import { isTranscriptMessage } from '../services/localMessages';
-import { historyLimit, isSaveIssue, sameTranscript, saveMatches, saveWarning } from '../services/historyLimits';
+import { historyLimit, isSaveIssue, sameTranscript, saveMatches, saveWarning, transcriptTitle } from '../services/historyLimits';
 import type { ConversationExportOutcome } from './ExportConversationDialog';
 import { generateConversationId, generateTurnId } from '../utils/ids';
 import {
@@ -1373,7 +1373,7 @@ const ChatSession = ({
       const changes = typeof update === 'function' ? update(existing) : update;
       return enforceCapWithLocalTrim({
         ...previous,
-        [conversationId]: { ...existing, ...changes, updatedAt: Date.now() },
+        [conversationId]: { ...existing, ...changes, updatedAt: Math.max(Date.now(), existing.updatedAt + 1) },
       }, conversationId);
     });
   }, [enforceCapWithLocalTrim]);
@@ -2262,14 +2262,14 @@ const ChatSession = ({
 
   const confirmRenameConversation = useCallback(() => {
     if (!renameConversationId) return;
-    const title = renameTitle.trim().slice(0, 80);
+    const title = transcriptTitle(renameTitle);
     if (!title) return;
     setConversations(previous => {
       const conversation = previous[renameConversationId];
       if (!conversation || conversation.title === title) return previous;
       const next = {
         ...previous,
-        [renameConversationId]: { ...conversation, title, updatedAt: Date.now() },
+        [renameConversationId]: { ...conversation, title, updatedAt: Math.max(Date.now(), conversation.updatedAt + 1) },
       };
       conversationsRef.current = next;
       return next;
@@ -3064,13 +3064,13 @@ const ChatSession = ({
         [conversationId]: {
           ...conversation,
           title: isFirstQuestion && !conversation.clearRevision
-            ? `${content.slice(0, 50)}${content.length > 50 ? '…' : ''}`
+            ? transcriptTitle(content, 50)
             : conversation.title,
           messages: [...baseMessages, userMessage],
           // Only a send consumes the composer; edit/regenerate/retry must
           // keep whatever draft is still sitting in the input box.
           ...(consumeDraft ? { draft: '', draftUpdatedAt: Date.now() } : {}),
-          updatedAt: Date.now(),
+          updatedAt: Math.max(Date.now(), conversation.updatedAt + 1),
         },
       }, conversationId);
     });
@@ -3513,7 +3513,7 @@ const ChatSession = ({
         if (index < 0) throw new Error('The fork point is no longer available.');
         const now = Date.now();
         fork = {
-          id: generateConversationId(), title: `Branch of ${source.title}`.slice(0, 80),
+          id: generateConversationId(), title: transcriptTitle(`Branch of ${source.title}`),
           messages: source.messages.slice(0, index + (request.kind === 'branch' ? 1 : 0)).map(message => ({
             ...message, attachments: undefined, details: undefined, responseId: undefined, turnId: undefined,
             annotations: message.annotations?.filter(annotation => annotation.type === 'url_citation'),
@@ -3599,7 +3599,7 @@ const ChatSession = ({
     const branched: Conversation = {
       ...source,
       id,
-      title: `Branch of ${source.title}`.slice(0, 80),
+      title: transcriptTitle(`Branch of ${source.title}`),
       messages: source.messages.map(message => {
         const copy = {
           ...message,
@@ -4433,11 +4433,12 @@ const ChatSession = ({
     capabilities,
   ]);
   const localOnlyReason = !isGuest && saveWarning(currentConversation);
+  const pausedElsewhere = !isGuest && !localOnlyReason && Object.values(conversations).some(saveWarning);
   const pendingCloudChanges = isGuest ? 0 : Object.values(conversations).filter(conversation => (
     cloudSyncable(conversation) && conversation.cloudSyncedLocalUpdatedAt !== conversation.updatedAt
   )).length;
   const visibleCloudStatus = isGuest ? 'device' : !isOnline ? 'offline'
-    : currentConversation.clearPending || localOnlyReason ? 'error'
+    : currentConversation.clearPending || localOnlyReason || pausedElsewhere ? 'error'
     : cloudStatus === 'synced' && pendingCloudChanges > 0 ? 'saving' : cloudStatus;
   const cloudStatusLabel = visibleCloudStatus === 'device' ? 'On this device'
     : visibleCloudStatus === 'loading' ? 'Loading history…'
@@ -4445,7 +4446,9 @@ const ChatSession = ({
         : visibleCloudStatus === 'synced' ? 'Synced'
           : visibleCloudStatus === 'offline' ? 'Offline · saved here'
             : 'Sync paused';
-  const cloudStatusTooltip = localOnlyReason || cloudError || (isGuest
+  const cloudStatusTooltip = localOnlyReason || cloudError || (pausedElsewhere
+    ? 'Another chat needs a local export. Open it from history to keep a copy.'
+    : isGuest
     ? 'Guest chats stay in this browser.'
     : visibleCloudStatus === 'synced' ? 'This chat is saved to your account.'
       : 'Changes remain available on this device.');
@@ -4616,7 +4619,7 @@ const ChatSession = ({
               formatSyncTime={formatSyncTime}
               pendingCloudChanges={pendingCloudChanges}
               storageUnavailable={storageUnavailable}
-              cloudErrorAction={localOnlyReason ? 'export' : cloudErrorAction}
+              cloudErrorAction={localOnlyReason || (pausedElsewhere && !cloudError) ? 'export' : cloudErrorAction}
               isOnline={isOnline}
               visibleCloudStatus={visibleCloudStatus}
               cloudSyncPaused={cloudSyncPaused}
