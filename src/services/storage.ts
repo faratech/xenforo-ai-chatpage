@@ -21,7 +21,7 @@ import type {
   StreamActivity,
 } from '../types';
 import { ENV } from '../config/env';
-import { isTranscriptMessage } from './localMessages';
+import { isTranscriptMessage, latestAnswer } from './localMessages';
 import { isSaveIssue, sameTranscript, saveWarning } from './historyLimits';
 import { normalizeLineage, normalizeResponseDetails } from './supportContracts';
 
@@ -226,6 +226,12 @@ const normalizeConversation = (id: string, value: unknown): Conversation | null 
     updatedAt: value.updatedAt,
   };
   if (typeof value.draft === 'string') conversation.draft = value.draft;
+  const answer = latestAnswer(conversation.messages);
+  const outcome = value.localOutcome;
+  if (answer?.role === 'ai' && isRecord(outcome) && outcome.messageId === answer.id
+    && (outcome.result === 'resolved' || outcome.result === 'unresolved')) {
+    conversation.localOutcome = { messageId: answer.id, result: outcome.result };
+  }
   if (isRecord(value.saveIssue) && isSaveIssue(value.saveIssue.code) && value.saveIssue.updatedAt === value.updatedAt) {
     conversation.saveIssue = { code: value.saveIssue.code, updatedAt: value.updatedAt };
   }
@@ -447,9 +453,13 @@ export const mergeStores = (local: ChatStoreV5, remote: ChatStoreV5): ChatStoreV
       : existing;
     const metadataWinner = selectMetadataWinner(existing, conversation);
     const otherContent = contentWinner === existing ? conversation : existing;
+    const answer = latestAnswer(contentWinner.messages);
+    const result = contentWinner.localOutcome ?? (!generation && latestAnswer(otherContent.messages)?.rawContent === answer?.rawContent
+      ? otherContent.localOutcome : undefined);
     const priorMessages = new Map((generation ? [] : otherContent.messages).map(message => [message.id, message]));
     conversations[id] = {
       ...contentWinner,
+      localOutcome: answer?.role === 'ai' && result?.messageId === answer.id ? result : undefined,
       lineage: contentWinner.lineage ?? otherContent.lineage,
       messages: contentWinner.messages.map(message => {
         const prior = priorMessages.get(message.id);

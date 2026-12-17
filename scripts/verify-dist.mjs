@@ -284,7 +284,7 @@ for (const file of jsFiles.filter(name => name.endsWith('.js'))) {
 // Allowed constructs:
 //   - style rules whose every comma-separated selector contains
 //     `#react-chat-container`
-//   - @media / @supports whose inner rules satisfy the same
+//   - @media / @supports / @container whose inner rules satisfy the same
 //   - @keyframes whose names match /^wf[A-Za-z0-9]/
 //   - a leading @charset statement
 // Everything else (bare `body`, `*`, `:root`, `.MuiX`, `@font-face`,
@@ -443,7 +443,7 @@ const validateCssNodes = (nodes, context) => {
     if (prelude.startsWith('@')) {
       const match = /^@(-[a-z]+-)?([a-z-]+)/i.exec(prelude);
       const name = match ? match[2].toLowerCase() : '';
-      if (name === 'media' || name === 'supports') {
+      if (name === 'media' || name === 'supports' || name === 'container') {
         validateCssNodes(parseCssBlock(node.body), `${context} inside "${prelude}"`);
         continue;
       }

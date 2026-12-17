@@ -164,6 +164,7 @@ export interface ChatActionsMenuProps {
   isOnline: boolean;
   attachmentBusy: boolean;
   canBranch: boolean;
+  hasTranscript: boolean;
   hasCloudRevision: boolean;
   onSupportPost: () => void;
   onRename: () => void;
@@ -186,6 +187,7 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
   isOnline,
   attachmentBusy,
   canBranch,
+  hasTranscript,
   hasCloudRevision,
   onSupportPost,
   onRename,
@@ -234,24 +236,28 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
       style={{ top: pos.top, left: pos.left, minWidth: 216 }}
       onKeyDown={handleMenuKeyDown}
     >
-      <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading} onClick={onRename}>
-        <Icon name="edit" />Rename
-      </button>
-      <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading || !canBranch} onClick={onBranch}>
-        <Icon name="branch" />Branch to new chat
-      </button>
-      {!isGuest && (
-        <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={!hasCloudRevision} onClick={onShareLinks}>
-          <Icon name="link" />Share links
-        </button>
+      {hasTranscript && (
+        <>
+          <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading} onClick={onRename}>
+            <Icon name="edit" />Rename
+          </button>
+          <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading || !canBranch} onClick={onBranch}>
+            <Icon name="branch" />Branch to new chat
+          </button>
+          {!isGuest && (
+            <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={!hasCloudRevision} onClick={onShareLinks}>
+              <Icon name="link" />Share links
+            </button>
+          )}
+          <div className="wf-menu-divider" role="separator" />
+          <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={onExport}>
+            <Icon name="download" />Export conversation
+          </button>
+          <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={onPrint}>
+            <Icon name="print" />Print
+          </button>
+        </>
       )}
-      <div className="wf-menu-divider" role="separator" />
-      <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={onExport}>
-        <Icon name="download" />Export conversation
-      </button>
-      <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={onPrint}>
-        <Icon name="print" />Print
-      </button>
       <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading} onClick={onSupportPost}>
         <Icon name="chat" />Write a support post
       </button>
@@ -267,13 +273,17 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
           <Icon name="user" />Account data
         </button>
       )}
-      <div className="wf-menu-divider" role="separator" />
-      <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading || !isOnline} onClick={onClear}>
-        <Icon name="erase" />Clear messages
-      </button>
-      <button type="button" role="menuitem" className="wf-msg-menu-item is-danger" disabled={isLoading} onClick={onDelete}>
-        <Icon name="trash" />Delete chat
-      </button>
+      {hasTranscript && (
+        <>
+          <div className="wf-menu-divider" role="separator" />
+          <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading || !isOnline} onClick={onClear}>
+            <Icon name="erase" />Clear messages
+          </button>
+          <button type="button" role="menuitem" className="wf-msg-menu-item is-danger" disabled={isLoading} onClick={onDelete}>
+            <Icon name="trash" />Delete chat
+          </button>
+        </>
+      )}
     </div>,
     container,
   );

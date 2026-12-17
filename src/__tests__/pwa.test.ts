@@ -115,6 +115,45 @@ describe('canonical PWA installation', () => {
     service.stop();
   });
 
+  it('ignores the first chat install even when a forum worker controls the page', () => {
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true, value: { controller: { scriptURL: '/service_worker.js' } },
+    });
+    const worker = Object.assign(new EventTarget(), { state: 'installing' });
+    const registration = Object.assign(new EventTarget(), {
+      active: null, waiting: null as EventTarget | null, installing: worker,
+    });
+    const service = new PWAUpdatePrompt();
+    const show = vi.fn();
+    service.subscribe(show);
+    service.watch(registration as unknown as ServiceWorkerRegistration);
+    registration.waiting = worker;
+    worker.state = 'installed';
+    worker.dispatchEvent(new Event('statechange'));
+    expect(show).not.toHaveBeenCalledWith(true);
+    expect(service.available).toBe(false);
+    expect(service.activate()).toBe(false);
+  });
+
+  it('retires a waiting notice after another tab activates the update', () => {
+    const worker = Object.assign(new EventTarget(), { state: 'installed', postMessage: vi.fn() });
+    const registration = Object.assign(new EventTarget(), {
+      active: {}, waiting: worker as EventTarget | null, installing: null,
+    });
+    const service = new PWAUpdatePrompt();
+    const show = vi.fn();
+    service.subscribe(show);
+    service.watch(registration as unknown as ServiceWorkerRegistration);
+    expect(service.available).toBe(true);
+    registration.active = worker;
+    registration.waiting = null;
+    worker.state = 'activating';
+    worker.dispatchEvent(new Event('statechange'));
+    expect(show).toHaveBeenLastCalledWith(false);
+    expect(service.available).toBe(false);
+    expect(worker.postMessage).not.toHaveBeenCalled();
+  });
+
   it('exposes a waiting update only through an explicit activation action', () => {
     const postMessage = vi.fn();
     const serviceWorkerListeners: Array<() => void> = [];
@@ -133,7 +172,8 @@ describe('canonical PWA installation', () => {
     const availability = vi.fn();
     service.subscribe(availability);
     service.watch({
-      waiting: { postMessage } as unknown as ServiceWorker,
+      active: {},
+      waiting: Object.assign(new EventTarget(), { postMessage, state: 'installed' }),
       installing: null,
       addEventListener: vi.fn(),
     } as unknown as ServiceWorkerRegistration);
@@ -168,7 +208,8 @@ describe('canonical PWA installation', () => {
     });
     const service = new PWAUpdatePrompt();
     service.watch({
-      waiting: { postMessage } as unknown as ServiceWorker,
+      active: {},
+      waiting: Object.assign(new EventTarget(), { postMessage, state: 'installed' }),
       installing: null,
       addEventListener: vi.fn(),
     } as unknown as ServiceWorkerRegistration);
@@ -196,6 +237,7 @@ describe('canonical PWA installation', () => {
       removeEventListener: vi.fn(),
     };
     const registration = {
+      active: {},
       waiting: null as typeof installing | null,
       installing,
       addEventListener: vi.fn(),

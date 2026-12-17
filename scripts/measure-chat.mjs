@@ -10,9 +10,12 @@ const { values: options } = parseArgs({ options: {
   runs: { type: 'string', default: '1' }, sizes: { type: 'string', default: '5,33,136' },
   conversations: { type: 'string' },
   'embed-preloads': { type: 'boolean' },
+  'matched-preloads': { type: 'boolean' },
   profile: { type: 'string', default: 'all' }, raw: { type: 'boolean' },
 } });
 const runs = Number(options.runs);
+assert(!options['matched-preloads'] || (options.baseline && !options['embed-preloads']),
+  'Use --matched-preloads with --baseline and without --embed-preloads.');
 const memory = options.profile === 'memory';
 const punctuation = options.profile === 'punctuation';
 const markdown = options.profile === 'markdown' || punctuation;
@@ -128,7 +131,7 @@ const builds = [];
 try {
   for (const build of ['baseline', 'dist']) {
     if (options[build]) builds.push({ build, ...await serve(options[build], {
-      compress: !options.raw, preload: build === 'dist' && options['embed-preloads'],
+      compress: !options.raw, preload: options['matched-preloads'] || (build === 'dist' && options['embed-preloads']),
     }) });
   }
   for (let run = 1; run <= runs; run++) {

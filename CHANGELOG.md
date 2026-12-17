@@ -12,6 +12,19 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## Unreleased — chat usability and outcome measurement
+
+- Keep draft text and selection across starters. Recognize Windows update
+  identifiers and error codes locally. Prepare an editable forum draft only
+  when requested. Keep its contents out of chat submissions and telemetry.
+- Check the active chat registration before prompting for an update. Keep
+  notices and transcript controls clear of the toolbar and message content.
+- Open matched messages in history, handle row resizing, and keep mobile
+  keyboard focus inside the open Sources panel.
+- Offer optional outcomes separately from answer ratings, show a device
+  label for the latest answer and compare first-visible and completion times
+  with explicit votes. Keep missing feedback unclassified.
+
 ## 2026-12-17 — pending release
 
 - Preserve unsent drafts during a clear. For members, clear the saved copy,

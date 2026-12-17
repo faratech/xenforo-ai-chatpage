@@ -73,6 +73,8 @@ export interface Conversation {
   draft?: string;
   /** Merge clock for drafts; does not reorder the conversation history. */
   draftUpdatedAt?: number;
+  /** Device-only result for the current final answer. Never part of the transcript. */
+  localOutcome?: { messageId: string; result: 'resolved' | 'unresolved' };
   /** Optimistic-lock metadata for authenticated cloud history. */
   cloudRevision?: number;
   clearRevision?: number;
@@ -263,6 +265,7 @@ export interface MessageProps {
   feedback?: 'up' | 'down';
   feedbackPending?: boolean;
   onFeedback?: (messageId: string, rating: 'up' | 'down', reason?: string) => Promise<void> | void;
+  onOutcome?: (messageId: string, outcome: 'resolved' | 'unresolved') => void;
 }
 
 export interface ConversationSidebarProps {
@@ -276,6 +279,9 @@ export interface ConversationSidebarProps {
   onSearchUsed?: (resultCount: number) => void;
   /** Reports that a filtered result was opened without conversation metadata. */
   onSearchResultOpened?: () => void;
+  /** Only message IDs leave the sidebar. Never persist the search string. */
+  onOpenMatches?: (conversationId: string, messageIds: string[]) => void;
+  onSearchChanged?: () => void;
   conversations: Conversation[];
   currentConversationId: string;
   onSelectConversation: (convId: string) => void;
@@ -316,6 +322,8 @@ export interface InputAreaProps {
   onStopListening: () => void;
   onToggleMute: () => void;
   placeholder?: string;
+  starterHint?: string;
+  onDismissStarter?: () => void;
   textFieldRef: React.RefObject<HTMLDivElement | null>;
   /** Optional member-only upload controls rendered inside the composer shell. */
   attachmentControls?: React.ReactNode;

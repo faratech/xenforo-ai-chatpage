@@ -288,7 +288,12 @@ const App: React.FC<AppProps> = ({
             <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={() => { if (mayReloadChat()) window.location.reload(); }}>
               Reload chat
             </button>
-          ) : <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={activateUpdate}>Reload update</button>}
+          ) : (
+            <>
+              <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={() => setUpdateAvailable(false)}>Later</button>
+              <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={activateUpdate}>Reload update</button>
+            </>
+          )}
         >
           {needsReload ? 'Some chat controls could not load. Finish your current action, then reload.' : 'A new chat version is ready.'}
         </BannerAlert>

@@ -27,7 +27,7 @@ import { PendingMessage } from './PendingMessage';
 import { TurnInProgress } from './turnState';
 import { InputArea } from './InputArea';
 import { UsagePanel, type UsageResult } from './UsagePanel';
-import { isTranscriptMessage } from '../services/localMessages';
+import { isTranscriptMessage, latestAnswer } from '../services/localMessages';
 import { historyLimit, isSaveIssue, sameTranscript, saveMatches, saveWarning, transcriptTitle } from '../services/historyLimits';
 import type { ConversationExportOutcome } from './ExportConversationDialog';
 import { generateConversationId, generateTurnId } from '../utils/ids';
@@ -80,6 +80,7 @@ function lazyComponent<P extends object>(load: () => Promise<React.ComponentType
 const ShareLinksDialog = lazyComponent(async () => (await import('./ShareLinksDialog')).ShareLinksDialog);
 const AccountDataDialog = lazyComponent(async () => (await import('./AccountDataDialog')).AccountDataDialog);
 const PreferencesDialog = lazyComponent(async () => (await import('./PreferencesDialog')).PreferencesDialog);
+const ForumPostDialog = lazyComponent(async () => (await import('./ForumPostDialog')).ForumPostDialog);
 const ExportConversationDialog = lazyComponent(async () => (await import('./ExportConversationDialog')).ExportConversationDialog);
 const ExportConversationCollectionDialog = lazyComponent(async () => (await import('./ExportConversationCollectionDialog')).ExportConversationCollectionDialog);
 // A failed optional import must leave the composer, drafts and active stream
@@ -143,25 +144,23 @@ const STARTER_ACTIONS = [
   {
     id: 'troubleshoot',
     title: 'Troubleshoot a problem',
-    prompt: 'Help me troubleshoot a Windows problem. Start by asking for the most useful missing details.',
+    hint: 'Include your Windows version, what changed and what you’ve tried.',
   },
   {
     id: 'analyze_file',
     title: 'Diagnose an error',
-    prompt: 'Help me diagnose a Windows error. I will paste the exact message or relevant log details next.',
+    hint: 'Include the exact error and where it appeared. Leave out personal details.',
   },
   {
     id: 'find_guidance',
     title: 'Find guidance',
-    prompt: 'Find relevant WindowsForum threads and current Microsoft guidance for this issue: ',
+    hint: 'Name the feature and the Windows version you need guidance for.',
   },
   {
     id: 'support_post',
     title: 'Write a support post',
-    prompt: 'Help me prepare a clear WindowsForum support post. Ask for the missing system details first.',
   },
 ] as const;
-const SUPPORT_POST_FROM_CHAT = 'Turn this chat into a clear WindowsForum support post. Include my system details, the exact error, what I tried and what happened. Ask for anything important that is missing.';
 
 /**
  * Read-aloud preference, scoped per account like every other stored key. It
@@ -289,6 +288,10 @@ const savedConversationToLocal = (
   updatedAt: saved.updated_at,
   ...(local?.draft !== undefined ? { draft: local.draft } : {}),
   ...(local?.draftUpdatedAt !== undefined ? { draftUpdatedAt: local.draftUpdatedAt } : {}),
+  ...(local?.localOutcome && (local.clearRevision ?? 0) === (saved.clear_revision ?? 0)
+    && local.localOutcome.messageId === latestAnswer(saved.messages)?.id
+    && latestAnswer(local.messages)?.rawContent === latestAnswer(saved.messages)?.rawContent
+    ? { localOutcome: local.localOutcome } : {}),
   cloudRevision: saved.revision,
   clearRevision: saved.clear_revision || undefined,
   clearPending: !!saved.clear_pending,
@@ -805,6 +808,8 @@ interface ComposerSectionProps {
   onStopListening: () => void;
   onToggleMute: () => void;
   placeholder: string;
+  starterHint?: string;
+  onDismissStarter: () => void;
   textFieldRef: React.RefObject<HTMLDivElement | null>;
   attachmentControls?: React.ReactNode;
 }
@@ -822,43 +827,41 @@ const ComposerSection = memo<ComposerSectionProps>(({
   return <InputArea {...rest} input={input} inputBytes={inputBytes} />;
 });
 
-type WindowProps = ChatWindowProps & { panels?: ChatPanels; messageModule?: MessageModule };
-
-const InteractiveChatWindow = (props: WindowProps) => {
-  // Restored scroll positions and permalinks need the real, measured rows.
-  // Don't snapshot the history until we can also listen for cross-tab edits.
-  const [restoring] = useState(() => {
-    if (props.messageModule) return false;
-    const keys = storageKeys(props.userId);
-    try {
-      if (!(keys.store in localStorage)) {
-        return [keys.legacyStoreV4, keys.legacyStoreV3, keys.legacyConversations].some(key => key in localStorage);
-      }
-      // A recent first visit can have stored just the built-in greeting and
-      // an unsent draft while Markdown is still downloading. It needs no rich
-      // row measurements. Keep real transcripts and permalink recovery gated.
-      if (safeMessageQuery()) return true;
-      const raw = localStorage.getItem(keys.store);
-      if (!raw || raw.length > 8192) return true;
-      const rows = Object.values(parseStore(raw)?.conversations ?? {});
-      const [only] = rows;
-      const greeting = only?.messages[0];
-      return rows.length !== 1 || only.messages.length !== 1 || !!only.lineage || !!only.cloudRevision
-        || greeting?.role !== 'ai' || !greeting.id.endsWith('_welcome')
-        || greeting.rawContent !== (props.userId.startsWith('guest_') ? GUEST_WELCOME : MEMBER_WELCOME);
-    } catch {
-      return true;
-    }
-  });
-  if (restoring && !props.messageModule) {
-    return <div role="status" className="wf-app-center">Loading chat history…</div>;
-  }
-  return <ChatSession {...props} />;
+type WindowProps = ChatWindowProps & {
+  panels?: ChatPanels;
+  messageModule?: MessageModule;
+  requestFormatting: () => void;
 };
+
+// Only inspect this verified identity. A real transcript needs measured
+// rows for scroll restoration. A saved greeting can open immediately.
+function needsHistoryRenderer(userId: string): boolean {
+  if (safeMessageQuery()) return true;
+  const keys = storageKeys(userId);
+  try {
+    if (!(keys.store in localStorage)) {
+      return [keys.legacyStoreV4, keys.legacyStoreV3, keys.legacyConversations].some(key => key in localStorage);
+    }
+    // A recent first visit can have stored just the built-in greeting and
+    // an unsent draft while Markdown is still downloading. It needs no rich
+    // row measurements. Keep real transcripts and permalink recovery gated.
+    const raw = localStorage.getItem(keys.store);
+    if (!raw || raw.length > 8192) return true;
+    const rows = Object.values(parseStore(raw)?.conversations ?? {});
+    const [only] = rows;
+    const greeting = only?.messages[0];
+    return rows.length !== 1 || only.messages.length !== 1 || !!only.lineage || !!only.cloudRevision
+      || greeting?.role !== 'ai' || !greeting.id.endsWith('_welcome')
+      || greeting.rawContent !== (userId.startsWith('guest_') ? GUEST_WELCOME : MEMBER_WELCOME);
+  } catch {
+    return true;
+  }
+}
 
 const ChatSession = ({
   panels,
   messageModule,
+  requestFormatting,
   userAvatar,
   userName,
   userId,
@@ -977,6 +980,10 @@ const ChatSession = ({
   const dialogs = useChatDialogs(needsDialogs);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [exportConversationOpen, setExportConversationOpen] = useState(false);
+  const [forumDraft, setForumDraft] = useState<{ id: string; revision?: number; draft: string }>();
+  const [starter, setStarter] = useState<{ conversationId: string; hint: string }>();
+  const starterHint = starter?.conversationId === currentConversationId ? starter.hint : undefined;
+  const dismissStarter = useCallback(() => setStarter(undefined), []);
   const [exportCollectionIds, setExportCollectionIds] = useState<readonly string[]>([]);
   const [feedbackByMessage, setFeedbackByMessage] = useState<Record<string, FeedbackRating>>({});
   const [feedbackPending, setFeedbackPending] = useState<Record<string, boolean>>({});
@@ -985,6 +992,11 @@ const ChatSession = ({
   const [usageRefresh, setUsageRefresh] = useState(0);
   const showUsageMeter = useMediaMinWidth(600) && !isGuest;
   const [autoFollow, setAutoFollow] = useState(true);
+  const [unseenContent, setUnseenContent] = useState(false);
+  const [searchTarget, setSearchTarget] = useState<{
+    conversationId: string; ids: string[]; index: number;
+  }>();
+  const clearSearchTarget = useCallback(() => setSearchTarget(undefined), []);
   const [reduceMotion, setReduceMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [announcement, setAnnouncement] = useState('');
   const isStandalone = window.top === window.self;
@@ -1036,7 +1048,10 @@ const ChatSession = ({
    */
   const storageLoadUnavailableRef = useRef(initialChatState.unavailable);
   const activeTurnRef = useRef<ActiveTurn | null>(null);
-  const lastAnswerFrame = useRef<(FrameClock & { conversation: string; message: string }) | null>(null);
+  const lastAnswerFrame = useRef<(FrameClock & {
+    conversation: string; message: string; completedMs: number; voted?: boolean; visibleAtEnd: boolean;
+  }) | null>(null);
+  const [outcomeFor, setOutcomeFor] = useState<string>();
   const pendingCaptchaRef = useRef<PendingCaptchaTurn | null>(null);
   const draftRevisionRef = useRef(0);
   const turnstileWidgetRef = useRef<string | null>(null);
@@ -1152,7 +1167,7 @@ const ChatSession = ({
 
   useLayoutEffect(() => {
     const pending = lastAnswerFrame.current;
-    if (pending?.conversation !== currentConversationId || pending.firstFrameMs !== undefined) return;
+    if (!pending?.visibleAtEnd || pending.conversation !== currentConversationId || pending.firstFrameMs !== undefined) return;
     return measureCommittedAnswer(pending, pending.message);
   }, [currentConversation.messages, currentConversationId]);
 
@@ -1427,6 +1442,7 @@ const ChatSession = ({
   }, []);
 
   const setCurrentDraft = useCallback((value: string) => {
+    if (value && !messageModule) requestFormatting();
     cloudInitialSelectionResolvedRef.current = true;
     draftRevisionRef.current++;
     inputRef.current = value;
@@ -1445,7 +1461,7 @@ const ChatSession = ({
       persistTimerRef.current = null;
       flushPendingDraftsToState();
     }, PERSIST_DEBOUNCE_MS);
-  }, [flushPendingDraftsToState, setInput]);
+  }, [flushPendingDraftsToState, messageModule, requestFormatting, setInput]);
 
   const setComposerAttachmentsForConversation = useCallback((
     conversationId: string,
@@ -1947,6 +1963,7 @@ const ChatSession = ({
 
   const handleSelectConversation = useCallback((conversationId: string, updateUrl = true, incoming?: Conversation) => {
     cloudInitialSelectionResolvedRef.current = true;
+    setSearchTarget(undefined);
     if (conversationId === currentConversationIdRef.current) {
       setDrawerOpen(false);
       if (updateUrl) writeConversationUrl(conversationId, 'replace');
@@ -1980,6 +1997,21 @@ const ChatSession = ({
       value: selected?.messages.length,
     });
   }, [abortActiveTurn, cancelPendingCaptcha, flushPendingDraftsToState, setInput, stopListening]);
+
+  const openSearchMatches = useCallback((conversationId: string, ids: string[], index = 0) => {
+    const messageId = ids[index];
+    const chat = conversationsRef.current[conversationId];
+    if (!chat?.messages.some(message => message.id === messageId)) {
+      setSearchTarget(undefined);
+      setAnnouncement('That search result is no longer available.');
+      return;
+    }
+    pendingMessageTargetRef.current = messageId;
+    handleSelectConversation(conversationId);
+    setHydratedConversationId(conversationId);
+    setSearchTarget({ conversationId, ids, index });
+    setAnnouncement(`Matching message ${index + 1} of ${ids.length}`);
+  }, [handleSelectConversation]);
 
   /** Open only an approach that is still in the current, identity-scoped history. */
   const openRelatedApproach = useCallback((conversationId: string, messageId?: string) => {
@@ -2980,7 +3012,8 @@ const ChatSession = ({
       const draftAt = consume ? Math.max(Date.now(), (latest.draftUpdatedAt ?? 0) + 1) : latest.draftUpdatedAt;
       delete pendingDraftsRef.current[conversationId];
       const cleared = account ? savedConversationToLocal(account, latest) : {
-        ...latest, messages: [createWelcomeMessage(welcomeMessage)], updatedAt: Date.now(), needsServerResync: false,
+        ...latest, messages: [createWelcomeMessage(welcomeMessage)], localOutcome: undefined,
+        updatedAt: Date.now(), needsServerResync: false,
       };
       setConversations(previous => {
         const current = previous[conversationId];
@@ -3080,6 +3113,7 @@ const ChatSession = ({
     stopAudioIfLoaded();
     setErrorMessage('');
     setShowExamples(false);
+    setStarter(undefined);
     setAutoFollow(true);
 
     if (params.kind === 'send' && content.toLowerCase() === '/clear') {
@@ -3114,6 +3148,7 @@ const ChatSession = ({
             ? transcriptTitle(content, 50)
             : conversation.title,
           messages: [...baseMessages, userMessage],
+          localOutcome: undefined,
           // Only a send consumes the composer; edit/regenerate/retry must
           // keep whatever draft is still sitting in the input box.
           ...(consumeDraft ? { draft: '', draftUpdatedAt: Date.now() } : {}),
@@ -3280,9 +3315,13 @@ const ChatSession = ({
         });
       }
       const answerId = messageId('_ai');
-      lastAnswerFrame.current = turn.firstFrameMs === undefined && document.visibilityState === 'visible'
-        ? { conversation: conversationId, message: answerId, turnId: turn.turnId, startedAt: turn.startedAt }
-        : null;
+      const completedMs = performance.now() - turn.startedAt;
+      lastAnswerFrame.current = {
+        conversation: conversationId, message: answerId, turnId: turn.turnId,
+        startedAt: turn.startedAt, firstFrameMs: turn.firstFrameMs, completedMs,
+        visibleAtEnd: document.visibilityState === 'visible',
+      };
+      setOutcomeFor(answerId);
       const steps = activeTurnRef.current?.activities ?? [];
       updateConversationById(conversationId, conversation => ({
         messages: [...conversation.messages, {
@@ -3309,7 +3348,7 @@ const ChatSession = ({
         : null);
       reportChatLifecycle('chat_completed', {
         eventId: turn.turnId,
-        durationMs: performance.now() - turn.startedAt,
+        durationMs: completedMs,
         // Reuse the existing bounded metric column (seconds). A turn that
         // finishes before a streaming frame has no such measurement.
         value: turn.firstFrameMs === undefined ? undefined : turn.firstFrameMs / 1000,
@@ -3938,6 +3977,28 @@ const ChatSession = ({
     }
   }, []);
 
+  const recordOutcome = useCallback((id: string, outcome: 'resolved' | 'unresolved') => {
+    const clock = lastAnswerFrame.current;
+    if (!clock || clock.voted || clock.message !== id || clock.conversation !== currentConversationIdRef.current) return;
+    clock.voted = true;
+    setOutcomeFor(undefined);
+    // Keep the label local without advancing the transcript or sync clocks.
+    setConversations(previous => {
+      const chat = previous[clock.conversation];
+      if (!chat || latestAnswer(chat.messages)?.id !== id) return previous;
+      return { ...previous, [chat.id]: { ...chat, localOutcome: { messageId: id, result: outcome } } };
+    });
+    // A separate deduplication key lets the same reply be helpful and still
+    // unresolved. Only this session knows the originating build and timing.
+    reportClientEvent('message_feedback', {
+      eventId: `resolution.${clock.turnId}`,
+      outcome,
+      durationMs: clock.completedMs,
+      value: clock.firstFrameMs === undefined ? undefined : clock.firstFrameMs / 1000,
+    });
+    setAnnouncement('Thank you for reporting the outcome.');
+  }, []);
+
   const handleMenuUsage = useCallback(() => {
     setChatMenuAnchor(null);
     void handleUsageCommand(currentConversationIdRef.current, { clearComposer: false });
@@ -4022,7 +4083,10 @@ const ChatSession = ({
 
   /** Following the tail is purely a question of how near the end we are. */
   const syncAutoFollow = useCallback((element: HTMLElement) => {
-    setAutoFollow(element.scrollHeight - element.scrollTop - element.clientHeight < TAIL_FOLLOW_SLACK_PX);
+    const remaining = element.scrollHeight - element.scrollTop - element.clientHeight
+      - (tailSpacerRef.current?.offsetHeight ?? 0);
+    setAutoFollow(remaining < TAIL_FOLLOW_SLACK_PX);
+    if (typeof IntersectionObserver === 'undefined') setUnseenContent(remaining > 1);
   }, []);
 
   const handleScroll = useCallback(() => {
@@ -4113,11 +4177,13 @@ const ChatSession = ({
     if (next !== current) spacer.style.height = `${next}px`;
   }, []);
 
+  const focusAnchor = useRef<{ align: () => void; cancel: () => void } | null>(null);
   const scheduleTailSpacerMeasure = useCallback(() => {
     if (spacerFrameRef.current !== null) return;
     spacerFrameRef.current = requestAnimationFrame(() => {
       spacerFrameRef.current = null;
       measureTailSpacer();
+      focusAnchor.current?.align();
     });
   }, [measureTailSpacer]);
 
@@ -4140,6 +4206,55 @@ const ChatSession = ({
     };
   }, [scheduleTailSpacerMeasure]);
 
+  // Follow preference and visibility are separate. The bottom of the actual
+  // transcript can still be in view while a new answer is anchored. Observe
+  // the start of the spacer so its reserved height never counts as content.
+  useEffect(() => {
+    const pane = messagesContainerRef.current;
+    const end = tailSpacerRef.current;
+    if (!pane || !end || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry) setUnseenContent(!entry.isIntersecting);
+    }, { root: pane, rootMargin: '0px 0px 1px' });
+    observer.observe(end);
+    return () => observer.disconnect();
+  }, []);
+
+  const focusTranscriptTarget = useCallback((pane: HTMLElement) => {
+    const id = pendingMessageTargetRef.current;
+    const target = id && document.getElementById(`wf-message-${id}`);
+    if (!target || !pane.contains(target)) return false;
+    pendingMessageTargetRef.current = null;
+    focusAnchor.current?.cancel();
+    // Rows above a deep match can shrink from their intrinsic placeholders
+    // after the first paint. Reuse the existing resize observer only while
+    // this target has focus. Never pull the reader back after manual input.
+    const controller = new AbortController();
+    const align = () => {
+      if (!pane.contains(target)) return;
+      const delta = target.getBoundingClientRect().top - pane.getBoundingClientRect().top - 16;
+      if (Math.abs(delta) > 1) pane.scrollTop = Math.max(0, pane.scrollTop + delta);
+    };
+    const cancel = () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      target.classList.remove('wf-message-permalink-target');
+      focusAnchor.current = null;
+    };
+    const timer = window.setTimeout(cancel, 2200);
+    focusAnchor.current = { align, cancel };
+    for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+      pane.addEventListener(type, cancel, { signal: controller.signal, passive: true });
+    }
+    target.addEventListener('blur', cancel, { signal: controller.signal });
+    target.classList.add('wf-message-permalink-target');
+    target.focus({ preventScroll: true });
+    align();
+    skipNextAutoFollowRef.current = true;
+    setAutoFollow(false);
+    return true;
+  }, []);
+
   /**
    * One scroll per turn: the question the user just asked moves to the top of
    * the pane and the answer is written into the stationary space below it.
@@ -4155,6 +4270,7 @@ const ChatSession = ({
     if (!pane) return;
 
     if (anchoredConversationRef.current !== currentConversationId) {
+      focusAnchor.current?.cancel();
       anchoredConversationRef.current = currentConversationId;
       lastAnchoredMessageIdRef.current = lastUserMessageId ?? null;
       // A resize after restoring a finished transcript must not reserve
@@ -4163,25 +4279,7 @@ const ChatSession = ({
       if (tailSpacerRef.current) tailSpacerRef.current.style.height = '0px';
       const focusApproach = pendingApproachFocusRef.current === currentConversationId;
       pendingApproachFocusRef.current = null;
-      const targetMessageId = pendingMessageTargetRef.current;
-      const target = targetMessageId
-        ? document.getElementById(`wf-message-${targetMessageId}`)
-        : null;
-      if (target) {
-        pendingMessageTargetRef.current = null;
-        const top = pane.scrollTop + (target.getBoundingClientRect().top - pane.getBoundingClientRect().top) - 16;
-        pane.scrollTop = Math.max(0, top);
-        target.classList.add('wf-message-permalink-target');
-        target.focus({ preventScroll: true });
-        const highlightTimer = window.setTimeout(() => {
-          cosmeticTimersRef.current.delete(highlightTimer);
-          target.classList.remove('wf-message-permalink-target');
-        }, 2200);
-        cosmeticTimersRef.current.add(highlightTimer);
-        skipNextAutoFollowRef.current = true;
-        setAutoFollow(false);
-        return;
-      }
+      if (focusTranscriptTarget(pane)) return;
       const restored = scrollPositionsRef.current[currentConversationId];
       if (restored !== undefined) {
         pane.scrollTop = restored;
@@ -4202,25 +4300,7 @@ const ChatSession = ({
       return;
     }
 
-    const pendingMessageId = pendingMessageTargetRef.current;
-    if (pendingMessageId) {
-      const target = document.getElementById(`wf-message-${pendingMessageId}`);
-      if (target) {
-        pendingMessageTargetRef.current = null;
-        const top = pane.scrollTop + (target.getBoundingClientRect().top - pane.getBoundingClientRect().top) - 16;
-        pane.scrollTop = Math.max(0, top);
-        target.classList.add('wf-message-permalink-target');
-        target.focus({ preventScroll: true });
-        const pendingHighlightTimer = window.setTimeout(() => {
-          cosmeticTimersRef.current.delete(pendingHighlightTimer);
-          target.classList.remove('wf-message-permalink-target');
-        }, 2200);
-        cosmeticTimersRef.current.add(pendingHighlightTimer);
-        skipNextAutoFollowRef.current = true;
-        setAutoFollow(false);
-        return;
-      }
-    }
+    if (focusTranscriptTarget(pane)) return;
 
     if (!lastUserMessageId || showCaptcha) return;
     if (lastAnchoredMessageIdRef.current === lastUserMessageId) return;
@@ -4249,9 +4329,11 @@ const ChatSession = ({
     armProgrammaticScrollGuard,
     currentConversationId,
     currentConversation.messages.length,
+    focusTranscriptTarget,
     lastUserMessageId,
     measureTailSpacer,
     reduceMotion,
+    searchTarget,
     showCaptcha,
   ]);
 
@@ -4312,6 +4394,7 @@ const ChatSession = ({
     if (programmaticScrollTimerRef.current !== null) {
       window.clearTimeout(programmaticScrollTimerRef.current);
     }
+    focusAnchor.current?.cancel();
     for (const timerId of cosmeticTimersRef.current) window.clearTimeout(timerId);
     cosmeticTimersRef.current.clear();
     persistScrollPositions();
@@ -4516,14 +4599,32 @@ const ChatSession = ({
   }, [currentConversation.messages]);
 
   const colorMode = useColorMode();
+  const matches = searchTarget?.conversationId === currentConversationId
+    && currentConversation.messages.some(m => m.id === searchTarget.ids[searchTarget.index])
+    ? searchTarget : undefined;
   // A fresh chat holds only its greeting: show the start screen, not a transcript.
   const isNewChat = currentConversation.messages.length === 1
     && currentConversation.messages[0].role === 'ai'
+    && currentConversation.messages[0].id.endsWith('_welcome')
     && !isLoading && !currentConversation.lineage;
+  useEffect(() => {
+    // Synced history and browser navigation can introduce messages without
+    // the user ever typing in this tab.
+    if (!isNewChat && !messageModule) requestFormatting();
+  }, [isNewChat, messageModule, requestFormatting]);
   const openPreferences = useCallback(() => setPreferencesOpen(true), []);
-  const startDraft = (prompt: string) => {
-    setCurrentDraft(prompt);
-    requestAnimationFrame(() => textFieldRef.current?.querySelector('textarea')?.focus());
+  const openForumDraft = () => {
+    setChatMenuAnchor(null);
+    setForumDraft({ id: currentConversationId, revision: currentConversation.clearRevision, draft: inputRef.current });
+  };
+  // Discard a private preview as soon as its source chat changes or is cleared.
+  if (forumDraft && (forumDraft.id !== currentConversationId || forumDraft.revision !== currentConversation.clearRevision)) {
+    setForumDraft(undefined);
+  }
+  const moveToMatch = (direction: number) => {
+    if (!matches) return;
+    openSearchMatches(matches.conversationId, matches.ids,
+      (matches.index + direction + matches.ids.length) % matches.ids.length);
   };
 
   const ShellTag = isStandalone ? 'main' : 'div';
@@ -4561,6 +4662,8 @@ const ChatSession = ({
           onBulkExport={requestBulkExport}
           onSearchUsed={handleHistorySearchUsed}
           onSearchResultOpened={handleHistoryResultOpened}
+          onOpenMatches={openSearchMatches}
+          onSearchChanged={clearSearchTarget}
           accountName={isGuest ? undefined : userName}
           onOpenPreferences={openPreferences}
           desktopCollapsed={desktopRailCollapsed}
@@ -4684,10 +4787,8 @@ const ChatSession = ({
               attachmentBusy={attachmentBusy}
               canBranch={!(capabilities.features.branches && !lastUserMessageId)}
               hasCloudRevision={Boolean(currentConversation.cloudRevision)}
-              onSupportPost={() => {
-                setChatMenuAnchor(null);
-                startDraft(isNewChat ? STARTER_ACTIONS[3].prompt : SUPPORT_POST_FROM_CHAT);
-              }}
+              hasTranscript={!isNewChat}
+              onSupportPost={openForumDraft}
               onRename={() => {
                 setChatMenuAnchor(null);
                 requestRenameConversation(currentConversationIdRef.current);
@@ -4722,7 +4823,7 @@ const ChatSession = ({
           className="chat-messages-container"
           aria-label="Chat messages"
           role="region"
-          tabIndex={0}
+          tabIndex={isNewChat ? -1 : 0}
           onScroll={handleScroll}
         >
           <div ref={transcriptContentRef}>
@@ -4742,7 +4843,7 @@ const ChatSession = ({
                 )}
               </div>
             )}
-            <div role="log" aria-live="off">
+            <div role="log" aria-live="off" inert={isNewChat} aria-hidden={isNewChat || undefined}>
                 <TurnInProgress value={isLoading}>
                   {visibleMessages.map((message, offset) => {
                     const index = visibleStartIndex + offset;
@@ -4781,6 +4882,7 @@ const ChatSession = ({
                           feedback={feedbackByMessage[message.id]}
                           feedbackPending={Boolean(feedbackPending[message.id])}
                           onFeedback={handleSubmitFeedback}
+                          onOutcome={isLast && message.id === outcomeFor && !isLoading ? recordOutcome : undefined}
                           onCopyPermalink={handleCopyMessagePermalink}
                         />
                         {relatedApproaches.length > 0 && (
@@ -4830,20 +4932,45 @@ const ChatSession = ({
             {isNewChat && (
               <div className="wf-greeting">
                 <p>What’s going on with your PC?</p>
-                {isGuest && <span>For the best results, <a href="/register">register</a> or <a href="/login">log in</a>.</span>}
+                {isGuest && (
+                  <span>
+                    {storageUnavailable ? 'Browser history unavailable.' : 'Guest history stays on this device.'}
+                    {' '}<a href="/register">Register</a> or <a href="/login">log in</a>.
+                  </span>
+                )}
               </div>
             )}
           </div>
 
           {/* Height is set imperatively by measureTailSpacer. */}
           <div ref={tailSpacerRef} aria-hidden data-wf-tail-spacer style={{ flexShrink: 0 }} />
-
-          {!autoFollow && (
-            <button type="button" className="wf-btn wf-btn-contained wf-btn-sm jump-to-latest" onClick={scrollToLatest}>
-              Jump to latest
-            </button>
-          )}
         </div>
+
+        {(matches || (!autoFollow && unseenContent)) && (
+          <div className="wf-transcript-tools" role="group" aria-label="Transcript navigation">
+            {matches && (
+              <>
+                <span>{matches.index + 1} / {matches.ids.length}</span>
+                {matches.ids.length > 1 && <>
+                  <button type="button" className="wf-btn wf-btn-sm" aria-label="Previous matching message"
+                    onClick={() => moveToMatch(-1)}>Previous</button>
+                  <button type="button" className="wf-btn wf-btn-sm" aria-label="Next matching message"
+                    onClick={() => moveToMatch(1)}>Next</button>
+                </>}
+                <button type="button" className="wf-icon-btn" aria-label="Close search matches"
+                  onClick={() => {
+                    clearSearchTarget();
+                    messagesContainerRef.current?.focus({ preventScroll: true });
+                  }}><Icon name="close" size={16} /></button>
+              </>
+            )}
+            {!autoFollow && unseenContent && (
+              <button type="button" className="wf-btn wf-btn-contained wf-btn-sm jump-to-latest" onClick={scrollToLatest}>
+                Jump to latest
+              </button>
+            )}
+          </div>
+        )}
 
         {isNewChat && showExamples && (
           <div className="wf-starters" role="group" aria-label="Suggestions">
@@ -4851,8 +4978,15 @@ const ChatSession = ({
               <button
                 key={starter.id}
                 type="button"
+                aria-pressed={starter.id === 'support_post' ? undefined : starterHint === starter.hint}
+                aria-haspopup={starter.id === 'support_post' ? 'dialog' : undefined}
                 onClick={() => {
-                  startDraft(starter.prompt);
+                  if (starter.id === 'support_post') {
+                    openForumDraft();
+                  } else {
+                    setStarter(starterHint === starter.hint ? undefined : { conversationId: currentConversationId, hint: starter.hint });
+                    textFieldRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
+                  }
                   reportClientEvent('starter_selected', { outcome: starter.id });
                 }}
               >
@@ -4935,6 +5069,8 @@ const ChatSession = ({
           onStartListening={handleStartListening}
           onStopListening={stopListening}
           placeholder={isNewChat ? 'Describe the problem or paste an error' : 'Reply'}
+          starterHint={isNewChat && showExamples ? starterHint : undefined}
+          onDismissStarter={dismissStarter}
           textFieldRef={textFieldRef}
           attachmentControls={attachmentControls}
         />
@@ -5129,6 +5265,18 @@ const ChatSession = ({
         </React.Suspense>
       )}
 
+      {forumDraft?.id === currentConversationId && forumDraft.revision === currentConversation.clearRevision && (
+        <React.Suspense fallback={<div className="wf-sr-only" role="status">Preparing draft…</div>}>
+          <ForumPostDialog
+            conversation={currentConversation}
+            draft={forumDraft.draft}
+            onClose={() => {
+              setForumDraft(undefined);
+              textFieldRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
+            }}
+          />
+        </React.Suspense>
+      )}
       {exportConversationOpen && (
         <React.Suspense fallback={null}>
           <ExportConversationDialog
@@ -5157,11 +5305,16 @@ const ChatSession = ({
 
 export const ChatWindow: React.FC<ChatWindowProps> = (props) => {
   const panels = useChatPanels();
-  const messageModule = useMessageModule();
-  useEffect(() => {
-    if (panels && messageModule) registerAfterStartupImports();
-  }, [panels, messageModule]);
   const [shareToken, setShareToken] = useState(safeShareToken);
+  const [restoring] = useState(() => !!shareToken || needsHistoryRenderer(props.userId));
+  const [formatRequested, setFormatRequested] = useState(!import.meta.env.PROD);
+  const requestFormatting = useCallback(() => setFormatRequested(true), []);
+  const immediate = restoring || Boolean(shareToken);
+  const needsFormatting = formatRequested || immediate;
+  const messageModule = useMessageModule(needsFormatting, immediate);
+  useEffect(() => {
+    if (panels && (!needsFormatting || messageModule)) registerAfterStartupImports();
+  }, [panels, needsFormatting, messageModule]);
   useEffect(() => {
     const handleNavigation = () => {
       const token = safeShareToken();
@@ -5175,9 +5328,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = (props) => {
       window.removeEventListener('hashchange', handleNavigation);
     };
   }, []);
+  if (restoring && !shareToken && !messageModule) {
+    return <div role="status" className="wf-app-center">Loading chat history…</div>;
+  }
   return shareToken ? (
     <React.Suspense fallback={<div role="status" className="wf-app-center">Loading shared chat…</div>}>
       <SharedChatView key={shareToken} token={shareToken} messageView={messageModule?.Message} retainShareTokenInHistory={retainShareTokenInHistory} />
     </React.Suspense>
-  ) : <InteractiveChatWindow {...props} panels={panels} messageModule={messageModule} />;
+  ) : <ChatSession {...props} panels={panels} messageModule={messageModule} requestFormatting={requestFormatting} />;
 };

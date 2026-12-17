@@ -3,7 +3,17 @@
 A React 19 and TypeScript chat interface for XenForo-based sites. It provides
 a streaming AI chat page that runs standalone at `/chatpage/` and embedded in a
 XenForo page, with conversation history, attachments, sharing, feedback,
-text-to-speech, and optional guided Windows troubleshooting.
+text-to-speech and an editable local forum-post preview.
+
+Starters leave the composer intact. Windows error codes and KB numbers can
+trigger optional hints in the browser. Use **Write a support post** to review
+and edit a separate copy of short user messages before copying it. Check
+the text for private details. The preview never publishes to a forum.
+
+Search results can open the matching message. Use **Previous** and **Next**
+for other matching messages. The latest completed reply also has optional
+outcome feedback under **Message actions**. Its history label belongs to the
+current browser and chat identity. See [outcomes and timing](docs/chat-performance.md#problem-outcomes).
 
 This repository contains the frontend only. It does not contain a XenForo
 add-on, XenForo templates, or the production `chat.php` / `tts.php` backends.
@@ -318,7 +328,8 @@ All commands are the `scripts` in `package.json`; there are no others.
 | `npm run test:browser` | Browser smoke and chat regressions | Chromium tests with synthetic API/SSE responses, including multi-tab drafts, delayed verification and restored history. |
 | `npm run test:browsers` | Chat regressions across three engines | Run the same recovery cases in Chromium, Firefox and WebKit. Install the matching Playwright browser binaries first. |
 | `npm run measure:chat` | `node scripts/measure-chat.mjs` | [Compare local production builds](docs/chat-performance.md) with synthetic startup, first-action, memory, typing and streaming workloads. |
-| `npm run test:public` | Node's test runner | Offline evaluation and embedded startup tests for a public checkout. |
+| `npm run report:outcomes` | `node scripts/report-chat-outcomes.mjs` | [Aggregate optional outcomes and speed](docs/chat-performance.md#problem-outcomes) for one release using a read-only event projection. |
+| `npm run test:public` | Node's test runner | Offline evaluation, outcome reporting and embedded startup tests for a public checkout. |
 | `npm run test:retrieval` | `node scripts/evaluate-chat-retrieval.mjs` | [Validate the 40-case corpus or compare reviewed retrieval trials](docs/chat-retrieval.md). |
 | `npm run test:ops` | `node --test scripts/__tests__/*.node.mjs` | Node tests for the ops/eval scripts. |
 | `npm run test:release` | `bash scripts/run-release-tests.sh` | Failure-injection harness for the (private) `deploy.sh`. |

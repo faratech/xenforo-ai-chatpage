@@ -13,6 +13,24 @@ import {
   storageKeys,
 } from '../services/storage';
 
+it('keeps only the latest device outcome for the same answer and clear generation', () => {
+  const answer = { role: 'ai' as const, rawContent: 'Reply', id: 'answer', timestamp: 2, status: 'complete' as const };
+  const localOutcome = { messageId: answer.id, result: 'resolved' as const };
+  const source = { ...emptyStore(), conversations: { c: conversation('c', 1000, { messages: [answer], localOutcome }) } };
+  const saved = parseStore(serializeStore(source))!;
+  expect(saved.conversations.c.localOutcome).toEqual(localOutcome);
+  const stale = { ...emptyStore(), conversations: { c: conversation('c', 1000, { messages: [answer] }) } };
+  expect(mergeStores(stale, saved).conversations.c.localOutcome).toEqual(localOutcome);
+  const newer = conversation('c', 2000, { messages: [{ ...answer, id: 'next' }] });
+  const changed = { ...emptyStore(), conversations: { c: newer } };
+  expect(mergeStores(changed, saved).conversations.c.localOutcome).toBeUndefined();
+  expect(parseStore(serializeStore({ ...emptyStore(), conversations: { c: { ...newer, localOutcome } } }))!
+    .conversations.c.localOutcome).toBeUndefined();
+  const cleared = { ...emptyStore(), conversations: { c: { ...newer, messages: [], clearRevision: 8, cloudRevision: 8 } } };
+  expect(mergeStores(saved, cleared).conversations.c.localOutcome).toBeUndefined();
+  expect(mergeStores(cleared, saved).conversations.c.localOutcome).toBeUndefined();
+});
+
 it('never resurrects a pre-clear transcript on cross-tab merge, even with clock skew', () => {
   const stale = { ...emptyStore(), conversations: { c: conversation('c', 99000, {
     cloudRevision: 2, draft: 'Stays local', draftUpdatedAt: 10000,

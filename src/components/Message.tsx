@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
-import { use, useState, useCallback, useEffect, useId, useMemo, useRef, memo, lazy, Suspense } from 'react';
+import { use, useState, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, memo, lazy, Suspense } from 'react';
+import { useCompactLayout } from './StartupPrimitives';
 import { Tooltip } from './Tooltip';
 import { AssistantCard, TypingIndicator, UserCard } from './MessageCards';
 import { TurnInProgress } from './turnState';
@@ -95,8 +96,6 @@ type MessageComponentProps = MessageProps & {
 };
 
 const MAX_EDIT_BYTES = 4096;
-/** Three touch-sized rows plus padding: the tallest this menu gets. */
-const MENU_HEIGHT_ESTIMATE = 160;
 const editEncoder = new TextEncoder();
 
 // Only the individual action needs to disappear during a turn. Leave the
@@ -125,6 +124,14 @@ const enhanceRichContent = (
 ): EnhancedRichContent => {
   if (typeof sanitized === 'string') return { content: sanitized, mutated: false };
   let mutated = false;
+
+  for (const table of sanitized.querySelectorAll('table')) {
+    mutated = true;
+    const wrapper = document.createElement('div');
+    wrapper.className = 'wf-table-scroll';
+    table.parentNode?.insertBefore(wrapper, table);
+    wrapper.append(table);
+  }
 
   for (const pre of sanitized.querySelectorAll('pre')) {
     mutated = true;
@@ -323,6 +330,73 @@ const sourceKind = (annotation: Annotation): SourceKind => {
   }
 };
 
+// The side-by-side desktop panel remains nonmodal. When the same panel
+// overlays the chat, only the panel should receive keyboard and touch input.
+function SourcePanel({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
+  const compact = useCompactLayout();
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const panel = ref.current;
+    const host = panel?.parentElement;
+    if (!panel || !host) return;
+    if (!panel.contains(document.activeElement)) panel.querySelector('button')?.focus({ preventScroll: true });
+    if (!compact) return;
+    const siblings = Array.from(host.parentElement?.children ?? [])
+      .filter(el => el !== host && !el.hasAttribute('inert'));
+    for (const el of siblings) el.setAttribute('inert', '');
+    return () => { for (const el of siblings) el.removeAttribute('inert'); };
+  }, [compact]);
+
+  return (
+    <div ref={ref} className="wf-source-panel"
+      role={compact ? 'dialog' : undefined} aria-modal={compact || undefined}
+      aria-label={compact ? 'Answer sources' : undefined}
+      onKeyDown={event => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        } else if (compact && event.key === 'Tab') {
+          const items = event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), a[href]');
+          const first = items[0], last = items[items.length - 1];
+          if (document.activeElement === (event.shiftKey ? first : last)) {
+            event.preventDefault();
+            (event.shiftKey ? last : first)?.focus();
+          }
+        }
+      }}>
+      {children}
+    </div>
+  );
+}
+
+// Only the newest, completed answer needs a size observer. Keep this out of
+// the live stream and avoid reading every old message in a long history.
+function AnswerStart({ article }: { article: React.RefObject<HTMLElement | null> }) {
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const row = article.current;
+    const pane = row?.closest<HTMLElement>('.chat-messages-container');
+    if (!row || !pane || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      setLong(pane.clientHeight > 0 && row.offsetHeight > pane.clientHeight);
+    });
+    observer.observe(row);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [article]);
+  if (!long) return null;
+  return (
+    <button type="button" className="wf-btn wf-btn-sm" onClick={() => {
+      const row = article.current;
+      const pane = row?.closest<HTMLElement>('.chat-messages-container');
+      if (!row || !pane) return;
+      pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+      row.focus({ preventScroll: true });
+    }}>Start of answer</button>
+  );
+}
+
 const SourcesList = ({
   annotations,
   eventId,
@@ -520,6 +594,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
   feedback,
   feedbackPending = false,
   onFeedback,
+  onOutcome,
   onCopyPermalink,
 }) => {
   const isUser = msg.role === 'user';
@@ -537,7 +612,6 @@ export const Message = memo<MessageComponentProps>(({ msg,
   const sourceTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [highlightedSourceIndex, setHighlightedSourceIndex] = useState<number | null>(null);
   const [actionsMenuAnchor, setActionsMenuAnchor] = useState<HTMLElement | null>(null);
-  const [menuOpensUp, setMenuOpensUp] = useState(false);
   // React's use(context) subscribes only while the edit menu needs it. Copy-only triggers stay usable during an answer.
   const needsBusyState = isUser && (!onCopyPermalink || actionsMenuAnchor !== null);
   const isBusy = readOnly || (needsBusyState && use(TurnInProgress));
@@ -550,6 +624,33 @@ export const Message = memo<MessageComponentProps>(({ msg,
   const editHelpId = useId();
   const [overlaysMounted, setOverlaysMounted] = useState(false);
   const actionsMenuWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!actionsMenuAnchor) return;
+    const menu = actionsMenuWrapRef.current?.querySelector<HTMLElement>('[role="menu"]');
+    const pane = actionsMenuAnchor.closest('.chat-messages-container');
+    if (!menu || !pane) return;
+    // Account for extra outcome actions, wrapped labels and a narrow or
+    // resized transcript. The rest of the message rows need no observer.
+    const fit = () => {
+      const bounds = pane.getBoundingClientRect();
+      const trigger = actionsMenuAnchor.getBoundingClientRect();
+      const above = trigger.top - bounds.top - 6;
+      const below = bounds.bottom - trigger.bottom - 6;
+      menu.style.maxWidth = `${Math.max(0, pane.clientWidth - 12)}px`;
+      menu.style.transform = '';
+      const upwards = below < menu.scrollHeight + 2 && above > below;
+      menu.classList.toggle('is-above', upwards);
+      menu.style.maxHeight = `${Math.max(44, upwards ? above : below)}px`;
+      const box = menu.getBoundingClientRect();
+      const shift = Math.max(bounds.left + 6 - box.left, Math.min(0, bounds.left + pane.clientWidth - 6 - box.right));
+      menu.style.transform = `translateX(${shift}px)`;
+    };
+    fit();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
+    observer?.observe(pane);
+    return () => observer?.disconnect();
+  }, [actionsMenuAnchor]);
 
   useEffect(() => {
     if (!actionsMenuAnchor) return;
@@ -601,6 +702,30 @@ export const Message = memo<MessageComponentProps>(({ msg,
     [msg.rawContent, hasStructuredAnnotations, isStreaming, isUser]
   );
   const renderedContent = renderedAnswer.html;
+  // Native table semantics stay on the table. Only an overflowing wrapper
+  // needs a keyboard stop, and only finished answers need an observer.
+  useEffect(() => {
+    if (!renderedContent.includes('wf-table-scroll') || !articleRef.current) return;
+    const update = (box: HTMLElement) => {
+      if (box.scrollWidth > box.clientWidth + 1) {
+        box.tabIndex = 0;
+        box.setAttribute('role', 'region');
+        box.setAttribute('aria-label', 'Table with more columns. Use the left and right arrow keys to scroll.');
+      } else {
+        box.removeAttribute('tabindex');
+        box.removeAttribute('role');
+        box.removeAttribute('aria-label');
+      }
+    };
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
+      for (const entry of entries) if (entry.contentRect.width) update(entry.target as HTMLElement);
+    });
+    for (const box of articleRef.current.querySelectorAll<HTMLElement>('.wf-table-scroll')) {
+      if (observer) observer.observe(box);
+      else update(box);
+    }
+    return () => observer?.disconnect();
+  }, [renderedContent]);
 
   // Inline citations and SSE annotations can describe the same source. Merge
   // them by canonical URL/file identity before rendering a single panel.
@@ -909,7 +1034,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
         </>
       )}
 
-      {(onCopyPermalink
+      {(onCopyPermalink || onOutcome
         || (isUser && (isLastUserMessage || canBranch) && !isBusy)
         || (!isUser && Boolean(onSpeak))) && (
         <div ref={actionsMenuWrapRef} className="wf-msg-menu-wrap">
@@ -924,13 +1049,6 @@ export const Message = memo<MessageComponentProps>(({ msg,
               aria-expanded={actionsMenuAnchor ? 'true' : undefined}
               onClick={(event) => {
                 const target = event.currentTarget;
-                // The transcript clips its content, so open upwards when the
-                // menu would run off its bottom edge and there is room above.
-                const trigger = target.getBoundingClientRect();
-                const pane = target.closest('.chat-messages-container')?.getBoundingClientRect();
-                setMenuOpensUp(Boolean(pane)
-                  && trigger.bottom + MENU_HEIGHT_ESTIMATE > pane!.bottom
-                  && trigger.top - MENU_HEIGHT_ESTIMATE > pane!.top);
                 setActionsMenuAnchor(current => current ? null : target);
               }}
             >
@@ -938,12 +1056,28 @@ export const Message = memo<MessageComponentProps>(({ msg,
             </button>
           </Tooltip>
           {actionsMenuAnchor && (
-            <div id={actionsMenuId} role="menu" aria-label="Message actions" className={menuOpensUp ? 'wf-msg-menu is-above' : 'wf-msg-menu'}>
+            <div id={actionsMenuId} role="menu" aria-label="Message actions" className="wf-msg-menu">
               {onCopyPermalink && (
                 <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={() => { void handleCopyPermalink(); }}>
                   <Icon name="link" />
                   <span>Copy link to this message</span>
                 </button>
+              )}
+              {onOutcome && !isUser && (
+                <>
+                  <div className="wf-menu-divider" role="separator" />
+                  {(['resolved', 'unresolved'] as const).map(outcome => (
+                    <button key={outcome} type="button" role="menuitem" className="wf-msg-menu-item"
+                      onClick={() => {
+                        setActionsMenuAnchor(null);
+                        actionsButtonRef.current?.focus();
+                        onOutcome(msg.id, outcome);
+                      }}>
+                      {outcome === 'resolved' ? 'Solved my problem' : 'Still unresolved'}
+                    </button>
+                  ))}
+                  <div className="wf-menu-divider" role="separator" />
+                </>
               )}
               {isUser && (isLastUserMessage || canBranch) && !isBusy && (
                 <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={() => { setActionsMenuAnchor(null); handleEdit(); }}>
@@ -985,6 +1119,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
           {visibleAnnotations.length} {visibleAnnotations.length === 1 ? 'source' : 'sources'}
         </button>
       )}
+      {!isUser && isLastMessage && <AnswerStart article={articleRef} />}
     </div>
   );
 
@@ -1064,7 +1199,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
     </article>
 
     {sourcePanelHost && createPortal(
-      <div className="wf-source-panel" onKeyDown={event => { if (event.key === 'Escape') closeSourcePanel(); }}>
+      <SourcePanel onClose={closeSourcePanel}>
         <SourcesList
           annotations={visibleAnnotations}
           eventId={msg.turnId}
@@ -1074,7 +1209,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
           onToggle={() => undefined}
           onClose={closeSourcePanel}
         />
-      </div>,
+      </SourcePanel>,
       sourcePanelHost,
     )}
 

@@ -43,6 +43,7 @@ const renderMessage = (rawContent: string, annotations = [
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   telemetryMocks.reportSourceOpened.mockReset();
   telemetryMocks.reportClientEvent.mockReset();
 });
@@ -163,6 +164,25 @@ describe('source side panel', () => {
     );
     return document.getElementById(SOURCE_PANEL_ID)!;
   };
+
+  it('keeps focus in a compact sources overlay and restores the trigger on Escape', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const panel = renderWithPanel();
+    const trigger = screen.getAllByRole('button', { name: '1 source' })[0];
+    fireEvent.click(trigger);
+    const close = screen.getByLabelText('Close sources');
+    expect(close).toHaveFocus();
+    expect(panel.querySelector('[role="dialog"]')).toHaveAttribute('aria-modal', 'true');
+    const last = panel.querySelector('a')!;
+    last.focus();
+    fireEvent.keyDown(last, { key: 'Tab' });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(last).toHaveFocus();
+    fireEvent.keyDown(last, { key: 'Escape' });
+    expect(panel).toBeEmptyDOMElement();
+    await vi.waitFor(() => expect(trigger).toHaveFocus());
+  });
 
   it('opens from a citation, and focuses that source', async () => {
     const panel = renderWithPanel();

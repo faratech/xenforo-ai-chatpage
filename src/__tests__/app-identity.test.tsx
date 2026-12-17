@@ -125,6 +125,17 @@ describe('identity lifecycle', () => {
     expect(screen.getByRole('progressbar', { name: 'Loading chat identity' })).toBeInTheDocument();
   });
 
+  it('can postpone an update without activating it or navigating', async () => {
+    pwaMocks.available = true;
+    identityMocks.getUserData.mockResolvedValue(user(42));
+    render(<App />);
+    await screen.findByText('chat-user-42');
+    fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+    expect(screen.queryByText('A new chat version is ready.')).not.toBeInTheDocument();
+    expect(pwaMocks.activate).not.toHaveBeenCalled();
+    expect(identityMocks.getUserData).toHaveBeenCalledOnce();
+  });
+
   it('leaves a waiting PWA update untouched when the chat vetoes the pre-reload save event', async () => {
     pwaMocks.available = true;
     identityMocks.getUserData.mockResolvedValue(user(42));

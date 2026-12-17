@@ -32,15 +32,27 @@ export class PWAUpdatePrompt {
   private activationPending = false;
   private controllerChangeHandler: (() => void) | null = null;
 
+  private readonly onWaitingChange = (): void => {
+    if (this.watchedRegistration) this.refresh(this.watchedRegistration);
+  };
+
   private readonly refresh = (registration: ServiceWorkerRegistration): void => {
-    if (registration.waiting !== this.waiting && this.activationPending) {
+    if (registration !== this.watchedRegistration) return;
+    // The forum worker can already control the document during the first
+    // chat install. Only a replacement in this registration is an update.
+    const { active, waiting } = registration;
+    const next = active && active !== waiting && waiting?.state === 'installed' ? waiting : null;
+    if (next === this.waiting) return;
+    this.waiting?.removeEventListener('statechange', this.onWaitingChange);
+    if (this.activationPending) {
       this.activationPending = false;
       if (this.controllerChangeHandler && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('controllerchange', this.controllerChangeHandler);
       }
       this.controllerChangeHandler = null;
     }
-    this.waiting = registration.waiting;
+    this.waiting = next;
+    next?.addEventListener('statechange', this.onWaitingChange);
     this.listeners.forEach(listener => listener(this.available));
   };
 
@@ -54,13 +66,7 @@ export class PWAUpdatePrompt {
       if (installing.state === 'installed' || installing.state === 'redundant') {
         installing.removeEventListener('statechange', handleState);
       }
-      if (
-        installing.state === 'installed'
-        && 'serviceWorker' in navigator
-        && navigator.serviceWorker.controller
-      ) {
-        this.refresh(registration);
-      }
+      if (installing.state === 'installed') this.refresh(registration);
     };
     if (installing.state === 'redundant') return;
     if (installing.state === 'installed') handleState();
@@ -92,6 +98,7 @@ export class PWAUpdatePrompt {
   }
 
   activate(): boolean {
+    if (this.watchedRegistration) this.refresh(this.watchedRegistration);
     const worker = this.waiting;
     if (!worker || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
       return false;
@@ -104,6 +111,7 @@ export class PWAUpdatePrompt {
     const onControllerChange = () => {
       this.activationPending = false;
       this.controllerChangeHandler = null;
+      worker.removeEventListener('statechange', this.onWaitingChange);
       this.waiting = null;
       this.listeners.forEach(listener => listener(this.available));
       navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);

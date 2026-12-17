@@ -782,15 +782,108 @@ describe('ChatWindow state ownership', () => {
     expect(await screen.findByRole('button', { name: 'Mute read-aloud' })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('keeps the draft and selection when using a starter, including after reload', async () => {
+    const text = 'Windows Update stops at 25% with error 0x80070005. I already restarted twice.';
+    const user = <ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_draft_starters" />;
+    const { unmount } = renderThemed(user);
+    const input = await screen.findByLabelText<HTMLTextAreaElement>('Type your message');
+    fireEvent.change(input, { target: { value: text } });
+    input.setSelectionRange(7, 14);
+    for (const name of ['Diagnose an error', 'Troubleshoot a problem', 'Find guidance']) {
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(input).toHaveValue(text);
+      expect([input.selectionStart, input.selectionEnd]).toEqual([7, 14]);
+    }
+    expect(apiMocks.sendMessage).not.toHaveBeenCalled();
+    expect(JSON.stringify(telemetryMocks.reportClientEvent.mock.calls)).not.toContain('0x80070005');
+    unmount();
+    renderThemed(user);
+    expect(await screen.findByLabelText('Type your message')).toHaveValue(text);
+  });
+
+  it('offers contextual hints without submitting a draft or sharing a Windows identifier', async () => {
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_local_hints" />);
+    const input = await screen.findByLabelText('Type your message');
+    for (const code of ['0x80070005', 'KB5034441']) {
+      fireEvent.change(input, { target: { value: code } });
+      expect(screen.getByText(/Windows version/i)).toBeInTheDocument();
+      expect(input).toHaveValue(code);
+      expect(JSON.stringify(telemetryMocks.reportClientEvent.mock.calls)).not.toContain(code);
+    }
+    fireEvent.click(screen.getByLabelText('Dismiss suggestion'));
+    expect(screen.queryByText(/Windows version/i)).not.toBeInTheDocument();
+    expect(apiMocks.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps the empty menu concise and the hidden welcome out of keyboard navigation', async () => {
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_welcome" />);
+    fireEvent.click(await screen.findByLabelText('Chat actions'));
+    const menu = within(await screen.findByRole('menu', { name: 'Chat actions' }));
+    expect(menu.getByRole('menuitem', { name: 'Usage' })).toBeEnabled();
+    expect(menu.getByRole('menuitem', { name: 'Chat settings' })).toBeEnabled();
+    expect(menu.queryByRole('menuitem', { name: /Print|Clear|Delete|Export|Branch/ })).toBeNull();
+    expect(screen.getAllByRole('link', { name: /register/i })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Copy message content' })).toBeNull();
+  });
+
+  it.each([['Solved my problem', 'resolved'], ['Still unresolved', 'unresolved']])(
+    'records %s as one optional outcome independently of ratings and follow-ups', async (action, outcome) => {
+      apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Private answer', annotations: [], responseId: 'resp_private' });
+      renderThemed(<ChatWindow userAvatar="" userName="Guest" userId="guest_outcome" />);
+      fireEvent.change(await screen.findByLabelText('Type your message'), { target: { value: 'Private question' } });
+      fireEvent.click(screen.getByLabelText('Send message'));
+      const article = (await screen.findByText('Private answer')).closest('article')!;
+      const open = within(article).getByRole('button', { name: 'Message actions' });
+      const votes = () => telemetryMocks.reportClientEvent.mock.calls.filter(([e]) => e === 'message_feedback');
+      expect(votes()).toHaveLength(0);
+      fireEvent.click(open);
+      fireEvent.click(within(article).getByRole('menuitem', { name: action }));
+      expect(votes()).toEqual([['message_feedback', {
+        eventId: 'resolution.' + apiMocks.sendMessage.mock.calls[0][1].turnId,
+        durationMs: expect.any(Number), value: undefined, outcome,
+      }]]);
+      expect(open).toHaveFocus();
+      fireEvent.click(open);
+      expect(within(article).queryByRole('menuitem', { name: action })).toBeNull();
+      expect(apiMocks.submitChatFeedback).not.toHaveBeenCalled();
+      expect(await screen.findByText(outcome === 'resolved' ? 'Solved' : 'Unresolved')).toBeInTheDocument();
+      expect(apiMocks.upsertSavedConversation).not.toHaveBeenCalled();
+      expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('opens a separate forum post without overwriting or sending an unfinished reply', async () => {
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'A private answer', annotations: [] });
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_forum_draft" />);
+    const input = await screen.findByLabelText('Type your message');
+    fireEvent.change(input, { target: { value: 'My second screen is missing on Windows 11.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByText('A private answer');
+    const text = 'Only the laptop screen appeared. name@example.com';
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.click(screen.getByLabelText('Chat actions'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Write a support post' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Forum post draft' }));
+    expect(dialog.getByLabelText<HTMLTextAreaElement>('Post preview').value).not.toContain('A private answer');
+    expect(dialog.getByLabelText<HTMLTextAreaElement>('Post preview').value).not.toContain('name@example.com');
+    fireEvent.click(dialog.getByRole('button', { name: 'Copy draft' }));
+    await waitFor(() => expect(clipboardWriteMock).toHaveBeenCalledOnce());
+    expect(clipboardWriteMock.mock.calls[0][0]).toContain('Only the laptop screen appeared');
+    expect(clipboardWriteMock.mock.calls[0][0]).not.toMatch(/name@example|private answer/);
+    fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
+    expect(input).toHaveValue(text);
+    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+  });
+
   it('uses capability-led starters and records only the selected action id', async () => {
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_starters" />);
 
     const starter = await screen.findByRole('button', { name: 'Troubleshoot a problem' });
     fireEvent.click(starter);
 
-    expect(screen.getByLabelText('Type your message')).toHaveValue(
-      'Help me troubleshoot a Windows problem. Start by asking for the most useful missing details.',
-    );
+    expect(starter).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Type your message')).toHaveValue('');
+    expect(screen.getByText(/Windows version, what changed/)).toBeInTheDocument();
     expect(telemetryMocks.reportClientEvent).toHaveBeenCalledWith('starter_selected', {
       outcome: 'troubleshoot',
     });
@@ -834,7 +927,11 @@ describe('ChatWindow state ownership', () => {
   });
 
   it('opens the consolidated export dialog and reports a content-free copy outcome', async () => {
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Test reply', annotations: [] });
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_export" />);
+    fireEvent.change(await screen.findByLabelText('Type your message'), { target: { value: 'Test question' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByText('Test reply');
 
     fireEvent.click(await screen.findByLabelText('Chat actions'));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Export conversation' }));
@@ -842,7 +939,7 @@ describe('ChatWindow state ownership', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: /Copy plain text/ }));
 
     await waitFor(() => expect(telemetryMocks.reportConversationExport).toHaveBeenCalledWith(
-      'text', 'clipboard', 1,
+      'text', 'clipboard', 3,
     ));
     expect(screen.getAllByText('Conversation copied as plain text.')).toHaveLength(1);
     expect(JSON.stringify(telemetryMocks.reportConversationExport.mock.calls)).not.toContain('Welcome to WindowsForum');
@@ -2337,7 +2434,7 @@ describe('authenticated history, feedback, and sharing', () => {
     mockCloudList();
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
     await screen.findByText('Cloud answer');
-    const search = screen.getByRole('searchbox', { name: 'Search chat history' });
+    const search = await screen.findByRole('searchbox', { name: 'Search chat history' });
 
     fireEvent.click((await screen.findAllByLabelText('Actions for Cloud chat'))[0]);
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
@@ -2952,6 +3049,10 @@ describe('authenticated history, feedback, and sharing', () => {
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_clear" />);
 
     const composer = await screen.findByLabelText('Type your message');
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Existing reply', annotations: [] });
+    fireEvent.change(composer, { target: { value: 'Existing question' } });
+    fireEvent.click(screen.getByLabelText('Send message'));
+    await screen.findByText('Existing reply');
     fireEvent.change(composer, { target: { value: 'Do not discard this draft' } });
     fireEvent.click(screen.getByLabelText('Chat actions'));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Clear messages' }));
@@ -3266,7 +3367,7 @@ describe('authenticated history, feedback, and sharing', () => {
     mockCloudList();
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
     await screen.findByText('Cloud answer');
-    const search = screen.getByRole('searchbox', { name: 'Search chat history' });
+    const search = await screen.findByRole('searchbox', { name: 'Search chat history' });
 
     fireEvent.click((await screen.findAllByLabelText('Actions for Cloud chat'))[0]);
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
@@ -3501,6 +3602,56 @@ describe('message scrolling', () => {
   };
 
   beforeEach(stubBoundingRects);
+
+  it('targets matching messages beyond the initial tail and navigates within the same chat', async () => {
+    const rows = Array.from({ length: 31 }, (_, i) => ({
+      id: 'target_' + i, role: i % 2 ? 'user' : 'ai', timestamp: 3000 + i,
+      rawContent: i === 1 || i === 25 ? 'Dock   lost display ' + i : 'Other text ' + i,
+    }));
+    localStorage.setItem('chat_store:v5:guest_finder', JSON.stringify({
+      version: 5, tombstones: {}, pendingServerDeletions: {},
+      conversations: {
+        conv_open: { id: 'conv_open', title: 'Original', createdAt: 1, updatedAt: 5000, messages: rows.slice(5, 7) },
+        conv_long: { id: 'conv_long', title: 'Laptop', createdAt: 1, updatedAt: 4000, messages: rows },
+      },
+    }));
+    localStorage.setItem('current_conversation_id:v5:guest_finder', 'conv_open');
+    renderThemed(<ChatWindow userAvatar="" userName="Guest" userId="guest_finder" />);
+    const search = await screen.findByLabelText('Search chat history');
+    fireEvent.change(search, { target: { value: 'dock lost' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    const check = (index: number) => waitFor(() => {
+      const target = document.getElementById('wf-message-target_' + index);
+      expect(target).toHaveFocus();
+      expect(target).toHaveClass('wf-message-permalink-target');
+    });
+    await check(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Next matching message' }));
+    await check(25);
+    fireEvent.click(screen.getByRole('button', { name: 'Previous matching message' }));
+    await check(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Next matching message' }));
+    fireEvent.keyDown(search, { key: 'Enter' });
+    await check(1);
+    fireEvent.change(search, { target: { value: 'Laptop' } });
+    expect(screen.queryByLabelText('Next matching message')).toBeNull();
+    expect(decodeURIComponent(window.location.href)).not.toContain('dock lost');
+    expect(JSON.stringify(telemetryMocks.reportClientEvent.mock.calls)).not.toContain('dock lost');
+  });
+
+  it('does not offer a jump during a pending reply with nothing below the fold', async () => {
+    apiMocks.sendMessage.mockReturnValueOnce(new Promise(() => {}));
+    renderThemed(<ChatWindow userAvatar="" userName="Guest" userId="guest_pending" />);
+    const pane = await screen.findByLabelText('Chat messages');
+    Object.defineProperties(pane, {
+      scrollHeight: { value: 574, configurable: true },
+      clientHeight: { value: 574, configurable: true },
+    });
+    fireEvent.change(screen.getByLabelText('Type your message'), { target: { value: 'Question' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByLabelText('Stop generation');
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull();
+  });
 
   it('restores an independent transcript position when returning to a chat', async () => {
     window.localStorage.setItem('chat_store:v5:guest_scroll', JSON.stringify({

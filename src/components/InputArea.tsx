@@ -7,6 +7,20 @@ import { Icon } from './icons';
 // scrollHeight effect remains the fallback for browsers without field-sizing.
 const nativeSizing = typeof CSS !== 'undefined' && CSS.supports?.('field-sizing', 'content') && CSS.supports('height', '1lh');
 
+// Inspect only short local drafts. Never send them to a lookup service,
+// change the input value, or move the user's caret.
+function contextHint(input: string): string | undefined {
+  const update = /\bKB[ -]?\d{6,8}\b/i.test(input);
+  const error = /\b0x[\da-f]{4,8}\b/i.test(input);
+  if (!update && !error) return;
+  const version = /\b(?:win(?:dows)?\s*(?:7|8|10|11|server)|\d{2}H[12]|build\s*\d{4,})\b/i.test(input);
+  if (!version) return update
+    ? 'For this update, include your Windows version and build.'
+    : 'For this error, include your Windows version and what triggered it.';
+  if (!/\b(?:tried|attempted|restarted|rebooted|already)\b/i.test(input)) {
+    return 'It helps to include what you’ve already tried.';
+  }
+}
 
 /**
  * InputArea Component — WindowsForum "Ask the AI" composer.
@@ -25,6 +39,8 @@ export const InputArea = memo<InputAreaProps>(({
   voiceEnabled,
   isOffline = false,
   placeholder = 'Reply',
+  starterHint,
+  onDismissStarter,
   inputBytes,
   maxMessageBytes,
   onSend,
@@ -39,6 +55,9 @@ export const InputArea = memo<InputAreaProps>(({
   const isOverLimit = inputBytes > maxMessageBytes;
   const isNearLimit = inputBytes >= Math.floor(maxMessageBytes * 0.8);
   const canSend = !!input.trim() && !isLoading && !isOverLimit && !isOffline;
+  const [dismissedHint, setDismissedHint] = React.useState<string>();
+  const suggestion = input && !isNearLimit ? contextHint(input) : undefined;
+  const hint = !isLoading && !isOverLimit && (starterHint || (suggestion !== dismissedHint && suggestion));
 
   useLayoutEffect(() => {
     if (nativeSizing) return;
@@ -64,6 +83,16 @@ export const InputArea = memo<InputAreaProps>(({
   return (
     <div className="wf-input-area">
       <div className="wf-composer-inner">
+        {hint && (
+          <div className="wf-composer-hint">
+            <span id="wf-context-hint" role="status">{hint}</span>
+            <button type="button" className="wf-icon-btn" aria-label="Dismiss suggestion" onClick={() => {
+              setDismissedHint(suggestion);
+              onDismissStarter?.();
+              textareaRef.current?.focus({ preventScroll: true });
+            }}><Icon name="close" size={16} /></button>
+          </div>
+        )}
         <div className="wf-composer-shell">
           <div className="wf-composer-row">
             {/* Keep the real composer mounted while secondary controls load
@@ -78,7 +107,7 @@ export const InputArea = memo<InputAreaProps>(({
                 onKeyDown={handleKeyDown}
                 placeholder={placeholder}
                 aria-label="Type your message"
-                aria-describedby="wf-composer-help wf-composer-count"
+                aria-describedby={hint ? 'wf-context-hint wf-composer-help wf-composer-count' : 'wf-composer-help wf-composer-count'}
                 aria-invalid={isOverLimit || undefined}
               />
             </div>

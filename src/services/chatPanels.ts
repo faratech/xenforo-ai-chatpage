@@ -10,54 +10,37 @@ export interface MessageModule {
 }
 
 // Cache only code. A verified session owns all account-specific state.
-function deferredModule<T>(fetchCode: () => Promise<T>, preload = false) {
+function deferredModule<T>(fetchCode: (immediate: boolean) => Promise<T>, preload = false) {
   let ready: T | undefined;
   let loading: Promise<T> | undefined;
-  const started = preload ? fetchCode() : undefined;
+  const started = preload ? fetchCode(true) : undefined;
   void started?.catch(() => undefined);
   return {
     current: () => ready,
-    load: () => loading ??= loadLazyModule(() => started ?? fetchCode()).then(code => {
+    load: (immediate: boolean) => loading ??= loadLazyModule(() => started ?? fetchCode(immediate)).then(code => {
       ready = code;
       return code;
     }),
   };
 }
 
-function useModule<T>(source: ReturnType<typeof deferredModule<T>>, enabled = true) {
+function useModule<T>(source: ReturnType<typeof deferredModule<T>>, enabled = true, immediate = false) {
   const [code, setCode] = useState(source.current);
   const [failure, setFailure] = useState<Error>();
   useEffect(() => {
     if (!enabled || code) return;
     let active = true;
-    void source.load().then(module => {
+    void source.load(immediate).then(module => {
       // Keep this render interruptible by a keystroke or incoming text.
       if (active) startTransition(() => setCode(() => module));
     }, error => {
       if (active) setFailure(error);
     });
     return () => { active = false; };
-  }, [code, enabled, source]);
+  }, [code, enabled, immediate, source]);
   if (failure) throw failure;
   return code;
 }
-
-const hasSavedHistory = (): boolean => {
-  try {
-    for (let index = 0; index < localStorage.length; index += 1) {
-      const key = localStorage.key(index);
-      if (
-        key?.startsWith('chat_store:v5:')
-        || key?.startsWith('chat_store:v4:')
-        || key?.startsWith('chat_store:v3:')
-        || key?.startsWith('chat_conversations:v2:')
-      ) {
-        return true;
-      }
-    }
-  } catch { /* ignore storage access errors */ }
-  return false;
-};
 
 // The forum already requested these modules. Standalone starts them here,
 // once the critical graph has resolved but before the first React commit.
@@ -80,16 +63,14 @@ export function waitForForumLoad(restoring: boolean, pathname: string): Promise<
   });
 }
 
-// Capture the incoming URL before the app selects a fresh conversation.
-// Restores and deep links need measured rows before scroll restoration.
-const restore = import.meta.env.PROD && (hasSavedHistory() || !!window.location.search || !!window.location.hash);
-const messages = deferredModule<MessageModule>(async () => {
-  const pending = import.meta.env.PROD && waitForForumLoad(restore, window.location.pathname);
+// A saved greeting alone needs no Markdown. The verified chat session
+// decides when history or a user action actually requires formatting.
+const messages = deferredModule<MessageModule>(async immediate => {
+  const pending = import.meta.env.PROD && waitForForumLoad(immediate, window.location.pathname);
   if (pending) await pending;
   return import('../components/Message');
-}, restore);
+});
 
 export const useChatPanels = () => useModule(controls, true);
 export const useChatDialogs = (enabled: boolean) => useModule(modalDialogs, enabled);
-export const useMessageModule = () => useModule(messages, true);
-export const useMessageView = () => useModule(messages, true)?.Message;
+export const useMessageModule = (enabled: boolean, immediate: boolean) => useModule(messages, enabled, immediate);

@@ -16,7 +16,9 @@ or `--profile startup --raw` for an uncompressed stress run. The lab binds to
 loopback and supplies synthetic identities, conversations and responses.
 The two paths use a standalone page and a simulated forum header with a
 fixed root and flex sizing below the header. By default the forum path omits
-module preloads on both builds. Pass `--embed-preloads` to include the
+module preloads on both builds. Use `--matched-preloads` with `--baseline`
+to give **both** revisions the startup links produced by their own Vite
+builds. Use this for release comparisons. Pass `--embed-preloads` to include the
 candidate's verified startup links on this path while leaving the baseline
 unchanged. The standalone page always uses its own links. Third-party
 scripts, ad fill, real accounts, provider inference and real network service
@@ -28,7 +30,7 @@ the drawer, opens a file chooser without uploading a file, and opens the
 chat menu. Compare elapsed times from both navigation and composer readiness.
 
 ```sh
-node scripts/measure-chat.mjs --profile actions --embed-preloads --baseline /path/to/previous/dist --runs 10 > /tmp/chat-actions.jsonl
+node scripts/measure-chat.mjs --profile actions --matched-preloads --baseline /path/to/previous/dist --runs 10 > /tmp/chat-actions.jsonl
 node scripts/measure-chat.mjs --profile memory --baseline /path/to/previous/dist --runs 10 > /tmp/chat-memory.jsonl
 node scripts/measure-chat.mjs --profile markdown --baseline /path/to/previous/dist --runs 10 > /tmp/chat-markdown.jsonl
 node scripts/measure-chat.mjs --profile restore --baseline /path/to/previous/dist --runs 10 > /tmp/chat-restore.jsonl
@@ -117,16 +119,21 @@ The standalone page starts the history and menu downloads when the core
 modules resolve. Vite lists those two hashed modules in inert metadata
 for XenForo. The forum loads them early. Both hints must match the stable
 entry's import map and files on disk. No account can mount before verification.
-On an empty forum chat the formatter waits for the host load event or 500 ms,
-whichever comes first. The composer and escaped plain-text streaming remain
-available during that interval. Saved history and incoming links skip the wait.
+Fresh visits and reloads that only have a saved greeting leave Markdown out
+of the initial transfer. Typing, receiving a transcript or requesting a reply
+starts the formatter. On a busy forum page it can wait for the host load
+event or 500 ms, whichever comes first. The composer and escaped plain-text
+streaming remain available. Restored transcripts, message targets and
+shared conversations skip the wait.
 The manifest and install prompt are available at startup. The service worker
-registers once the initial messages and controls have loaded. A 15-second
+registers once the required startup imports have loaded. An empty chat
+can install its worker before the user starts typing. A 15-second
 fallback also covers failed bootstraps. The forum can still activate its own
 worker while the renderer loads. Bundling Markdown with the lazy renderer
 prevents WebKit from fetching the parser twice across that handoff. The
-browser test holds the renderer download open, lets a root worker take
-control, then checks the chat worker's scope and counts script requests.
+browser test holds a restoring renderer download open, lets a root worker
+take control, then checks the chat worker's scope and counts script requests.
+The test also covers an empty chat, reload and first edit in each scope.
 Navigation and rich messages load independently. Rendering the new code
 can yield to ongoing typing. Only the active viewport owns a history list.
 On phones the edge swipe target is ready before the drawer contents mount.
@@ -174,3 +181,40 @@ turns with similar context recovery, tool use, attachments and model. Some
 guest events may be excluded before approval and some events may be rate
 limited. Compare related stages for the same turn where possible. Subtracting
 percentiles from different populations cannot establish a bottleneck.
+
+## Problem outcomes
+
+The last answer completed in the current session offers **Solved my problem**
+and **Still unresolved** under Message actions. A selection records one
+`message_feedback` event with outcome `resolved` or `unresolved`. Its event
+key starts with `resolution.` before the server hashes it, so rating the
+answer up or down remains independent. The browser reuses the answer's
+completion duration in milliseconds and the first visible frame in seconds
+when available. Time spent reading or deciding does not contribute to either
+measurement. A missing frame is unknown.
+
+The per-chat history label is stored locally with the final answer. A
+replacement, clear or deletion removes it. Reporting an outcome never
+submits a new question. Neither model inference nor opening a forum draft
+is required to calculate the report.
+
+Use a read-only MariaDB connection to the chat database and the original
+deduplicated event table. Set `BUILD` to one generated release ID of the
+form `chatpage-` followed by 20 lowercase hexadecimal digits. The script
+emits the four-column query when given `--sql` and otherwise accepts
+tab-separated results on standard input. For example, in Bash with a
+configured MariaDB client and `CHAT_DATABASE` set to the database name,
+
+```bash
+set -o pipefail
+report=(node scripts/report-chat-outcomes.mjs --release "$BUILD" --days 7)
+"${report[@]}" --sql | mariadb --batch --skip-column-names "$CHAT_DATABASE" | "${report[@]}"
+```
+
+Compare the two reported outcomes, their first visible frame and completion
+percentiles, and the counts of stopped and failed turns. The resolution
+share uses only explicit votes. Reports are voluntary, can be rate limited,
+and can arrive after the original turn. The difference between completions
+and votes is a volume check and can even be negative at a window boundary.
+Do not classify missing votes as failures or use these counts to estimate
+the success rate of everyone who visited.

@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Tooltip } from './Tooltip';
+import { latestAnswer } from '../services/localMessages';
 import { useCompactLayout } from './StartupPrimitives';
 import { BrandMark, Icon } from './icons';
 import type { Conversation, ConversationSidebarProps } from '../types';
@@ -61,7 +62,8 @@ const searchIndexFor = (conversation: LibraryConversation): ConversationSearchIn
   const segmentStarts: number[] = [];
   const compactSegments: string[] = [];
 
-  for (const source of [conversation.title, ...conversation.messages.map(message => message.rawContent)]) {
+  for (const source of [conversation.title, ...conversation.messages.map(message =>
+    message.id.endsWith('_welcome') ? '' : message.rawContent)]) {
     const compact = normalizeSearchText(source);
     if (segmentStarts.length) lower += '\n';
     segmentStarts.push(lower.length);
@@ -94,6 +96,20 @@ const countMatches = (index: ConversationSearchIndex, normalizedQuery: string): 
 
   return count;
 };
+
+// Only collect destinations when opening a result, never on each keystroke.
+// A message with multiple occurrences is one navigation stop.
+function matchingMessages(conversation: LibraryConversation, query: string): string[] {
+  const { lower, segmentStarts } = searchIndexFor(conversation);
+  const ids: string[] = [];
+  for (let segment = 1; segment < segmentStarts.length; segment += 1) {
+    const at = lower.indexOf(query, segmentStarts[segment]);
+    if (at < 0) break;
+    while (segmentStarts[segment + 1] <= at) segment += 1;
+    ids.push(conversation.messages[segment - 1].id);
+  }
+  return ids;
+}
 
 const excerptAroundMatch = (compact: string, normalizedQuery: string): string | undefined => {
   const matchAt = compact.toLocaleLowerCase().indexOf(normalizedQuery);
@@ -167,6 +183,8 @@ function sameSidebar(previous: ConversationSidebarProps, next: ConversationSideb
     const b = after[i];
     return a === b || (a.id === b.id && a.title === b.title && a.updatedAt === b.updatedAt
       && a.messages === b.messages && a.lineage === b.lineage
+      && a.localOutcome?.messageId === b.localOutcome?.messageId
+      && a.localOutcome?.result === b.localOutcome?.result
       && a.pinnedAt === b.pinnedAt && a.archivedAt === b.archivedAt
       && Boolean(a.draft?.trim()) === Boolean(b.draft?.trim()));
   }));
@@ -183,6 +201,8 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
   onClose,
   onSearchUsed,
   onSearchResultOpened,
+  onOpenMatches,
+  onSearchChanged,
   conversations,
   currentConversationId,
   accountName,
@@ -558,7 +578,16 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
       return;
     }
     if (normalizedQuery) onSearchResultOpened?.();
-    onSelectConversation(conversationId);
+    const position = resultIndexById.get(conversationId);
+    const conversation = position === undefined ? null : orderedResults[position]?.conversation;
+    const ids = normalizedQuery && conversation && onOpenMatches ? matchingMessages(conversation, normalizedQuery) : [];
+    if (ids.length && onOpenMatches) {
+      // Focus moves to the transcript, not back to the drawer opener.
+      if (closeAfter) mobileReturnFocusRef.current = null;
+      onOpenMatches(conversationId, ids);
+    } else {
+      onSelectConversation(conversationId);
+    }
     if (closeAfter) onClose();
   };
 
@@ -572,6 +601,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
   };
 
   const clearSearch = (mobile: boolean) => {
+    onSearchChanged?.();
     setQuery('');
     setActiveResultIndex(-1);
     requestAnimationFrame(() => focusSearch(mobile));
@@ -710,6 +740,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
               className="wf-sidebar-search-input"
               value={query}
               onChange={(event) => {
+                onSearchChanged?.();
                 setQuery(event.target.value);
                 setActiveResultIndex(-1);
               }}
@@ -822,6 +853,9 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
               const isCurrent = conversation.id === currentConversationId;
               const isSelected = selectedConversationIds.has(conversation.id);
               const resultIndex = resultIndexById.get(conversation.id) ?? 0;
+              const resultLabel = conversation.localOutcome
+                && conversation.localOutcome.messageId === latestAnswer(conversation.messages)?.id
+                ? (conversation.localOutcome.result === 'resolved' ? 'Solved' : 'Unresolved') : null;
               const secondaryLabel = normalizedQuery ? null
                 : conversation.lineage ? 'Alternate approach'
                   : conversation.archivedAt ? 'Archived'
@@ -859,6 +893,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
                         <span className={isCurrent ? 'wf-sidebar-row-title is-current' : 'wf-sidebar-row-title'}>
                           {normalizedQuery ? highlightMatches(conversation.title, normalizedQuery) : conversation.title}
                         </span>
+                        {resultLabel && <div className="wf-sidebar-row-secondary">{resultLabel}</div>}
                         {normalizedQuery ? (
                           <div className="wf-sidebar-row-secondary is-search">
                             <span className="wf-sidebar-excerpt">

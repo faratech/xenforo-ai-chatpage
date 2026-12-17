@@ -304,7 +304,9 @@ describe('transactional branch operations', () => {
     await waitFor(() => expect(screen.queryByText('First answer')).toBeNull());
     await act(async () => { finish(); });
     expect(screen.queryByText(/6 of 10/)).toBeNull();
-    expect(screen.getByRole('log').querySelectorAll('article')).toHaveLength(1);
+    const clearedLog = screen.getByRole('log', { hidden: true });
+    expect(clearedLog).toHaveAttribute('inert');
+    expect(clearedLog.querySelectorAll('article')).toHaveLength(1);
   });
 
   it('skips invisible usage refreshes but honors a narrow-screen /usage command', async () => {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { composer, fixtureId, histories, launch, prepare, savedHistories, serve } from './browser-chat-fixture.mjs';
+import { checkChatNavigation } from './browser-ui-navigation.mjs';
 
 const server = await serve('dist', { preload: true });
 // Headless WebKit can report the system network as offline on loopback.
@@ -71,7 +72,8 @@ async function dismissDelayedControls(browser) {
     }
     await input.fill('Keep typing');
     await release();
-    await page.getByRole('button', { name: 'Copy message content' }).first().waitFor();
+    await page.locator('[role=log][inert] .message-actions').waitFor({ state: 'attached' });
+    assert.equal(await page.getByRole('button', { name: 'Copy message content' }).count(), 0);
     await page.locator('.wf-history-mobile-drawer').waitFor({ state: 'attached' });
     assert.equal(await page.getByRole('menu').count(), 0);
     assert.equal(await page.getByRole('dialog').count(), 0);
@@ -465,7 +467,8 @@ async function greetingReload(browser) {
       assert.equal(await input.inputValue(), 'Unsent after reload');
       await input.fill('Kept typing during formatting');
     } finally { await release(); }
-    await second.getByRole('button', { name: 'Copy message content' }).first().waitFor();
+    await second.locator('[role=log][inert] .message-actions').waitFor({ state: 'attached' });
+    assert.equal(await second.getByRole('button', { name: 'Copy message content' }).count(), 0);
     assert.equal(await input.inputValue(), 'Kept typing during formatting');
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
@@ -476,13 +479,12 @@ async function greetingReload(browser) {
 async function startupWorkerHandoff(browser, route, withForumWorker = false) {
   const workerTest = { requests: [], workers: [], started: Promise.withResolvers(), release: Promise.withResolvers() };
   const site = await serve('dist', { preload: true, workerTest });
-  const { context, errors } = await prepare(browser, { mobile: true, allowWorker: true });
+  const { context, errors } = await prepare(browser, { mobile: true, allowWorker: true, conversations: histories(3) });
   try {
     const page = await fixturePage(context);
     page.setDefaultTimeout(10_000);
     const requested = page.waitForRequest(/\/Message-[\w-]+\.chunk\.js$/);
-    await page.goto(site.origin + route, { waitUntil: 'domcontentloaded' });
-    await page.locator(composer).waitFor();
+    await page.goto(site.origin + route + '?conversation=' + fixtureId(0), { waitUntil: 'domcontentloaded' });
     await requested;
     await workerTest.started.promise;
     assert.deepEqual(workerTest.workers, [], 'registration started while startup imports were outstanding');
@@ -493,12 +495,19 @@ async function startupWorkerHandoff(browser, route, withForumWorker = false) {
       await page.waitForFunction(() => globalThis.navigator.serviceWorker.controller?.scriptURL.endsWith('/forum-worker.js'));
     }
     workerTest.release.resolve();
+    await page.locator(composer).waitFor();
     await page.waitForFunction(async scope => {
       const sw = globalThis.navigator.serviceWorker;
       const registration = await sw.getRegistration();
       return registration?.scope === scope && registration.active?.state === 'activated'
         && sw.controller?.scriptURL === registration.active.scriptURL;
     }, site.origin + route);
+    assert.equal(await page.getByRole('button', { name: 'Reload update' }).count(), 0,
+      'First chat worker installation must not prompt for a reload');
+    assert(await page.getByRole('button', { name: 'Chat actions' }).evaluate(button => {
+      const r = button.getBoundingClientRect();
+      return button.contains(globalThis.document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }));
     assert.equal(await page.evaluate(() => globalThis.chatLab.requests.filter(r => r === 'getUserData').length), 1);
     assert.deepEqual(workerTest.requests, [...new Set(workerTest.requests)], 'startup script fetched twice');
     assert.deepEqual(errors, []);
@@ -507,6 +516,51 @@ async function startupWorkerHandoff(browser, route, withForumWorker = false) {
     await context.close();
     site.close();
   }
+}
+
+async function idleGuest(browser, route) {
+  const workerTest = { requests: [], workers: [], started: Promise.withResolvers(), release: Promise.withResolvers() };
+  workerTest.release.resolve();
+  const site = await serve('dist', { preload: true, workerTest });
+  const { context, errors } = await prepare(browser, { allowWorker: true, mobile: true });
+  try {
+    const page = await fixturePage(context);
+    await page.goto(site.origin + route);
+    const input = page.locator(composer);
+    await input.waitFor();
+    await page.waitForFunction(() => !!globalThis.navigator.serviceWorker.controller);
+    await page.waitForTimeout(650);
+    const formats = () => workerTest.requests.filter(path => path.includes('/Message-'));
+    assert.equal(formats().length, 0, 'An empty chat must not download Markdown');
+    await page.reload();
+    await input.waitFor();
+    await page.waitForTimeout(650);
+    assert.equal(formats().length, 0, 'A saved welcome must not download Markdown');
+    assert.equal(await page.evaluate(() => globalThis.chatLab.tokens.length), 0);
+    await input.fill('Typing should prepare the renderer');
+    await page.waitForFunction(() => performance.getEntriesByType('resource').some(e => e.name.includes('/Message-')));
+    assert.equal(formats().length, 1);
+    assert.equal(await page.evaluate(() => globalThis.chatLab.tokens.length), 0);
+    workerTest.updated = true;
+    await page.evaluate(async () => {
+      const registration = await globalThis.navigator.serviceWorker.ready;
+      await registration.update();
+    });
+    const update = page.getByRole('button', { name: 'Reload update' });
+    await update.waitFor();
+    const headerHits = await page.locator('.wf-chat-header button').evaluateAll(buttons => buttons
+      .filter(b => b.offsetWidth).map(b => {
+        const r = b.getBoundingClientRect();
+        return b.contains(globalThis.document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }));
+    assert(headerHits.length > 0 && headerHits.every(Boolean), 'An update covered the toolbar');
+    await page.getByRole('button', { name: 'Later' }).click();
+    await update.waitFor({ state: 'hidden' });
+    assert.equal(await input.inputValue(), 'Typing should prepare the renderer');
+    assert(await page.evaluate(async () => !!(await globalThis.navigator.serviceWorker.ready).waiting));
+    assert.equal(await page.evaluate(() => globalThis.chatLab.tokens.length), 0);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); site.close(); }
 }
 
 async function slowForumResource(browser) {
@@ -1076,6 +1130,8 @@ try {
       await startupWorkerHandoff(browser, '/pages/ai/');
       await startupWorkerHandoff(browser, '/pages/ai/', true);
       await startupWorkerHandoff(browser, '/chatpage/');
+      await idleGuest(browser, '/pages/ai/');
+      await idleGuest(browser, '/chatpage/');
       await slowForumResource(browser);
       await visibleFrame(browser, true);
       await visibleFrame(browser, false);
@@ -1094,6 +1150,7 @@ try {
       await messageMenus(browser, true);
       await challenge(browser);
       await securityCheckRecovery(browser);
+      await checkChatNavigation(browser, server.origin, fixturePage);
       await restoreHistory(browser);
       console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus and history restore passed');
     } finally {

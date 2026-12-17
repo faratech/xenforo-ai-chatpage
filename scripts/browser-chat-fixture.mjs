@@ -48,8 +48,12 @@ export async function serve(dist, { compress = true, preload = false, workerTest
       return;
     }
     const encoded = compress && !['.webp', '.png'].includes(ext);
-    if (!files.has(path)) {
+    // A local revision exercises a real waiting worker without changing the
+    // release files or their URL. Only worker tests opt into the change.
+    const key = workerTest?.updated && path.endsWith('service-worker.js') ? path + ':updated' : path;
+    if (!files.has(key)) {
       let body = readFileSync(target);
+      if (key !== path) body = Buffer.concat([body, Buffer.from('\n// local update\n')]);
       if (embedded) {
         // Mirror the forum's fixed root AND the flex chain below it. A
         // viewport-height app would put the composer below the screen.
@@ -65,7 +69,7 @@ export async function serve(dist, { compress = true, preload = false, workerTest
           .replace('<body>', '<body><header class="p-header" style="height:70px"></header>')
         );
       }
-      files.set(path, encoded ? gzipSync(body, { level: 9 }) : body);
+      files.set(key, encoded ? gzipSync(body, { level: 9 }) : body);
     }
     if (workerTest) {
       if (path.startsWith('/chatpage/static/js/')) workerTest.requests.push(path);
@@ -75,7 +79,7 @@ export async function serve(dist, { compress = true, preload = false, workerTest
         await workerTest.release.promise;
       }
     }
-    const body = files.get(path);
+    const body = files.get(key);
     const allowed = workerTest ? "'self'" : "'none'";
     res.writeHead(200, {
       'Content-Type': mime[ext] + (encoded || ext === '.html' ? '; charset=utf-8' : ''),
