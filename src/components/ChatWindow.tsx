@@ -1014,8 +1014,6 @@ const ChatSession = ({
   const programmaticScrollRef = useRef(false);
   const programmaticScrollTimerRef = useRef<number | null>(null);
   const scrollPersistTimerRef = useRef<number | null>(null);
-  /** Fire-and-forget timers (focus restore, permalink highlight) cleared on unmount. */
-  const cosmeticTimersRef = useRef<Set<number>>(new Set());
   const scrollPositionsRef = useRef(initialChatState.scrollPositions);
   const pendingMessageTargetRef = useRef(initialChatState.messageTarget);
   const pendingApproachFocusRef = useRef<string | null>(null);
@@ -4134,19 +4132,16 @@ const ChatSession = ({
     setAutoFollow(true);
     const element = messagesContainerRef.current;
     if (!element) return;
+    // The jump button is about to disappear. Move focus now so a later
+    // scroll completion cannot steal it from the composer or Sources.
+    element.focus({ preventScroll: true });
     if (reduceMotion) {
       element.scrollTop = element.scrollHeight;
-      element.focus({ preventScroll: true });
       return;
     }
     skipNextAutoFollowRef.current = true;
     armProgrammaticScrollGuard(element);
     element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' });
-    const focusTimer = window.setTimeout(() => {
-      cosmeticTimersRef.current.delete(focusTimer);
-      element.focus({ preventScroll: true });
-    }, SMOOTH_SCROLL_SETTLE_MS);
-    cosmeticTimersRef.current.add(focusTimer);
   }, [armProgrammaticScrollGuard, reduceMotion]);
 
   /**
@@ -4395,8 +4390,6 @@ const ChatSession = ({
       window.clearTimeout(programmaticScrollTimerRef.current);
     }
     focusAnchor.current?.cancel();
-    for (const timerId of cosmeticTimersRef.current) window.clearTimeout(timerId);
-    cosmeticTimersRef.current.clear();
     persistScrollPositions();
     if (active && conversationsRef.current[active.conversationId] && !storageLoadUnavailableRef.current) {
       // Unmount (navigation/account switch) interrupted a turn; persist the

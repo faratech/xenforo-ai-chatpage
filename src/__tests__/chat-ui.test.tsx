@@ -3852,6 +3852,23 @@ describe('message scrolling', () => {
     expect(scrollIntoViewMock).not.toHaveBeenCalled();
   });
 
+  it('keeps the next keyboard target when a smooth jump finishes', async () => {
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    const pane = await findPane();
+    const input = screen.getByLabelText('Type your message');
+    fireEvent.scroll(pane);
+    const jump = await screen.findByRole('button', { name: 'Jump to latest' });
+    vi.useFakeTimers();
+    try {
+      jump.focus();
+      fireEvent.click(jump);
+      expect(pane).toHaveFocus();
+      input.focus();
+      act(() => { vi.advanceTimersByTime(1_000); });
+      expect(input).toHaveFocus();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('does not let a smooth jump cancel its own auto-follow', async () => {
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
     const pane = await findPane();
