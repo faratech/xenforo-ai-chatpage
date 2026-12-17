@@ -24,15 +24,26 @@ const open = async (context, id) => {
 async function holdPanels(page) {
   const { promise, resolve } = Promise.withResolvers();
   const pattern = /\/(?:chatPanels|chatDialogs|panels|Message)-[^/]+\.chunk\.js$/;
-  await page.route(pattern, async route => {
-    const fail = await promise;
-    if (fail) await route.abort();
-    else await route.continue();
-  }, { times: 4 });
+  const held = [];
+  let released = false;
+  const hold = route => {
+    if (released) return route.continue();
+    const request = promise.then(fail => fail ? route.abort() : route.continue());
+    held.push(request);
+    return request;
+  };
+  await page.route(pattern, hold);
   const requested = page.waitForRequest(pattern);
   await page.goto(server.origin + '/chatpage/', { waitUntil: 'domcontentloaded' });
   await requested;
-  return resolve;
+  return async (fail = false) => {
+    // Browsers can coalesce an import with its preload. Stop intercepting at
+    // the boundary of the failure under test, before the recovery navigation.
+    released = true;
+    resolve(fail);
+    await Promise.all(held);
+    await page.unroute(pattern, hold);
+  };
 }
 
 async function dismissDelayedControls(browser) {
@@ -56,7 +67,7 @@ async function dismissDelayedControls(browser) {
       assert.notEqual(await button.getAttribute('aria-expanded'), 'true');
     }
     await input.fill('Keep typing');
-    release();
+    await release();
     await page.getByRole('button', { name: 'Copy message content' }).first().waitFor();
     await page.locator('.wf-history-mobile-drawer').waitFor({ state: 'attached' });
     assert.equal(await page.getByRole('menu').count(), 0);
@@ -111,7 +122,7 @@ async function earlyTurn(browser, challenge) {
       assert.equal(await page.locator('.wf-user-bubble b').count(), 0);
       assert.equal(await page.getByRole('button', { name: 'Copy message content' }).count(), 0);
     }
-    release();
+    await release();
     if (challenge) {
       await page.getByRole('dialog', { name: 'Quick security check' }).waitFor();
       await page.waitForFunction(() => !!globalThis.chatLab.challenge);
@@ -177,7 +188,7 @@ async function earlyAttachment(browser) {
     await page.getByRole('button', { name: 'Attach screenshots or files', disabled: false }).waitFor();
     await page.locator('input[type=file]').setInputFiles(localFile);
     await page.getByText('Loading diagnostic review…').waitFor();
-    release();
+    await release();
     const dialog = page.getByRole('dialog', { name: 'Review diagnostic files' });
     await dialog.waitFor();
     assert.equal(await dialog.getByRole('textbox', { name: 'Reviewed text for report.txt' }).inputValue(), 'Synthetic review data');
@@ -467,7 +478,7 @@ async function greetingReload(browser) {
       await input.waitFor();
       assert.equal(await input.inputValue(), 'Unsent after reload');
       await input.fill('Kept typing during formatting');
-    } finally { release(); }
+    } finally { await release(); }
     await second.getByRole('button', { name: 'Copy message content' }).first().waitFor();
     assert.equal(await input.inputValue(), 'Kept typing during formatting');
     assert.deepEqual(errors, []);
@@ -628,7 +639,7 @@ async function failedPanelsDuringTurn(browser) {
     await page.getByRole('button', { name: 'Send message', disabled: false }).click();
     await page.waitForFunction(() => globalThis.chatLab.started);
     await input.fill('Keep this next draft');
-    release(true);
+    await release(true);
     await page.getByText(/Some chat controls could not load/).waitFor();
     await page.getByText(/FINALTEST/).first().waitFor();
     assert.equal(await page.evaluate(() => globalThis.chatLab.tokens.length), 1);
@@ -656,7 +667,7 @@ async function lateRestore(browser) {
     await second.waitForFunction(id => JSON.parse(globalThis.localStorage.getItem(globalThis.chatLab.key))
       .conversations[id]?.draft === 'Draft saved from the second tab', fixtureId(0));
     await first.bringToFront();
-    release();
+    await release();
     await first.locator(composer).waitFor();
     assert.equal(await first.locator(composer).inputValue(), 'Draft saved from the second tab');
     assert.deepEqual(errors, []);
