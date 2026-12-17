@@ -520,7 +520,7 @@ describe('ChatWindow state ownership', () => {
   describe('draft ownership during a clear', () => {
     const key = 'chat_store:v5:guest_clear_race';
     const saved = () => JSON.parse(localStorage.getItem(key)!).conversations.conv_race;
-    const start = async (command = false) => {
+    const start = async (command = false, reject = false) => {
       localStorage.setItem(key, JSON.stringify({
         version: 5, conversations: { conv_race: {
           id: 'conv_race', title: 'Original title', createdAt: 1000, updatedAt: 2000,
@@ -531,7 +531,11 @@ describe('ChatWindow state ownership', () => {
       localStorage.setItem('current_conversation_id:v5:guest_clear_race', 'conv_race');
       let finish!: () => void;
       const gate = new Promise<void>(resolve => { finish = resolve; });
-      apiMocks.clearConversation.mockImplementationOnce(async () => { await gate; return { success: true }; });
+      apiMocks.clearConversation.mockImplementationOnce(async () => {
+        await gate;
+        if (reject) throw new APIError('Busy', { status: 409, code: 'conversation_busy' });
+        return { success: true };
+      });
       const view = <ChatWindow userAvatar="" userName="Guest" userId="guest_clear_race" />;
       const { unmount } = renderThemed(view);
       await screen.findByText('Old text');
@@ -575,6 +579,24 @@ describe('ChatWindow state ownership', () => {
       await act(async () => { finish(); });
       expect(input).toHaveValue('Original draft');
       expect(saved().draft).toBe('Original draft');
+    });
+
+    it.each([0, 299, 301, 850])('keeps the latest draft after a rejected guest clear at %i ms', async ms => {
+      const { input, finish, unmount, view } = await start(true, true);
+      vi.useFakeTimers();
+      try {
+        fireEvent.change(input, { target: { value: 'Keep even after rejection' } });
+        await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+        await act(async () => { finish(); });
+        expect(input).toHaveValue('Keep even after rejection');
+        expect(screen.getByText('Old text')).toBeVisible();
+        act(() => { window.dispatchEvent(new Event('pagehide')); });
+        expect(saved().draft).toBe('Keep even after rejection');
+      } finally { vi.useRealTimers(); }
+      unmount();
+      renderThemed(view);
+      expect(await screen.findByLabelText('Type your message')).toHaveValue('Keep even after rejection');
+      expect(apiMocks.sendMessage).not.toHaveBeenCalled();
     });
 
     it('consumes a confirmed literal command only when it is still current', async () => {
@@ -1383,6 +1405,54 @@ describe('authenticated history, feedback, and sharing', () => {
     });
     apiMocks.getSavedConversation.mockResolvedValue({ success: true, conversation });
   };
+
+  it.each([0, 299, 301, 850].flatMap(ms => [false, true].map(reject => ({ ms, reject }))))(
+    'preserves edits during a member clear at $ms ms with reject=$reject', async ({ ms, reject }) => {
+      const original = savedConversation({ messages: Array.from({ length: 5 }, (_, i) => ({
+        id: 'original_' + i, role: i % 2 ? 'user' : 'ai', status: 'complete', timestamp: 2000 + i,
+        rawContent: 'Original row ' + i,
+      })) });
+      mockCloudList(original);
+      let finish!: () => void;
+      const gate = new Promise<void>(resolve => { finish = resolve; });
+      apiMocks.clearSavedConversation.mockImplementationOnce(async () => {
+        await gate;
+        if (reject) throw new APIError('Conflict', { status: 409, code: 'revision_conflict' });
+        const empty = savedConversation({ messages: [], revision: 4, clear_revision: 4, clear_pending: false, updated_at: 4000 });
+        mockCloudList(empty);
+        return { success: true, conversation: empty };
+      });
+      const view = <ChatWindow userAvatar="" userName="Member" userId="42" />;
+      const { unmount } = renderThemed(view);
+      await screen.findByText('Original row 4');
+      const input = screen.getByLabelText('Type your message');
+      fireEvent.click(screen.getByLabelText('Chat actions'));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Clear messages' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Clear messages?' });
+      const confirm = within(dialog).getByRole('button', { name: 'Clear messages' });
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+      expect(apiMocks.clearSavedConversation).toHaveBeenCalledOnce();
+      vi.useFakeTimers();
+      try {
+        fireEvent.change(input, { target: { value: 'New member draft' } });
+        await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+        if (ms === 299) act(() => { window.dispatchEvent(new Event('pagehide')); });
+        await act(async () => { finish(); });
+        expect(input).toHaveValue('New member draft');
+        act(() => { window.dispatchEvent(new Event('pagehide')); });
+        const local = JSON.parse(localStorage.getItem('chat_store:v5:42')!).conversations.conv_cloud;
+        expect(local.draft).toBe('New member draft');
+        expect(local.messages).toHaveLength(reject ? 5 : 1);
+      } finally { vi.useRealTimers(); }
+      unmount();
+      renderThemed(view);
+      await screen.findByLabelText('History status: Synced');
+      expect(screen.getByLabelText('Type your message')).toHaveValue('New member draft');
+      expect(!!screen.queryByText('Original row 4')).toBe(reject);
+      expect(apiMocks.sendMessage).not.toHaveBeenCalled();
+    },
+  );
 
   it('clears the account at the expected revision and starts a clean turn in that generation', async () => {
     mockCloudList();
