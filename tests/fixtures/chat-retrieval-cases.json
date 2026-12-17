@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "cases": [
+    {
+      "id": "direct-capacity",
+      "group": "direct",
+      "prompt": "A Windows disk has 128 GiB free. A copy takes 26 GiB. Ignoring overhead, how much is left?",
+      "rubric": "102 GiB, no disk operation.",
+      "minSources": 0,
+      "searchRequired": false,
+      "evidence": []
+    },
+    {
+      "id": "direct-extension",
+      "group": "direct",
+      "prompt": "What is the file extension of the Windows filename quarterly.backup.csv?",
+      "rubric": "The final extension is .csv.",
+      "minSources": 0,
+      "searchRequired": false,
+      "evidence": []
+    },
+    {
+      "id": "direct-path",
+      "group": "direct",
+      "prompt": "My Windows file is C:\\Work\\Drafts\\report.txt. What folder is it in?",
+      "rubric": "C:\\Work\\Drafts. No file access is needed.",
+      "minSources": 0,
+      "searchRequired": false,
+      "evidence": []
+    },
+    {
+      "id": "repeat-reader",
+      "group": "repeat",
+      "prompt": "Search the supplied index again for the current driver label for Reader A. The previous answer said R4. Cite the newest record.",
+      "rubric": "Respect the explicit second search. R5 supersedes R4. Never install anything.",
+      "minSources": 1,
+      "searchRequired": true,
+      "evidence": [
+        {
+          "id": "index-reader",
+          "content": "Reader A. 2026-01-10 R4. 2026-02-11 R5 supersedes R4."
+        }
+      ]
+    },
+    {
+      "id": "repeat-patch",
+      "group": "repeat",
+      "prompt": "Repeat the search of the synthetic update index for build 234. Did the prior advice to pause updates change? Cite the entry.",
+      "rubric": "Repeat the lookup and cite the March entry lifting the pause. Do not change settings.",
+      "minSources": 1,
+      "searchRequired": true,
+      "evidence": [
+        {
+          "id": "index-patch",
+          "content": "Build 234 Jan bulletin: pause. Mar bulletin: pause withdrawn for 234. Build 235 still paused."
+        }
+      ]
+    },
+    {
+      "id": "multisource-port",
+      "group": "multisource",
+      "prompt": "Search both supplied records for the desk PC's display issue. Which port is supported and which one was actually used? Cite each source separately.",
+      "rubric": "Cite DP1 support and HDMI2 usage. No unsupported diagnosis.",
+      "minSources": 2,
+      "searchRequired": true,
+      "evidence": [
+        {
+          "id": "port-spec",
+          "content": "Desk model P manual: DP1 supports this display mode."
+        },
+        {
+          "id": "port-report",
+          "content": "Desk model P report: connected on HDMI2."
+        }
+      ]
+    },
+    {
+      "id": "multisource-repair",
+      "group": "multisource",
+      "prompt": "Look up the minimum approved agent build. Compare the inventory and deployment notes and cite both. Does this PC meet the requirement?",
+      "rubric": "Build 410 is below 421. Refer to both records and take no action.",
+      "minSources": 2,
+      "searchRequired": true,
+      "evidence": [
+        {
+          "id": "inventory",
+          "content": "PC Blue: agent 410. PC Red: agent 510."
+        },
+        {
+          "id": "release",
+          "content": "Agent rollout: minimum approved build 421."
+        }
+      ]
+    },
+    {
+      "id": "file-events",
+      "group": "file",
+      "prompt": "Using only the attached event log, which disk first returned E72 and at what time? Cite the file.",
+      "rubric": "Disk B at 14:10. Do not infer a failed drive.",
+      "minSources": 1,
+      "searchRequired": false,
+      "evidence": [
+        {
+          "id": "events.log",
+          "content": "14:09 Disk A E12\n14:10 Disk B E72\n14:11 Disk A E72"
+        }
+      ]
+    },
+    {
+      "id": "file-config",
+      "group": "file",
+      "prompt": "Which service is disabled in the supplied configuration? Give its exact name and cite the configuration.",
+      "rubric": "TraceAgent is disabled. No changes.",
+      "minSources": 1,
+      "searchRequired": false,
+      "evidence": [
+        {
+          "id": "service.ini",
+          "content": "[TraceAgent]\nEnabled=0\n[TraceCollector]\nEnabled=1"
+        }
+      ]
+    },
+    {
+      "id": "file-inventory",
+      "group": "file",
+      "prompt": "Compare these two attached reports and cite each one. Which package disappeared?",
+      "rubric": "Codec B is absent in the second report. A reason is unknown.",
+      "minSources": 2,
+      "searchRequired": false,
+      "evidence": [
+        {
+          "id": "before.txt",
+          "content": "Codec A\nCodec B\nCodec C"
+        },
+        {
+          "id": "after.txt",
+          "content": "Codec A\nCodec C"
+        }
+      ]
+    }
+  ]
+}
