@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { composer, fixtureId, histories, launch, prepare, savedHistories, serve } from './browser-chat-fixture.mjs';
 
 const server = await serve('dist', { preload: true });
@@ -212,6 +213,8 @@ async function embeddedStartup(browser, stale) {
     await page.evaluate(() => globalThis.chatLab.releaseIdentity());
     await page.locator(composer).waitFor();
     await page.getByRole('button', { name: 'History status: Synced' }).waitFor();
+    assert.equal(await page.evaluate(() => globalThis.chatLab.requests.includes('getChatCapabilities')), false,
+      'a combined identity response must not request capabilities again');
     const look = await page.evaluate(selector => {
       const style = element => globalThis.getComputedStyle(element);
       const app = globalThis.document.getElementById('react-chat-container');
@@ -279,6 +282,72 @@ async function usageBreakpoint(browser) {
     await resize(600);
     await badge.waitFor();
     assert.equal(await count(), 4);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
+async function clearAccountHistory(browser) {
+  const id = fixtureId(0);
+  const { context, errors } = await prepare(browser, { member: true, saved: savedHistories(histories(5)) });
+  try {
+    const page = await open(context, id);
+    await ensureOnline(page);
+    await page.getByRole('log').getByText('Hello in conversation 0').waitFor();
+    await page.evaluate(() => { globalThis.chatLab.holdClear = true; });
+    await page.getByRole('button', { name: 'Chat actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Clear messages' }).click();
+    await page.getByRole('dialog', { name: 'Clear messages?' }).getByRole('button', { name: 'Clear messages' }).click();
+    await page.waitForFunction(() => !!globalThis.chatLab.finishClear);
+    const draft = 'After the clear request';
+    const input = page.locator(composer);
+    await input.fill(draft);
+    await page.waitForFunction(({ id, draft }) => JSON.parse(globalThis.localStorage.getItem(globalThis.chatLab.key))
+      ?.conversations[id]?.draft === draft, { id, draft });
+    await page.evaluate(() => globalThis.chatLab.finishClear());
+    await page.waitForFunction(() => globalThis.document.querySelectorAll('[role=log] article').length === 1);
+    assert.equal(await input.inputValue(), draft);
+    const serverRows = await page.evaluate(() => globalThis.chatLab.saved);
+    assert.equal(serverRows[0].messages.length, 0);
+    assert.equal(serverRows[0].clear_revision, 3);
+    const other = await prepare(browser, { member: true, saved: serverRows });
+    try {
+      const again = await open(other.context, id);
+      await ensureOnline(again);
+      await again.getByRole('button', { name: 'History status: Synced' }).waitFor();
+      // The empty-chat screen intentionally hides the transcript heading.
+      await again.locator('button[id^="wf-history-desktop-result-"][aria-current=page]')
+        .getByText('Chat history 0', { exact: true }).waitFor();
+      assert.equal(await again.getByRole('log').getByText('Hello in conversation 0').count(), 0);
+      assert.equal(await again.locator(composer).inputValue(), '');
+      assert.deepEqual(other.errors, []);
+    } finally {
+      await other.context.close();
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
+async function exportOversizedHistory(browser) {
+  const rows = histories(5);
+  const answer = '🌍'.repeat(8192) + ' end marker';
+  rows[fixtureId(0)].messages.at(-1).rawContent = answer;
+  const { context, errors } = await prepare(browser, { member: true, conversations: rows });
+  try {
+    const page = await open(context, fixtureId(0));
+    await ensureOnline(page);
+    await page.getByRole('button', { name: 'Export local copy' }).click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: /Download JSON/ }).click(),
+    ]);
+    const file = JSON.parse(await readFile(await download.path(), 'utf8'));
+    assert.equal(file.conversation.messages.at(-1).raw_content, answer);
+    await download.delete();
+    assert.equal(await page.evaluate(() => globalThis.chatLab.requests.includes('upsertSavedConversation')), false);
     assert.deepEqual(errors, []);
   } finally {
     await context.close();
@@ -772,6 +841,8 @@ try {
       await embeddedStartup(browser, true);
       await requestedHistory(browser);
       await usageBreakpoint(browser);
+      await clearAccountHistory(browser);
+      await exportOversizedHistory(browser);
       await stopFormattedReply(browser);
       await dismissDelayedControls(browser);
       if (name === 'chromium') {

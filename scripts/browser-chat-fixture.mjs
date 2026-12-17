@@ -122,7 +122,12 @@ export async function prepare(browser, {
       }));
       storage.setItem('current_conversation_id:v5:' + user, Object.keys(conversations)[0]);
     }
-    const lab = globalThis.chatLab = { key, requests: [], tokens: [], events: [], attempts: [], details: [] };
+    const lab = globalThis.chatLab = { key, requests: [], tokens: [], events: [], attempts: [], details: [], saved };
+    const capabilities = {
+      success: true, version: 1, modes: ['chat'],
+      features: { branches: true, diagnostics: true },
+      limits: { max_attachments: 4, max_image_bytes: 8388608, max_text_file_bytes: 1048576, max_total_text_bytes: 131072, max_total_image_bytes: 10485760 },
+    };
     globalThis.turnstile = {
       render(_element, config) { lab.challenge = config; return 'local-widget'; },
       reset() {}, remove() {},
@@ -144,16 +149,13 @@ export async function prepare(browser, {
       }
       if (action === 'getUserData') return reply({
         user_id: user, identity_id: '1'.repeat(64), name: 'Fixture', avatar: '/chatpage/bot-avatar.webp', csrf_token: 'synthetic',
+        ...(!holdCapabilities ? { capabilities } : {}),
       });
       if (action === 'getChatCapabilities' && holdCapabilities) {
         const fail = await new Promise(resolve => { lab.releaseCapabilities = resolve; });
         if (fail) return reply({ code: 'unavailable' }, 503);
       }
-      if (action === 'getChatCapabilities') return reply({
-        success: true, version: 1, modes: ['chat'],
-        features: { branches: true, diagnostics: true },
-        limits: { max_attachments: 4, max_image_bytes: 8388608, max_text_file_bytes: 1048576, max_total_text_bytes: 131072, max_total_image_bytes: 10485760 },
-      });
+      if (action === 'getChatCapabilities') return reply(capabilities);
       if (action === 'getUsage') return lab.failUsage ? reply({ code: 'unavailable' }, 503)
         : reply({ logged_in: member, limit: 10, used: 0 });
       if (action === 'listSavedConversations') return reply({
@@ -170,6 +172,27 @@ export async function prepare(browser, {
         detail.received = performance.now();
         const conversation = saved.find(row => row.id === id);
         return conversation ? reply({ success: true, conversation }) : reply({ code: 'not_found' }, 404);
+      }
+      if (action === 'clearSavedConversation' || action === 'upsertSavedConversation') {
+        if (!member || request._xfToken !== 'synthetic' || request.expected_identity_id !== '1'.repeat(64)) {
+          return reply({ code: 'identity_changed' }, 409);
+        }
+        const id = request.client_conversation_id ?? request.conversation.id;
+        const existing = saved.find(r => r.id === id);
+        if ((existing?.revision ?? 0) !== request.expected_revision) return reply({ code: 'revision_conflict' }, 409);
+        const nextRevision = request.expected_revision + 1;
+        const row = existing ?? { id, metadata_revision: 0, pinned_at: null, archived_at: null, created_at: Date.now() };
+        if (action === 'clearSavedConversation') {
+          if (!request.operation_id || request.clear_intent !== 'user_confirmed_v1') return reply({ code: 'invalid_request' }, 400);
+          if (lab.holdClear) await new Promise(resolve => { lab.finishClear = resolve; });
+          Object.assign(row, { title: request.title, messages: [], clear_revision: nextRevision, clear_pending: false });
+        } else {
+          if ((request.conversation.clear_revision ?? 0) !== (row.clear_revision ?? 0)) return reply({ code: 'conversation_cleared' }, 409);
+          Object.assign(row, request.conversation);
+        }
+        Object.assign(row, { updated_at: Date.now(), revision: nextRevision, message_count: row.messages.length });
+        if (!existing) saved.push(row);
+        return reply({ success: true, conversation: row });
       }
       if (action === 'clientTelemetry') { lab.events.push(request); return reply({ success: true }); }
       if (!message) throw new Error('Unexpected chat action ' + action);
