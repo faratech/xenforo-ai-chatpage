@@ -49,7 +49,28 @@ function wfChatSupportConversationMetadata(int $owner, string $conversationId): 
 {
     if (!wfChatSupportSchemaReady()) return [];
     $row = \XF::db()->fetchRow('SELECT lineage_json FROM openai_chatpage_conversation_context WHERE owner_user_id = ? AND client_conversation_id = ?', [$owner, $conversationId]);
-    if (!$row) return [];
+    return $row ? wfChatSupportContextMetadata($row) : [];
+}
+
+/** Resolve exactly the IDs left after dropping the inventory cursor lookahead. */
+function wfChatSupportPageMetadata(int $owner, array $ids): array
+{
+    if (!$ids || !wfChatSupportSchemaReady()) return [];
+    if (count($ids) > 50) throw new InvalidArgumentException('History page exceeds the limit');
+    $slots = implode(',', array_fill(0, count($ids), '?'));
+    $rows = \XF::db()->fetchAll("
+        SELECT client_conversation_id, lineage_json FROM openai_chatpage_conversation_context
+        WHERE owner_user_id = ? AND client_conversation_id IN ($slots)
+    ", [$owner, ...$ids]);
+    $map = [];
+    foreach ($rows as $row) {
+        $map[$row['client_conversation_id']] = wfChatSupportContextMetadata($row);
+    }
+    return $map;
+}
+
+function wfChatSupportContextMetadata(array $row): array
+{
     $out = ['mode' => 'chat'];
     $lineage = wfChatSupportNormalizeLineage(wfChatProductDecodeJson($row['lineage_json'] ?? ''));
     if ($lineage !== null) $out['lineage'] = $lineage;
