@@ -134,6 +134,7 @@ interface SendMessagePayload {
   expected_identity_id?: string;
   captcha_token?: string;
   client_conversation_id?: string;
+  clear_revision?: number;
   reset_conversation?: boolean;
   has_local_history?: boolean;
   history?: ChatMessageHistoryItem[];
@@ -618,6 +619,7 @@ export class ChatAPI {
       captchaToken?: string;
       conversationId?: string;
       resetConversation?: boolean;
+      clearRevision?: number;
       history?: ChatMessageHistoryItem[];
       attachmentIds?: string[];
       turnId?: string;
@@ -653,6 +655,7 @@ export class ChatAPI {
     if (this.expectedIdentityId) payload.expected_identity_id = this.expectedIdentityId;
     if (captchaToken) payload.captcha_token = captchaToken;
     if (conversationId) payload.client_conversation_id = conversationId;
+    if (options.clearRevision) payload.clear_revision = options.clearRevision;
     if (resetConversation) payload.reset_conversation = true;
     if (history?.length) {
       if (resetConversation || includeHistory) payload.history = history;
@@ -1289,6 +1292,28 @@ export class ChatAPI {
         client_conversation_id: conversationId,
       })),
     });
+  }
+
+  static async clearSavedConversation(
+    request: { id: string; title: string; expectedRevision: number; operationId: string; resumeOnly?: boolean },
+    signal: AbortSignal,
+  ): Promise<SavedConversationResponse> {
+    const result = await fetchAPI<SavedConversationResponse>(ENV.ENDPOINTS.CHAT, {
+      method: 'POST', signal,
+      body: JSON.stringify(this.protectedPayload({
+        action: 'clearSavedConversation', client_conversation_id: request.id,
+        title: request.title, expected_revision: request.expectedRevision,
+        operation_id: request.operationId, resume_only: !!request.resumeOnly, clear_intent: 'user_confirmed_v1',
+      })),
+    });
+    const row = result?.conversation;
+    if (result?.success !== true || row?.id !== request.id || !Array.isArray(row.messages)
+      || row.messages.length || row.message_count !== 0 || typeof row.clear_pending !== 'boolean'
+      || row.clear_revision !== row.revision
+      || row.revision !== request.expectedRevision + (request.resumeOnly ? 0 : 1)) {
+      throw new APIError('Could not confirm the saved clear', { code: 'conversation_clear_unconfirmed' });
+    }
+    return result;
   }
 
   static async upsertSavedConversation(

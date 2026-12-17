@@ -12,6 +12,9 @@ export interface SavedConversationSummary {
   id: string;
   title: string;
   revision: number;
+  /** Explicit clears fence stale clients independently of the content clock. */
+  clear_revision?: number;
+  clear_pending?: boolean;
   /** Independent optimistic lock for sidebar-only metadata changes. */
   metadata_revision: number;
   pinned_at: number | null;
@@ -28,6 +31,7 @@ export interface SavedConversation extends SavedConversationSummary {
 
 export interface SavedConversationDraft {
   id: string;
+  clear_revision?: number;
   title: string;
   messages: Message[];
   created_at?: number;

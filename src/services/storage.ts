@@ -230,6 +230,11 @@ const normalizeConversation = (id: string, value: unknown): Conversation | null 
   if (typeof value.cloudRevision === 'number' && Number.isSafeInteger(value.cloudRevision) && value.cloudRevision > 0) {
     conversation.cloudRevision = value.cloudRevision;
   }
+  if (typeof value.clearRevision === 'number' && Number.isSafeInteger(value.clearRevision)
+    && value.clearRevision > 0 && value.clearRevision <= (conversation.cloudRevision ?? 0)) {
+    conversation.clearRevision = value.clearRevision;
+    conversation.clearPending = value.clearPending === true;
+  }
   if (typeof value.cloudUpdatedAt === 'number' && Number.isFinite(value.cloudUpdatedAt)) {
     conversation.cloudUpdatedAt = value.cloudUpdatedAt;
   }
@@ -422,16 +427,21 @@ export const mergeStores = (local: ChatStoreV5, remote: ChatStoreV5): ChatStoreV
       conversations[id] = conversation;
       continue;
     }
-    const contentWinner = conversation.updatedAt > existing.updatedAt ? conversation : existing;
+    // A stale tab's wall clock can run ahead of the server. Once a clear
+    // advances, never merge a pre-clear transcript back into the new one.
+    const generation = (conversation.clearRevision ?? 0) - (existing.clearRevision ?? 0);
+    const contentWinner = generation !== 0
+      ? (generation > 0 ? conversation : existing)
+      : conversation.updatedAt > existing.updatedAt ? conversation : existing;
     const draftWinner = (conversation.draftUpdatedAt ?? 0) > (existing.draftUpdatedAt ?? 0)
       ? conversation
       : existing;
-    const cloudWinner = (conversation.cloudRevision ?? 0) > (existing.cloudRevision ?? 0)
+    const cloudWinner = generation !== 0 ? contentWinner : (conversation.cloudRevision ?? 0) > (existing.cloudRevision ?? 0)
       ? conversation
       : existing;
     const metadataWinner = selectMetadataWinner(existing, conversation);
     const otherContent = contentWinner === existing ? conversation : existing;
-    const priorMessages = new Map(otherContent.messages.map(message => [message.id, message]));
+    const priorMessages = new Map((generation ? [] : otherContent.messages).map(message => [message.id, message]));
     conversations[id] = {
       ...contentWinner,
       lineage: contentWinner.lineage ?? otherContent.lineage,
@@ -442,6 +452,7 @@ export const mergeStores = (local: ChatStoreV5, remote: ChatStoreV5): ChatStoreV
       draft: draftWinner.draft,
       draftUpdatedAt: draftWinner.draftUpdatedAt,
       cloudRevision: cloudWinner.cloudRevision,
+      clearPending: generation ? contentWinner.clearPending : existing.clearPending && conversation.clearPending,
       cloudUpdatedAt: cloudWinner.cloudUpdatedAt,
       cloudReadAt: Math.max(existing.cloudReadAt ?? 0, conversation.cloudReadAt ?? 0) || undefined,
       cloudSyncedLocalUpdatedAt: cloudWinner.cloudSyncedLocalUpdatedAt,

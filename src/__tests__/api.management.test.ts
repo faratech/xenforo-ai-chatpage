@@ -33,6 +33,27 @@ afterEach(() => {
 });
 
 describe('attachment and share management API contracts', () => {
+  it('requires an authoritative empty revision for explicit account clears', async () => {
+    const row = { id: 'conv_1', revision: 5, clear_revision: 5, clear_pending: true, messages: [], message_count: 0 };
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ success: true, conversation: row }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, conversation: { ...row, id: 'other' } }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, conversation: { ...row, revision: 6 } }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, conversation: { ...row, clear_pending: false } })));
+    const args = { id: 'conv_1', title: 'Keep title', expectedRevision: 4, operationId: 'op_clear' };
+    const signal = new AbortController().signal;
+    expect((await ChatAPI.clearSavedConversation(args, signal)).conversation.clear_pending).toBe(true);
+    expect(jsonBodyAt(0)).toMatchObject({
+      action: 'clearSavedConversation', expected_identity_id: 'identity_management', _xfToken: 'csrf_management',
+      expected_revision: 4, clear_intent: 'user_confirmed_v1', client_conversation_id: 'conv_1', operation_id: 'op_clear',
+    });
+    for (let i = 0; i < 2; i++) {
+      await expect(ChatAPI.clearSavedConversation(args, signal)).rejects.toMatchObject({ code: 'conversation_clear_unconfirmed' });
+    }
+    await ChatAPI.clearSavedConversation({ ...args, expectedRevision: 5, resumeOnly: true }, signal);
+    expect(jsonBodyAt(3).resume_only).toBe(true);
+  });
+
   it('marks only explicitly confirmed single-chat deletions on the wire', async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(jsonResponse({ success: true }))));
     await ChatAPI.deleteConversation('conv_1');

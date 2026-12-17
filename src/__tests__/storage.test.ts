@@ -13,6 +13,22 @@ import {
   storageKeys,
 } from '../services/storage';
 
+it('never resurrects a pre-clear transcript on cross-tab merge, even with clock skew', () => {
+  const stale = { ...emptyStore(), conversations: { c: conversation('c', 99000, {
+    cloudRevision: 2, draft: 'Stays local', draftUpdatedAt: 10000,
+    messages: [{ role: 'user', rawContent: 'Removed', id: 'before', timestamp: 1 }],
+  }) } };
+  const cleared = { ...emptyStore(), conversations: { c: conversation('c', 3000, {
+    cloudRevision: 3, clearRevision: 3, clearPending: true, messages: [],
+  }) } };
+  for (const merged of [mergeStores(stale, cleared), mergeStores(cleared, stale)]) {
+    const restored = parseStore(serializeStore(merged))!;
+    expect(restored.conversations.c).toMatchObject({
+      messages: [], clearRevision: 3, clearPending: true, draft: 'Stays local',
+    });
+  }
+});
+
 interface FakeStorage extends Storage {
   /** When set, setItem for this key throws QuotaExceededError this many times. */
   failWrites: (key: string, times: number) => void;

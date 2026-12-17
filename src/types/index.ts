@@ -75,6 +75,8 @@ export interface Conversation {
   draftUpdatedAt?: number;
   /** Optimistic-lock metadata for authenticated cloud history. */
   cloudRevision?: number;
+  clearRevision?: number;
+  clearPending?: boolean;
   cloudUpdatedAt?: number;
   /** Local start time of the last authoritative detail read. Never sent upstream. */
   cloudReadAt?: number;

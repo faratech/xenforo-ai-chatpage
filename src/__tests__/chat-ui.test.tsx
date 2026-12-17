@@ -9,6 +9,7 @@ const apiMocks = vi.hoisted(() => ({
   sendMessage: vi.fn(),
   getUsage: vi.fn(),
   clearConversation: vi.fn(),
+  clearSavedConversation: vi.fn(),
   deleteConversation: vi.fn(),
   playTTS: vi.fn(),
   stopAudio: vi.fn(),
@@ -49,6 +50,7 @@ vi.mock('../services/api', async importOriginal => {
       sendMessage: apiMocks.sendMessage,
       getUsage: apiMocks.getUsage,
       clearConversation: apiMocks.clearConversation,
+      clearSavedConversation: apiMocks.clearSavedConversation,
       deleteConversation: apiMocks.deleteConversation,
       listSavedConversations: apiMocks.listSavedConversations,
       getSavedConversation: apiMocks.getSavedConversation,
@@ -153,6 +155,7 @@ beforeEach(() => {
   apiMocks.sendMessage.mockReset();
   apiMocks.getUsage.mockReset().mockResolvedValue({ logged_in: true, used: 1, limit: 10 });
   apiMocks.clearConversation.mockReset().mockResolvedValue({ success: true });
+  apiMocks.clearSavedConversation.mockReset();
   apiMocks.deleteConversation.mockReset().mockResolvedValue({ success: true });
   apiMocks.playTTS.mockReset().mockResolvedValue(undefined);
   apiMocks.stopAudio.mockReset();
@@ -1380,6 +1383,53 @@ describe('authenticated history, feedback, and sharing', () => {
     });
     apiMocks.getSavedConversation.mockResolvedValue({ success: true, conversation });
   };
+
+  it('clears the account at the expected revision and starts a clean turn in that generation', async () => {
+    mockCloudList();
+    apiMocks.clearSavedConversation.mockResolvedValueOnce({ success: true, conversation: savedConversation({
+      clear_revision: 4, clear_pending: false, revision: 4, updated_at: 4100, messages: [],
+    }) });
+    renderThemed(<ChatWindow userAvatar="" userName="Member" userId="42" />);
+    await screen.findByText('Cloud answer');
+    fireEvent.click(screen.getByLabelText('Chat actions'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Clear messages' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Clear messages?' });
+    expect(dialog).toHaveTextContent(/share links/i);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear messages' }));
+    await waitFor(() => expect(apiMocks.clearSavedConversation).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'conv_cloud', expectedRevision: 3, operationId: expect.any(String), title: 'Cloud chat',
+    }), expect.any(AbortSignal)));
+    expect(apiMocks.clearConversation).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText('Cloud answer')).toBeNull());
+    const saved = JSON.parse(localStorage.getItem('chat_store:v5:42')!).conversations.conv_cloud;
+    expect(saved).toMatchObject({ title: 'Cloud chat', clearRevision: 4, cloudRevision: 4 });
+    expect(saved.messages).toHaveLength(1);
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'New reply', annotations: [] });
+    fireEvent.change(screen.getByLabelText('Type your message'), { target: { value: 'Fresh question' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByText('New reply');
+    expect(apiMocks.sendMessage.mock.calls[0][1]).toMatchObject({ clearRevision: 4, history: [] });
+  });
+
+  it('applies an account clear over a future-dated offline copy and finishes pending cleanup', async () => {
+    const stale = { id: 'conv_cloud', title: 'Stale', createdAt: 1000, updatedAt: Date.now() + 60000,
+      messages: savedConversation().messages, cloudRevision: 3, draft: 'Do not lose me', draftUpdatedAt: 8900 };
+    localStorage.setItem('chat_store:v5:42', JSON.stringify({ version: 5, conversations: { conv_cloud: stale },
+      tombstones: {}, pendingServerDeletions: {}, trimmed: {} }));
+    localStorage.setItem('current_conversation_id:v5:42', 'conv_cloud');
+    const remote = savedConversation({ clear_revision: 4, clear_pending: true, revision: 4, messages: [], updated_at: 7600 });
+    mockCloudList(remote);
+    apiMocks.clearSavedConversation.mockResolvedValueOnce({ success: true, conversation: { ...remote, clear_pending: false } });
+    renderThemed(<ChatWindow userAvatar="" userName="Member" userId="42" />);
+    await screen.findByLabelText('History status: Synced');
+    expect(apiMocks.clearSavedConversation).toHaveBeenCalledWith(expect.objectContaining({
+      resumeOnly: true, expectedRevision: 4, id: 'conv_cloud',
+    }), expect.any(AbortSignal));
+    expect(screen.queryByText('Cloud answer')).toBeNull();
+    expect(screen.getByLabelText('Type your message')).toHaveValue('Do not lose me');
+    expect(apiMocks.upsertSavedConversation).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem('chat_store:v5:42')!).conversations.conv_cloud.messages).toHaveLength(1);
+  });
 
   it('rehydrates a surviving account chat after a legacy browser queued an ambiguous delete', async () => {
     mockCloudList();

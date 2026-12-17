@@ -230,10 +230,13 @@ const missingSavedChat = (error: unknown): error is APIError =>
 // Reuse leaves needsServerResync intact, including interrupted turns and forks.
 const matchesSavedSummary = (local: Conversation | undefined, saved: SavedConversationSummary): boolean =>
   !!local
+  && !local.clearPending && !saved.clear_pending
+  && (local.clearRevision ?? 0) === (saved.clear_revision ?? 0)
   && local.cloudRevision === saved.revision
   && local.cloudUpdatedAt === saved.updated_at
   && local.cloudSyncedLocalUpdatedAt === local.updatedAt
-  && local.messages.length === saved.message_count
+  && (local.messages.length === saved.message_count
+    || (saved.message_count === 0 && !!saved.clear_revision && local.messages.length === 1 && local.messages[0].id.endsWith('_welcome')))
   && local.title === saved.title
   && (local.metadataRevision ?? 0) === (saved.metadata_revision ?? 0)
   && (local.pinnedAt ?? null) === saved.pinned_at
@@ -249,12 +252,14 @@ const savedConversationToLocal = (
 ): Conversation => ({
   id: saved.id,
   title: saved.title,
-  messages: saved.messages,
+  messages: !saved.messages.length && saved.clear_revision ? [createWelcomeMessage(MEMBER_WELCOME)] : saved.messages,
   createdAt: saved.created_at,
   updatedAt: saved.updated_at,
   ...(local?.draft !== undefined ? { draft: local.draft } : {}),
   ...(local?.draftUpdatedAt !== undefined ? { draftUpdatedAt: local.draftUpdatedAt } : {}),
   cloudRevision: saved.revision,
+  clearRevision: saved.clear_revision || undefined,
+  clearPending: !!saved.clear_pending,
   cloudUpdatedAt: saved.updated_at,
   cloudSyncedLocalUpdatedAt: saved.updated_at,
   ...(preserveLocalMetadata && local ? {
@@ -263,7 +268,7 @@ const savedConversationToLocal = (
     pinnedAt: local.pinnedAt,
     archivedAt: local.archivedAt,
   } : savedMetadata(saved)),
-  needsServerResync: true,
+  needsServerResync: !(saved.clear_revision && !saved.messages.length),
   ...(saved.lineage ? { lineage: saved.lineage } : local?.lineage ? { lineage: local.lineage } : {}),
 });
 
@@ -284,7 +289,9 @@ const mergeSavedRecord = (
 ): Conversation => {
   if (local && (local.cloudRevision ?? 0) > saved.revision) return local;
   const preserve = pendingMetadata || (local?.metadataRevision ?? 0) > saved.metadata_revision;
-  if (local && local.updatedAt > saved.updated_at) {
+  if (local && (local.clearRevision ?? 0) > (saved.clear_revision ?? 0)) return local;
+  if (local && local.updatedAt > saved.updated_at && (local.clearRevision ?? 0) === (saved.clear_revision ?? 0)
+    && !local.clearPending && !saved.clear_pending) {
     return {
       ...local,
       cloudRevision: saved.revision,
@@ -867,7 +874,7 @@ const ChatSession = ({
   const [bulkDeleteConversationIds, setBulkDeleteConversationIds] = useState<readonly string[]>([]);
   const [clearDialog, setClearDialog] = useState<{ id: string; typed: boolean }>();
   const clearConversationId = clearDialog?.id;
-  const activeClear = useRef<{ id: string; operation: string; controller: AbortController } | null>(null);
+  const activeClear = useRef<{ id: string; operationId: string; controller: AbortController } | null>(null);
   useEffect(() => () => {
     activeClear.current?.controller.abort();
     activeClear.current = null;
@@ -1609,6 +1616,7 @@ const ChatSession = ({
   ): Promise<boolean> => {
     const snapshot = conversationsRef.current[conversationId];
     if (!snapshot || !cloudSyncable(snapshot) || isGuest) return true;
+    if (snapshot.clearPending || activeClear.current?.id === conversationId) return false;
     if (cloudSyncPausedRef.current || signal.aborted) return false;
     setCloudStatus('saving');
     setCloudError('');
@@ -1616,6 +1624,7 @@ const ChatSession = ({
 
     const upsert = (conversation: Conversation, revision: number) => ChatAPI.upsertSavedConversation({
       id: conversation.id,
+      ...(conversation.clearRevision ? { clear_revision: conversation.clearRevision } : {}),
       title: conversation.title,
       messages: conversation.messages,
       created_at: conversation.createdAt,
@@ -1636,14 +1645,17 @@ const ChatSession = ({
         removeRemotelyDeletedConversation(conversationId, true, true);
         return true;
       }
-      if (error instanceof APIError && error.code === 'revision_conflict') {
+      if (error instanceof APIError && (error.code === 'revision_conflict'
+        || error.code === 'conversation_cleared' || error.code === 'clear_pending')) {
         try {
           const { conversation: remote } = await ChatAPI.getSavedConversation(conversationId, { signal });
           if (cloudSyncPausedRef.current || signal.aborted) return false;
           const latestLocal = conversationsRef.current[conversationId];
-          if (!latestLocal || remote.updated_at >= latestLocal.updatedAt) {
+          if (!latestLocal || remote.updated_at >= latestLocal.updatedAt
+            || (remote.clear_revision ?? 0) > (latestLocal.clearRevision ?? 0) || remote.clear_pending) {
             applyCloudWinner(remote);
-            return true;
+            if (remote.clear_pending) setCloudRefreshGeneration(value => value + 1);
+            return !remote.clear_pending;
           }
           const retried = await upsert(latestLocal, remote.revision);
           if (cloudSyncPausedRef.current || signal.aborted) return false;
@@ -2454,7 +2466,7 @@ const ChatSession = ({
           detailIds.unshift(requestedId);
         }
         const readAt = Date.now();
-        const inFlight = (id: string) => activeTurnRef.current?.conversationId === id
+        const inFlight = (id: string) => activeTurnRef.current?.conversationId === id || activeClear.current?.id === id
           || pendingCaptchaRef.current?.params.conversationId === id;
         const applyDetails = (records: SavedConversation[]) => {
           // Read the current state both times. Typing, switching, attachments
@@ -2508,8 +2520,19 @@ const ChatSession = ({
         // Publish only the requested record early. The background merge
         // excludes it so a send, draft or metadata edit cannot be replayed.
         const settled = await settleLimited(detailIds.map(id => async () => {
-          const { conversation } = await ChatAPI.getSavedConversation(id, { signal: controller.signal });
+          let { conversation } = await ChatAPI.getSavedConversation(id, { signal: controller.signal });
           if (conversation.id !== id) throw new Error('Unexpected cloud conversation');
+          if (conversation.clear_pending && active && !controller.signal.aborted && !inFlight(id)) {
+            try {
+              ({ conversation } = await ChatAPI.clearSavedConversation({
+                id, title: conversation.title, operationId: messageId('_resume'),
+                expectedRevision: conversation.revision, resumeOnly: true,
+              }, controller.signal));
+            } catch {
+              // Retain the empty authoritative copy and expose Retry even
+              // when the cleanup cannot be completed on this connection.
+            }
+          }
           if (id === priorityId && detailIds.length > 1 && active && !controller.signal.aborted
             && tombstonesRef.current[id] === undefined && !inFlight(id)
             && (initialHydration && !cloudInitialSelectionResolvedRef.current
@@ -2532,7 +2555,9 @@ const ChatSession = ({
         });
         const merged = applyDetails(remaining);
 
-        let bootstrapSucceeded = !tombstoneDeleteFailed && !detailReadFailed;
+        const cleanupPending = Object.values(merged).some(row => row.clearPending);
+        let bootstrapSucceeded = !tombstoneDeleteFailed && !detailReadFailed && !cleanupPending;
+        if (cleanupPending) setCloudError('Messages cleared. Provider cleanup is pending. Retry sync before sending in that chat.');
         let alreadyUploaded = false;
         try { alreadyUploaded = localStorage.getItem(cloudBootstrapStorageKey(userId)) === 'complete'; } catch { /* optional */ }
         const uploadIds = Object.values(merged)
@@ -2846,7 +2871,7 @@ const ChatSession = ({
     if (activeClear.current || isClearingRef.current || activeTurnRef.current) return;
     const snapshot = foldPendingDrafts(conversationsRef.current)[conversationId];
     if (!snapshot || tombstonesRef.current[conversationId] !== undefined) return;
-    const operation = { id: conversationId, operation: generateTurnId(), controller: new AbortController() };
+    const operation = { id: conversationId, operationId: messageId('_clear'), controller: new AbortController() };
     activeClear.current = operation;
     const revision = draftRevisionRef.current;
     const command = typed && snapshot.draft?.trim().toLowerCase() === '/clear';
@@ -2854,7 +2879,15 @@ const ChatSession = ({
     setBusyAction('Clearing messages…');
     setErrorMessage('');
     try {
-      await ChatAPI.clearConversation(conversationId);
+      let account: SavedConversation | undefined;
+      if (isGuest) await ChatAPI.clearConversation(conversationId);
+      else {
+        const response = await ChatAPI.clearSavedConversation({
+          id: conversationId, expectedRevision: snapshot.cloudRevision ?? 0,
+          title: snapshot.title, operationId: operation.operationId, resumeOnly: !!snapshot.clearPending,
+        }, operation.controller.signal);
+        account = response.conversation;
+      }
       if (operation !== activeClear.current || tombstonesRef.current[conversationId] !== undefined) return;
       // The debounce timer, pagehide and storage events can each advance the
       // draft independently of React's last render while the request runs.
@@ -2865,11 +2898,24 @@ const ChatSession = ({
       const nextDraft = consume ? '' : latest.draft ?? '';
       const draftAt = consume ? Math.max(Date.now(), (latest.draftUpdatedAt ?? 0) + 1) : latest.draftUpdatedAt;
       delete pendingDraftsRef.current[conversationId];
-      updateConversationById(conversationId, current => ({
-        messages: [createWelcomeMessage(welcomeMessage)],
-        ...((current.draftUpdatedAt ?? 0) <= (draftAt ?? 0) ? { draft: nextDraft, draftUpdatedAt: draftAt } : {}),
-        needsServerResync: false,
-      }));
+      const cleared = account ? savedConversationToLocal(account, latest) : {
+        ...latest, messages: [createWelcomeMessage(welcomeMessage)], updatedAt: Date.now(), needsServerResync: false,
+      };
+      setConversations(previous => {
+        const current = previous[conversationId];
+        if (!current || (current.cloudRevision ?? 0) > (cleared.cloudRevision ?? 0)) return previous;
+        const newer = (current.draftUpdatedAt ?? 0) > (draftAt ?? 0);
+        const next = { ...previous, [conversationId]: { ...cleared,
+          draft: newer ? current.draft : nextDraft, draftUpdatedAt: newer ? current.draftUpdatedAt : draftAt,
+        } };
+        conversationsRef.current = next;
+        return next;
+      });
+      if (account?.clear_pending) {
+        setCloudStatus('error');
+        setCloudErrorAction('retry');
+        setCloudError('Messages cleared. Provider cleanup is pending. Retry sync before sending in that chat.');
+      }
       if (currentConversationIdRef.current === conversationId) {
         inputRef.current = nextDraft;
         setInput(nextDraft);
@@ -2881,8 +2927,11 @@ const ChatSession = ({
       if (activeClear.current !== operation) return;
       console.error('Failed to clear conversation:', error);
       if (currentConversationIdRef.current === conversationId) {
-        setErrorMessage('The server could not clear this conversation, so nothing was reset. Please retry.');
+        setErrorMessage(isGuest
+          ? 'The server could not clear this conversation, so nothing was reset. Please retry.'
+          : 'The server could not clear this conversation or confirm its status. Refresh history before retrying.');
       }
+      if (!isGuest) setCloudRefreshGeneration(value => value + 1);
     } finally {
       if (activeClear.current === operation) {
         activeClear.current = null;
@@ -2890,7 +2939,7 @@ const ChatSession = ({
         setBusyAction(undefined);
       }
     }
-  }, [foldPendingDrafts, setInput, updateConversationById, welcomeMessage]);
+  }, [foldPendingDrafts, isGuest, setInput, welcomeMessage]);
 
   const requestClearConversation = useCallback((conversationId: string, typed = false) => {
     if (conversationsRef.current[conversationId] && !activeClear.current) setClearDialog({ id: conversationId, typed });
@@ -2930,6 +2979,10 @@ const ChatSession = ({
     const existingConversation = conversationsRef.current[conversationId];
     if (!existingConversation || conversationId !== currentConversationIdRef.current
       || tombstonesRef.current[conversationId] !== undefined) return;
+    if (existingConversation.clearPending) {
+      setErrorMessage('Retry history sync to finish clearing this chat before sending.');
+      return;
+    }
     const draftRevision = params.draftRevision ?? draftRevisionRef.current;
     const consumeDraft = params.kind === 'send' && draftRevision === draftRevisionRef.current;
     const baseMessages = params.baseMessages ?? existingConversation.messages;
@@ -2980,7 +3033,7 @@ const ChatSession = ({
         ...previous,
         [conversationId]: {
           ...conversation,
-          title: isFirstQuestion
+          title: isFirstQuestion && !conversation.clearRevision
             ? `${content.slice(0, 50)}${content.length > 50 ? '…' : ''}`
             : conversation.title,
           messages: [...baseMessages, userMessage],
@@ -3060,6 +3113,7 @@ const ChatSession = ({
         signal: controller.signal,
         captchaToken: params.captchaToken,
         conversationId,
+        clearRevision: existingConversation.clearRevision,
         resetConversation: resetConversation || undefined,
         history,
         attachmentIds: turnAttachments.map(attachment => attachment.id),
@@ -3191,6 +3245,17 @@ const ChatSession = ({
       const active = activeTurnRef.current;
       if (!active || active.requestId !== requestId) return;
 
+      if (error instanceof APIError && (error.code === 'conversation_cleared' || error.code === 'clear_pending')) {
+        clearActiveTurn(requestId);
+        if (consumeDraft && draftRevision === draftRevisionRef.current) {
+          inputRef.current = content;
+          setInput(content);
+          setConversationDraft(conversationId, content);
+        }
+        setErrorMessage('This chat was cleared elsewhere. Refreshing its history before you send again.');
+        setCloudRefreshGeneration(value => value + 1);
+        return;
+      }
       if (error instanceof CaptchaRequiredError) {
         // Keep a retryable row through cancel, navigation and reload, even
         // when the composer is already holding a different question.
@@ -4330,6 +4395,7 @@ const ChatSession = ({
     cloudSyncable(conversation) && conversation.cloudSyncedLocalUpdatedAt !== conversation.updatedAt
   )).length;
   const visibleCloudStatus = isGuest ? 'device' : !isOnline ? 'offline'
+    : currentConversation.clearPending ? 'error'
     : cloudStatus === 'synced' && pendingCloudChanges > 0 ? 'saving' : cloudStatus;
   const cloudStatusLabel = visibleCloudStatus === 'device' ? 'On this device'
     : visibleCloudStatus === 'loading' ? 'Loading history…'
@@ -4857,6 +4923,7 @@ const ChatSession = ({
               <p style={{ margin: 0 }}>
                 All messages in “{clearConversation?.title ?? 'this chat'}” will be removed. The chat and its title will remain in history. This cannot be undone.
               </p>
+              {!isGuest && <p>This clears saved messages and reply details across devices and revokes this chat’s share links. Uploaded files keep their existing expiration dates. Your unsent draft stays here.</p>}
             </dialogs.DialogContent>
             <dialogs.DialogActions>
               <button type="button" className="wf-btn" onClick={() => setClearDialog(undefined)}>Cancel</button>

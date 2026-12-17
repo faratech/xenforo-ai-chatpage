@@ -9,6 +9,7 @@ const apiMocks = vi.hoisted(() => ({
   sendMessage: vi.fn(),
   getUsage: vi.fn(),
   clearConversation: vi.fn(),
+  clearSavedConversation: vi.fn(),
   deleteConversation: vi.fn(),
   playTTS: vi.fn(),
   stopAudio: vi.fn(),
@@ -41,6 +42,7 @@ vi.mock('../services/api', async importOriginal => {
       sendMessage: apiMocks.sendMessage,
       getUsage: apiMocks.getUsage,
       clearConversation: apiMocks.clearConversation,
+      clearSavedConversation: apiMocks.clearSavedConversation,
       deleteConversation: apiMocks.deleteConversation,
       listSavedConversations: apiMocks.listSavedConversations,
       getSavedConversation: apiMocks.getSavedConversation,
@@ -143,6 +145,10 @@ beforeEach(() => {
   apiMocks.sendMessage.mockReset();
   apiMocks.getUsage.mockReset().mockResolvedValue({ logged_in: true, used: 1, limit: 10 });
   apiMocks.clearConversation.mockReset().mockResolvedValue({ success: true });
+  apiMocks.clearSavedConversation.mockReset().mockImplementation(async ({ id, title, expectedRevision }) => ({
+    success: true, conversation: { id, title, revision: expectedRevision + 1, clear_revision: expectedRevision + 1,
+      clear_pending: false, metadata_revision: 0, created_at: Date.now(), updated_at: Date.now(), messages: [], message_count: 0 },
+  }));
   apiMocks.deleteConversation.mockReset().mockResolvedValue({ success: true });
   apiMocks.playTTS.mockReset().mockResolvedValue(undefined);
   apiMocks.stopAudio.mockReset();
@@ -458,7 +464,8 @@ describe('/clear', () => {
     sendText('/clear');
     expect(await screen.findByRole('dialog', { name: 'Clear messages?' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Clear messages' }));
-    await waitFor(() => expect(apiMocks.clearConversation).toHaveBeenCalledWith(conversationId));
+    await waitFor(() => expect(apiMocks.clearSavedConversation).toHaveBeenCalledWith(
+      expect.objectContaining({ id: conversationId }), expect.any(AbortSignal)));
     await waitFor(() => expect(screen.queryByText('First answer')).not.toBeInTheDocument());
     expect(screen.getByText(/Welcome to WindowsForum\.com/)).toBeInTheDocument();
 
@@ -473,7 +480,7 @@ describe('/clear', () => {
 
   it('keeps everything when the server clear fails', async () => {
     await bootWithExchange();
-    apiMocks.clearConversation.mockRejectedValueOnce(new APIError('down', { status: 503, retryable: true }));
+    apiMocks.clearSavedConversation.mockRejectedValueOnce(new APIError('down', { status: 503, retryable: true }));
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
     sendText('/clear');
