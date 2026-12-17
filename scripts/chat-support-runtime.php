@@ -260,7 +260,7 @@ function wfChatSupportForkConversation(array $input, int $owner, $db): void
     }
 }
 
-function wfChatSupportPersistDetails(int $owner, string $conversationId, string $turnId, ?string $responseId, array $events): void
+function wfChatSupportPersistDetails(int $owner, string $conversationId, string $turnId, ?string $responseId, array $events, ?callable $ownsTurn = null): void
 {
     if ($owner <= 0 || !wfChatSupportSchemaReady()) return;
     $details = wfChatSupportDetailsFromEvents($events);
@@ -268,6 +268,9 @@ function wfChatSupportPersistDetails(int $owner, string $conversationId, string 
     $db = \XF::db();
     if ((int)$db->fetchOne('SELECT GET_LOCK(?, 5)', ['wf-chat-product:' . $owner]) !== 1) throw new \RuntimeException('Support persistence coordination is busy');
     try {
+        // A worker can lose its lease between stream completion and this
+        // lock. A subsequent clear may already have removed these details.
+        if ($ownsTurn && !$ownsTurn()) return;
         if (!wfChatSupportConversationMetadata($owner, $conversationId)) return;
         // An in-flight provider response may complete after account or chat deletion.
         // Never resurrect private context after the deletion guard was committed.
