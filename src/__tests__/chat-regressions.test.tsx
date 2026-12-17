@@ -567,6 +567,26 @@ describe('interrupted-turn resynchronization', () => {
     expect(apiMocks.sendMessage.mock.calls[1][1].turnId).toBe(apiMocks.sendMessage.mock.calls[0][1].turnId);
   });
 
+  it('publishes the first useful chunk immediately and coalesces subsequent updates', async () => {
+    let chunk!: (text: string, annotations: []) => void;
+    apiMocks.sendMessage.mockImplementationOnce((_message: string, options: {
+      onChunk: typeof chunk;
+    }) => new Promise(() => { chunk = options.onChunk; }));
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    await screen.findByPlaceholderText(/Describe the problem|Reply/);
+    sendText('First visible response');
+    await waitFor(() => expect(chunk).toBeDefined());
+    vi.useFakeTimers();
+    act(() => {
+      chunk('  ', []);
+      chunk('  First useful text', []);
+      chunk('  First useful text and more', []);
+    });
+    expect(document.querySelector('.wf-streaming-plain')).toHaveTextContent(/^First useful text$/);
+    act(() => vi.advanceTimersByTime(20));
+    expect(document.querySelector('.wf-streaming-plain')).toHaveTextContent(/and more$/);
+  });
+
   it('marks a stopped turn and resyncs the server on the next turn', async () => {
     apiMocks.sendMessage.mockImplementationOnce((_message: string, options: {
       signal: AbortSignal;

@@ -3102,9 +3102,12 @@ const ChatSession = ({
     setCompletedTrail(null);
     setTurnElapsedMs(0);
 
-    const scheduleStreamingUpdate = () => {
-      if (streamingFrameRef.current !== null) return;
-      streamingFrameRef.current = requestAnimationFrame(() => {
+    const scheduleStreamingUpdate = (immediate: boolean) => {
+      if (streamingFrameRef.current !== null) {
+        if (!immediate) return;
+        cancelAnimationFrame(streamingFrameRef.current);
+      }
+      const publish = () => {
         streamingFrameRef.current = null;
         const active = activeTurnRef.current;
         if (!active || active.requestId !== requestId) return;
@@ -3127,7 +3130,9 @@ const ChatSession = ({
           streamingState: nextStreamingState,
           activities: active.activities,
         });
-      });
+      };
+      if (immediate) publish();
+      else streamingFrameRef.current = requestAnimationFrame(publish);
     };
 
     const restoreBranch = () => {
@@ -3163,7 +3168,8 @@ const ChatSession = ({
         onChunk: (partialText, annotations) => {
           const active = activeTurnRef.current;
           if (!active || active.requestId !== requestId) return;
-          if (!active.firstTokenReported && partialText.trim()) {
+          const firstText = !active.firstTokenReported && !!partialText.trim();
+          if (firstText) {
             active.firstTokenReported = true;
             reportChatLifecycle('chat_first_token', {
               eventId: active.turnId,
@@ -3173,9 +3179,9 @@ const ChatSession = ({
           }
           active.partialText = partialText;
           active.annotations = annotations;
-          // Coalesce chunk updates to animation frames; per-chunk renders
-          // jank long streams.
-          scheduleStreamingUpdate();
+          // Let React include the first meaningful text in the next paint.
+          // Continue batching the rest of the stream to one update per frame.
+          scheduleStreamingUpdate(firstText);
         },
       });
 

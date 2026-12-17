@@ -19,11 +19,12 @@ const { values } = parseArgs({ options: {
   capture: { type: 'string' }, baseline: { type: 'string' }, dist: { type: 'string', default: 'dist' },
   runs: { type: 'string', default: '1' }, profile: { type: 'string', default: 'startup' },
   'test-headers': { type: 'boolean' }, 'same-build': { type: 'boolean' },
-  'candidate-hints': { type: 'string' },
+  'candidate-hints': { type: 'string' }, guest: { type: 'boolean' },
 } });
 const runs = Number(values.runs);
 assert(values.capture && values.baseline && Number.isSafeInteger(runs) && runs > 0);
-assert(['startup', 'actions'].includes(values.profile));
+assert(['startup', 'actions', 'send'].includes(values.profile));
+assert(!values.guest || values.profile === 'startup', 'Guest startup has no account-only controls');
 const capture = JSON.parse(readFileSync(values.capture, 'utf8'));
 const filtered = values['candidate-hints'] ? JSON.parse(readFileSync(values['candidate-hints'], 'utf8')) : null;
 assert.equal(capture.version, 1);
@@ -128,10 +129,12 @@ try {
   for (let run = 1; run <= runs; run++) {
     const offset = variants.length === 2 ? 0 : Math.floor((run - 1) / 2) % variants.length;
     const order = variants.slice(offset).concat(variants.slice(0, offset));
-    for (const action of values.profile === 'startup' ? [null] : ['send', 'drawer', 'attach', 'menu']) {
+    const actions = values.profile === 'actions' ? ['send', 'drawer', 'attach', 'menu']
+      : [values.profile === 'send' ? 'send' : null];
+    for (const action of actions) {
       for (variant of run % 2 ? order : order.slice().reverse()) {
         counts = new Map();
-        const { context, errors } = await prepare(browser, { mobile: true, member: true, streaming: action === 'send', forumReplay: true });
+        const { context, errors } = await prepare(browser, { mobile: true, member: !values.guest, streaming: action === 'send', forumReplay: true });
         try {
           await context.addInitScript(installProbe, false);
           const page = await context.newPage();
@@ -141,7 +144,7 @@ try {
             if (result.cache !== 'warm') {
               for (const url of variant.entries) assert.equal(counts.get(url), 1, 'startup transfer count for ' + url);
             }
-            console.log(JSON.stringify({ run, build: variant.name, scenario: route, ...result }));
+            console.log(JSON.stringify({ run, build: variant.name, scenario: route, guest: !!values.guest, ...result }));
           };
           if (action) await firstAction(page, cdp, origin + route, report, action);
           else await startup(page, cdp, origin + route, report);
