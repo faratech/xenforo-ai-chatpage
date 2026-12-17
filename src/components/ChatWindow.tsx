@@ -807,8 +807,21 @@ const InteractiveChatWindow = (props: WindowProps) => {
     if (props.messageModule) return false;
     const keys = storageKeys(props.userId);
     try {
-      return [keys.store, keys.legacyStoreV4, keys.legacyStoreV3, keys.legacyConversations]
-        .some(key => key in localStorage);
+      if (!(keys.store in localStorage)) {
+        return [keys.legacyStoreV4, keys.legacyStoreV3, keys.legacyConversations].some(key => key in localStorage);
+      }
+      // A recent first visit can have stored just the built-in greeting and
+      // an unsent draft while Markdown is still downloading. It needs no rich
+      // row measurements. Keep real transcripts and permalink recovery gated.
+      if (safeMessageQuery()) return true;
+      const raw = localStorage.getItem(keys.store);
+      if (!raw || raw.length > 8192) return true;
+      const rows = Object.values(parseStore(raw)?.conversations ?? {});
+      const [only] = rows;
+      const greeting = only?.messages[0];
+      return rows.length !== 1 || only.messages.length !== 1 || !!only.lineage || !!only.cloudRevision
+        || greeting?.role !== 'ai' || !greeting.id.endsWith('_welcome')
+        || greeting.rawContent !== (props.userId.startsWith('guest_') ? GUEST_WELCOME : MEMBER_WELCOME);
     } catch {
       return true;
     }

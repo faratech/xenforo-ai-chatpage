@@ -444,6 +444,28 @@ async function stopFormattedReply(browser) {
   }
 }
 
+async function greetingReload(browser) {
+  const { context, errors } = await prepare(browser, { member: true });
+  try {
+    const first = await open(context, '');
+    await first.locator(composer).fill('Unsent after reload');
+    await first.waitForFunction(() => globalThis.localStorage.getItem(globalThis.chatLab.key)?.includes('Unsent after reload'));
+    await first.close();
+    const second = await context.newPage();
+    second.setDefaultTimeout(8000);
+    const release = await holdPanels(second);
+    const input = second.locator(composer);
+    try {
+      await input.waitFor();
+      assert.equal(await input.inputValue(), 'Unsent after reload');
+      await input.fill('Kept typing during formatting');
+    } finally { release(); }
+    await second.getByRole('button', { name: 'Copy message content' }).first().waitFor();
+    assert.equal(await input.inputValue(), 'Kept typing during formatting');
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+}
+
 async function visibleFrame(browser, streaming) {
   const { context, errors } = await prepare(browser, { streaming });
   try {
@@ -874,6 +896,7 @@ try {
       await slowCapabilities(browser);
       await earlyAttachment(browser);
       await restoreProvider(browser);
+      await greetingReload(browser);
       await visibleFrame(browser, true);
       await visibleFrame(browser, false);
       await failedPanelsDuringTurn(browser);
