@@ -1,120 +1,234 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ForumBriefing } from '../components/ForumBriefing';
-import { citedJob, editionKey, primaryAction, selectEdition, storiesFor } from '../components/briefingSelection';
-import type { ForumItem, ForumPage, ForumFinding } from '../services/memberForum';
+import { checkedAnswer, checkedBriefing } from '../components/briefingSelection';
 import { ChatAPI } from '../services/api';
+import { forumIntent, nativeForum, type Briefing, type WrittenBriefing } from '../services/memberForum';
 
-const features = { activity: true, threads: true, replies: true, assist: true };
-const lead: ForumItem = { id: 1, thread: 10, revision: 'a'.repeat(64), kind: 'quote', title: 'Sound on wake',
-  time: 1700100000, author: 'Jamie', excerpt: 'Which output do you see?', url: '/posts/1/', forum: 'Sound',
-  public: true, useful: true, accepted: false, unread: true, canReply: true, canQuote: true };
-const guide: ForumItem = { ...lead, id: 2, thread: 12, kind: 'news', type: 'tutorials', revision: 'b'.repeat(64),
-  article: true, reference: true, linkedTo: 1, why: 'Covers Volume Mixer', passage: 'd'.repeat(16),
-  title: 'Change output by app', excerpt: 'Check the Volume Mixer.', url: '/posts/2/' };
-const news: ForumItem = { ...guide, type: 'news', id: 3, thread: 13, revision: 'c'.repeat(64), title: 'Latest news', url: '/posts/3/' };
-const f: ForumFinding = { kind: 'change', headline: 'An output can differ by app', text: 'Check the selected audio output.', ids: [1,2], next: 'setting' };
-const page: ForumPage = { items: [lead,guide], snapshot: 1700200000, partial: false, cursor: null, articles: true,
-  preferences: { version: 2, topics: [], muted: [], news: true, tutorials: true, alerts: false, automatic: true, revision: 1, caughtUp: 0 },
-  edition: { version: 2, features: { presentation: true, research: true, ranking: true, library: true, builds: true, audio: true, extraction: true },
-    library: { saved: [], tracked: [], issues: [], dismissed: [], less: [] } } };
-const calls: Array<Record<string,unknown>> = [];
-const button = (name: string) => screen.getByRole('button', { name });
-function useData(data: ForumPage, refreshed?: ForumPage) {
-  vi.stubGlobal('fetch', vi.fn((_url: string, options: RequestInit) => {
-    const input = JSON.parse(String(options.body));
-    calls.push(input);
-    const result = input.action === 'getForumActivity' ? (calls.length > 1 && refreshed || data) : input.action === 'saveForumPreferences'
-      ? { preferences: { ...data.preferences, revision: 2 } } : { findings: [f] };
-    return new Response(JSON.stringify({success:true,result}));
+const features = { activity:true, threads:true, replies:true, assist:true };
+const meta = { version:3 as const, asOf:1797552000, revision:'c'.repeat(64), community:false, audio:true };
+const available: Briefing = { ...meta, state:'available' };
+const edition: WrittenBriefing = {
+  ...meta, state:'ready', headline:'The first check changed',
+  paragraphs: [
+    {text:'A new release now checks the installation itself.',sources:[0]},
+    {text:'The older guide explains what a complete download can still be missing.',sources:[0,1]},
+    {text:'Check whether recovery started before comparing two machines.',sources:[0]},
+  ],
+  sources: [
+    { index:0, title:'Release notes', type:'news', url:'/news/release.819/', date:'2026-12-17' },
+    { index:1, title:'Recovery guide', type:'tutorials', url:'/tutorials/recovery.690/', date:'2026-08-01' },
+  ],
+};
+const pref = { version:2, revision:1, topics:[], muted:[], news:true, tutorials:true, alerts:false, automatic:true, caughtUp:0 };
+const settings = { preferences:pref, suggestions:['Audio'], library:{saved:[{key:'f'.repeat(64),at:1797552000}],tracked:[]} };
+const calls: Record<string,unknown>[] = [];
+const ok = (result: unknown) => new Response(JSON.stringify({success:true,result}));
+const fail = (code: string,status=403) => new Response(JSON.stringify({error:'UNSAFE server error',code}),{status});
+const actions = () => calls.map(c=>c.action);
+const button = (name: string) => screen.getByRole('button',{name});
+const question = () => screen.getByLabelText('Ask about this briefing');
+function useTransport(handler: (body: Record<string,unknown>)=>Response|Promise<Response>) {
+  vi.stubGlobal('fetch',vi.fn((_url: string, init: RequestInit)=>{
+    expect(init).toMatchObject({credentials:'include',redirect:'error',cache:'no-store'});
+    const body = JSON.parse(String(init.body));
+    expect(body).toMatchObject({expected_identity_id:'viewer',_xfToken:'csrf'});
+    calls.push(body);
+    return handler(body);
   }));
 }
-beforeEach(() => { calls.length = 0; ChatAPI.setExpectedIdentityId('mock'); ChatAPI.setCsrfToken('synthetic'); });
-afterEach(() => {
+function open(manual=false,attempts=new Set<string>(),assist=true) {
+  return render(<StrictMode><ForumBriefing features={{ ...features, assist }} attempts={attempts}
+    initial={{view:'catchup',briefing:true,manual}} onClose={vi.fn()} onGenerated={vi.fn()}/></StrictMode>);
+}
+async function submit(text:string) {
+  await screen.findByText(edition.headline);
+  fireEvent.change(question(),{target:{value:text}});
+  fireEvent.click(button('Ask AI'));
+}
+beforeEach(()=>{
+  calls.length=0;
+  ChatAPI.setExpectedIdentityId('viewer');
+  ChatAPI.setCsrfToken('csrf');
+});
+afterEach(()=>{
   cleanup();
-  vi.unstubAllGlobals();
   ChatAPI.setExpectedIdentityId('');
   ChatAPI.setCsrfToken('');
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
-const open = (manual = false) => render(<ForumBriefing features={features} initial={{view:'catchup',briefing:true,manual}}
-  userName="Morgan" cache={new Map()} onClose={vi.fn()} onGenerated={vi.fn()}/>);
 
-describe('connected briefing', () => {
-  it('groups an article and guide under the lead and does not leak history in a job', () => {
-    const selected = selectEdition([[guide],[news],[lead]]);
-    expect(selected).toEqual([lead,guide,news]);
-    const stories = storiesFor(selected,[f],false);
-    expect(stories).toHaveLength(1);
-    expect(stories[0].refs).toEqual([lead,guide,news]);
-    expect(primaryAction(stories[0],true,true)).toBe('setting');
-    const job = citedJob(selected,page);
-    expect(job.evidence?.[1]).toEqual({id:2, revision:guide.revision, passage:guide.passage, anchor:1});
-    expect(JSON.stringify(job)).not.toMatch(/Jamie|Volume Mixer|topics|Morgan|title/);
+describe('exclusive editorial response',()=>{
+  it.each([
+    { ...edition, items:[{author:'Forbidden',excerpt:'Secret'}] },
+    { ...edition, version:2 }, { ...edition, state:'wrong' }, { ...edition, asOf:NaN },
+    { ...edition, revision:'' }, { ...edition, headline:'<script>' },
+    { ...edition, paragraphs:[] }, { ...edition, paragraphs:[...edition.paragraphs,...edition.paragraphs] },
+    { ...edition, paragraphs:[{text:'An assertion',sources:[4]}] },
+    { ...edition, paragraphs:[{text:'An assertion',sources:[]}] },
+    { ...edition, sources:[] }, { ...edition, sources:[edition.sources[0],edition.sources[0]] },
+    { ...edition, sources:[{...edition.sources[0],excerpt:'Secret'},edition.sources[1]] },
+    { ...available, items:[] },
+  ])('fails closed on malformed edition %#',row=>{
+    expect(()=>checkedBriefing(row as Briefing)).toThrow();
   });
-  it('reserves diverse cold-start sources and six slots without private or muted filler', () => {
-    const posts = Array.from({ length: 9 }, (_, i) => [{...lead,kind:'community' as const,id:100+i,thread:100+i}]);
-    const selected = selectEdition([...posts,[{...guide,linkedTo:null}],[{...news,linkedTo:null}],[{...news,public:false,id:7}]]);
-    expect(selected.map(p=>p.id)).toEqual([100,3,2]);
-    const full = selectEdition([[lead,...posts.flat()], [guide],[news]]);
-    expect(full).toHaveLength(6);
+  it.each(['/posts/15/','/threads/private.1/','//outside.test','https://outside.test/news/1/','/news/../','/news/%2e%2e/','/news/test?redirect=foo/'])(
+    'rejects non-editorial destinations %s',url=>{
+      expect(()=>checkedBriefing({...edition,sources:[{...edition.sources[0],url},edition.sources[1]]})).toThrow();
+    });
+  it('rejects an answer for a different source revision',()=>{
+    expect(()=>checkedAnswer(edition,'a'.repeat(64))).toThrow();
+    expect(checkedAnswer(edition,meta.revision)).toEqual(edition);
   });
-  it('keeps the same evidence cache across harmless read-flag changes only', () => {
-    const key = editionKey(page,[lead,guide]);
-    expect(editionKey(page,[guide,{...lead,unread:false}])).toBe(key);
-    expect(editionKey(page,[lead,{...guide,passage:'other'}])).not.toBe(key);
-    expect(editionKey({...page, preferences:{...page.preferences,alerts:true}},[lead,guide])).not.toBe(key);
-    expect(editionKey(page,[lead,{...guide,revision:'changed'}])).not.toBe(key);
+});
+
+describe('briefing reading flow',()=>{
+  it('starts once, sends no activity or article identifiers and shows one connected piece',async()=>{
+    useTransport(body=>ok(body.action==='getBriefing'?available:edition));
+    open();
+    const h=await screen.findByRole('heading',{name:edition.headline});
+    expect(h.tagName).toBe('H1');
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(document.querySelectorAll('article > p')).toHaveLength(3);
+    expect(actions()).toEqual(['getBriefing','writeBriefing']);
+    expect(calls[0]).toMatchObject({version:3,rank:true});
+    expect(calls[1]).toEqual({action:'writeBriefing',version:3,revision:meta.revision,request_id:expect.stringMatching(/^[a-f\d]{32}$/),_xfToken:'csrf',expected_identity_id:'viewer'});
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByText(/replies to me|unanswered|saved|following|remember this|focus on one|draft a reply|more story actions/i)).toBeNull();
+    expect(document.querySelector('details')).not.toHaveAttribute('open');
+    fireEvent.click(screen.getByText('Sources (2)'));
+    for (const s of edition.sources) expect(screen.getByRole('link',{name:s.title})).toHaveAttribute('href','https://windowsforum.com'+s.url);
+    expect(calls).toHaveLength(2);
   });
-  it('does not promote unavailable reply or build actions', () => {
-    const story = { lead: {...lead,canReply:false,codes:['KB7000010']}, refs:[lead,guide], finding:{...f,kind:'follow_up' as const,next:'reply' as const} };
-    expect(primaryAction(story,true,false)).toBe('setting');
-    expect(primaryAction({...story,lead},true,true)).toBe('reply');
+  it('never bills for direct navigation and only starts after a deliberate request',async()=>{
+    useTransport(body=>ok(body.action==='getBriefing'?available:edition));
+    open(true);
+    fireEvent.click(await screen.findByRole('button',{name:'Create briefing'}));
+    await screen.findByText(edition.headline);
+    expect(actions()).toEqual(['getBriefing','writeBriefing']);
+    expect(calls[0].rank).toBe(false);
   });
-  it('accepts only explicit changes for the three independent sections', async () => {
-    useData(page);open(true);
-    await screen.findByRole('button',{name:'Show the guide'});
-    fireEvent.click(button('Interests'));
-    expect(screen.getByLabelText('Windows News')).toBeChecked();
+  it.each(['quiet','off','caught_up'])('does not fill %s with posts, writing or quiet-day charges',async state=>{
+    useTransport(()=>ok({...meta,state}));
+    open();
+    await screen.findByText(state==='off'?'Choose your sources':'You’re caught up');
+    expect(actions()).toEqual(['getBriefing']);
+    expect(screen.queryByRole('article')).toBeNull();
+    expect(screen.queryByText('Create briefing')).toBeNull();
+  });
+  it('shows a checked edition on re-entry without asking for another draft',async()=>{
+    useTransport(()=>ok(edition));
+    open(true);
+    await screen.findByText(edition.headline);
+    fireEvent(document,new Event('visibilitychange'));
+    await waitFor(()=>expect(calls).toHaveLength(2));
+    expect(await screen.findByText(edition.headline)).toBeVisible();
+    expect(calls.every(c=>c.action==='getBriefing'&&c.rank===false)).toBe(true);
+  });
+  it('does not silently retry after failure',async()=>{
+    const attempts=new Set<string>();
+    useTransport(c=>c.action==='writeBriefing'?fail('draft_incomplete',502):ok(available));
+    const mounted=open(false,attempts);
+    await screen.findByText(/couldn’t prepare/);
+    expect(document.body.textContent).not.toMatch(/UNSAFE|caught up/);
+    mounted.unmount();open(false,attempts);
+    await screen.findByText('Create briefing');
+    expect(actions()).toEqual(['getBriefing','writeBriefing','getBriefing']);
+  });
+  it('cancels a generation and ignores the late response',async()=>{
+    let finish!: (r:Response)=>void;
+    useTransport(c=>c.action==='writeBriefing'?new Promise(resolve=>{finish=resolve;}):ok(available));
+    open();
+    fireEvent.click(await screen.findByRole('button',{name:'Stop'}));
+    await act(async()=>{finish(ok(edition));});
+    expect(screen.queryByText(edition.headline)).toBeNull();
+    expect(button('Create briefing')).toBeEnabled();
+    expect(calls).toHaveLength(2);
+  });
+  it('never writes when assistance is disabled',async()=>{
+    useTransport(()=>ok(available));open(false,new Set(),false);
+    await screen.findByText(/writing is unavailable/);
+    expect(calls[0].rank).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+  it('does not display mixed-version responses or raw errors on outage',async()=>{
+    useTransport(()=>ok({...edition,items:[{author:'Forbidden',excerpt:'Sensitive text'}]}));
+    open();
+    await screen.findByText(/couldn’t check/);
+    expect(document.body.textContent).not.toMatch(/Forbidden|Sensitive|caught up|first check changed/);
+    expect(actions()).toEqual(['getBriefing']);
+  });
+  it('marks the public fallback and clears both answers on permission loss',async()=>{
+    let valid=true;
+    useTransport(c=>valid?ok({...edition,community:true,...(c.question?{paragraphs:[{text:'One follow-up answer.',sources:[0,1]}]}:{})}):fail('forum_disabled'));
+    open();
+    await submit('What changed?');
+    expect(await screen.findByText('One follow-up answer.')).toBeVisible();
+    expect(screen.getByText('Around WindowsForum')).toBeVisible();
+    valid=false;
+    fireEvent(document,new Event('visibilitychange'));
+    await screen.findByText(/no longer available/);
+    expect(document.body.textContent).not.toMatch(/follow-up answer|first check changed|UNSAFE/);
+  });
+  it('keeps an unsent question on failed follow-up and never transfers excerpts',async()=>{
+    useTransport(c=>c.action==='writeBriefing'?fail('draft_incomplete',502):ok(edition));
+    open();
+    await submit('Which release?');
+    await screen.findByText(/still here/);
+    expect(question()).toHaveValue('Which release?');
+    expect(calls[1]).toMatchObject({revision:meta.revision,question:'Which release?'});
+    expect(JSON.stringify(calls)).not.toMatch(/excerpt|title|posts|history|source|ids|passage/i);
+  });
+  it('answers a selection question locally and rejects a private value',async()=>{
+    useTransport(()=>ok(edition));open();
+    await submit('What are you showing me exactly?');
+    await screen.findByText(/Use Settings to change/);
+    await submit('Is this right? user@example.com');
+    await screen.findByText(/Remove private/);
+    expect(actions()).toEqual(['getBriefing']);
+  });
+  it.each(['Who replied to me?','Show my watched threads','My unanswered questions'])('routes %s to XenForo without AI', async q=>{
+    useTransport(()=>ok(edition));open();
+    await submit(q);
+    const next=nativeForum(forumIntent(q)?.view)!;
+    expect(screen.getByText(next.label)).toHaveAttribute('href',next.url);
+    expect(actions()).toEqual(['getBriefing']);
+  });
+  it('edits sources separately and never charges when saving preferences',async()=>{
+    useTransport(c=>ok(c.action==='getBriefingSettings'?settings:c.action==='saveForumPreferences'?{preferences:pref}:edition));
+    open();
+    await screen.findByText(edition.headline);
+    fireEvent.click(button('Settings'));
+    expect(await screen.findByLabelText('Windows News')).toBeChecked();
     expect(screen.getByLabelText('Tutorials')).toBeChecked();
     expect(screen.getByLabelText('Security alerts')).not.toBeChecked();
     fireEvent.click(screen.getByLabelText('Windows News'));
     fireEvent.click(screen.getByLabelText('Security alerts'));
-    expect(calls).toHaveLength(1);
-    fireEvent.click(button('Save interests'));
-    await waitFor(()=>expect(calls).toHaveLength(3));
-    expect(calls[1]).toMatchObject({version:2,action:'saveForumPreferences',news:false,tutorials:true,alerts:true});
-    expect(calls.some(c=>c.action==='assistForumPosts')).toBe(false);
+    fireEvent.click(button('Mute Audio'));
+    fireEvent.click(screen.getByLabelText(/Suggest topics/));
+    fireEvent.click(button('Save settings'));
+    await screen.findByText(edition.headline);
+    expect(actions()).toEqual(['getBriefing','getBriefingSettings','saveForumPreferences','getBriefing']);
+    expect(calls[2]).toMatchObject({version:2,automatic:false,news:false,tutorials:true,alerts:true,muted:['Audio']});
+    expect(calls[3].rank).toBe(false);
   });
-  it('offers one-click opt-in to legacy exclusions without changing security alerts', async () => {
-    useData({...page,items:[lead],preferences:{...page.preferences,news:false,tutorials:false,version:1,legacyOff:true}}, page);
-    open(true);
-    fireEvent.click(await screen.findByRole('button',{name:'Turn on news and tutorials'}));
-    await waitFor(()=>expect(calls[1]).toMatchObject({version:2,news:true,tutorials:true,alerts:false}));
-    expect(await screen.findByRole('button',{name:'Show the guide'})).toBeVisible();
-    expect(calls.map(c => c.action)).toEqual(['getForumActivity','saveForumPreferences','getForumActivity']);
-    expect(calls[2].rank).toBe(false);
-  });
-  it('lets a new question surface above previously seen replies in the same or other threads', () => {
-    const seen = {...lead,change:'seen' as const};
-    const question = {...lead,id:75,kind:'joined' as const,change:'question' as const};
-    const other = [21,22,23].map(id => [{...seen,id,thread:id}]);
-    expect(selectEdition([...other,[seen,question]])[0]).toBe(question);
-  });
-  it('does not charge a previously seen lead again simply because it has a reference', async () => {
-    useData({...page,items:[{...lead,change:'seen'},guide]});
+  it('exposes only removal and requires confirmation before clearing all data',async()=>{
+    useTransport(c=>ok(c.action==='getBriefing'?edition:settings));
     open();
-    await screen.findByText(/You’re caught up/);
-    expect(calls).toHaveLength(1);
-    fireEvent.click(button('Review previously seen (1)'));
-    expect(screen.getByRole('heading', {name:'Sound on wake'})).toBeVisible();
-  });
-  it('shows changed coverage and can disable advanced tools independently', async () => {
-    const edition = { ...page.edition!, features:{...page.edition!.features, research:false, audio:false} };
-    useData({...page,edition,items:[{...lead,change:'coverage'},guide]});open();
-    expect(await screen.findByText('New coverage')).toBeVisible();
-    fireEvent.click(button('More story actions'));
-    expect(screen.queryByText('Research in depth')).toBeNull();
-    expect(screen.queryByText('Listen')).toBeNull();
+    await screen.findByText(edition.headline);
+    fireEvent.click(button('Settings'));
+    fireEvent.click(await screen.findByText('Manage briefing data'));
+    fireEvent.click(button('Remove'));
+    await screen.findByText('Removed.');
+    expect(calls[2]).toMatchObject({action:'clearBriefingData',bucket:'saved',key:settings.library.saved[0].key});
+    fireEvent.click(button('Clear briefing data'));
+    expect(calls).toHaveLength(3);
+    fireEvent.click(button('Clear all'));
+    await screen.findByText(/Topic settings kept/);
+    expect(calls[3]).toMatchObject({action:'clearBriefingData',bucket:'all'});
+    expect(actions()).not.toContain('writeBriefing');
   });
 });

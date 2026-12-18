@@ -8,7 +8,7 @@ import {
 import { Icon } from './icons';
 import { useColorMode } from './ColorModeContext';
 import { SOURCE_PANEL_ID, SourcePanelContext } from './sourcePanel';
-import { BRIEFING_PATH, forumIntent, type ForumIntent } from '../services/memberForum';
+import { BRIEFING_PATH, forumIntent, nativeForum, type ForumIntent } from '../services/memberForum';
 import type { ForumPost } from '../services/forumDraft';
 
 import type {
@@ -1002,7 +1002,8 @@ const ChatSession = ({
     setDrawerOpen(false);
     setBriefing(intent);
   }, []);
-  const [briefingCache] = useState(() => new Map<string, import('../services/memberForum').ForumSuggestion | undefined>());
+  const [forumShortcut, setForumShortcut] = useState<{ id: string; label: string; url: string }>();
+  const [briefingAttempts] = useState(() => new Set<string>());
   const [starter, setStarter] = useState<{ conversationId: string; hint: string }>();
   const starterHint = starter?.conversationId === currentConversationId ? starter.hint : undefined;
   const dismissStarter = useCallback(() => setStarter(undefined), []);
@@ -1943,14 +1944,10 @@ const ChatSession = ({
     setIsListening(false);
   }, []);
 
-  const createAndSelectConversation = useCallback((recoveredDraft?: string, briefingDraft?: string) => {
+  const createAndSelectConversation = useCallback((recoveredDraft?: string) => {
     cloudInitialSelectionResolvedRef.current = true;
     const id = generateConversationId();
     const conversation = createNewConversation(id, welcomeMessage);
-    if (briefingDraft) {
-      conversation.draft = briefingDraft;
-      conversation.draftUpdatedAt = Date.now();
-    }
     if (recoveredDraft) {
       conversation.draft = recoveredDraft;
       conversation.draftUpdatedAt = Date.now();
@@ -1968,7 +1965,7 @@ const ChatSession = ({
     });
     currentConversationIdRef.current = id;
     setCurrentConversationId(id);
-    inputRef.current = recoveredDraft ?? briefingDraft ?? '';
+    inputRef.current = recoveredDraft ?? '';
     setInput(inputRef.current);
     setErrorMessage(recoveredDraft === undefined ? ''
       : 'Another tab removed this chat from device history. A new chat is open. Check your draft and reattach any files before sending.');
@@ -3535,7 +3532,9 @@ const ChatSession = ({
     const conversationId = currentConversationIdRef.current;
     const intent = !isGuest && memberForum ? forumIntent(content) : undefined;
     if (intent && (intent.view === 'write' || memberForum?.activity)) {
-      if (intent.view !== 'write') openMemberForum({ ...intent, briefing: intent.view === 'catchup', manual: true, fromChat: true });
+      const shortcut = nativeForum(intent.view);
+      if (shortcut) setForumShortcut({ ...shortcut, id: conversationId });
+      else if (intent.view !== 'write') openMemberForum({ ...intent, briefing: true, manual: !!intent.explain });
       else setForumDraft({ id: conversationId, revision: conversationsRef.current[conversationId]?.clearRevision, draft: '', intent });
       return;
     }
@@ -4709,15 +4708,7 @@ const ChatSession = ({
 
       {onBriefingPage && memberForum && (
         <React.Suspense fallback={<div className="wf-app-center"><Spinner size={28} aria-label="Loading briefing" /></div>}>
-          <ForumBriefing features={memberForum} initial={briefing} userName={userName} cache={briefingCache}
-            onChat={draft => {
-              stopListening();
-              abortActiveTurn(true);
-              cancelPendingCaptcha();
-              flushPendingDraftsToState();
-              setBriefing(undefined);
-              createAndSelectConversation(undefined, draft);
-            }}
+          <ForumBriefing features={memberForum} initial={briefing} attempts={briefingAttempts}
             onOpenNavigation={openDrawer} onGenerated={refreshDraftUsage} onClose={() => handleSelectConversation(currentConversationId)} />
         </React.Suspense>
       )}
@@ -5022,6 +5013,12 @@ const ChatSession = ({
           </div>
         )}
 
+        {showMemberForum && forumShortcut?.id === currentConversationId && forumShortcut && (
+          <div className="wf-forum-shortcut" role="status">
+            <a href={forumShortcut.url} target="_blank" rel="noopener noreferrer">{forumShortcut.label} <Icon name="external" size={15} /></a>
+            <button type="button" className="wf-icon-btn" aria-label="Dismiss forum link" onClick={() => setForumShortcut(undefined)}><Icon name="close" /></button>
+          </div>
+        )}
         {incomingDraft && !isGuest && memberForum?.threads && (
           <div className="wf-starters" role="group" aria-label="Guest draft">
             <button type="button" onClick={() => {

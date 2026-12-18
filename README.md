@@ -20,88 +20,39 @@ toward AI usage. Nothing is posted automatically or added to chat history.
 
 ## Forum briefing
 
-On compatible hosts, eligible members can open **Briefing** directly under
-**New chat** in the AI sidebar. The page at `/ai/briefing/` keeps chat history
-and unsent chat text in place. Use **Back to chat** or browser history to
-return. The forum host must serve the same AI shell at the protected URL.
-Opening a bookmark or reloading shows recent highlights without spending AI
-usage. Choose **Create briefing** to request a new summary there.
+Eligible members can choose **Briefing** below **New chat** to read a
+short AI-written update. The dedicated page at `/ai/briefing/` preserves
+unsent chat text. The headline and paragraphs explain what changed, why
+it matters and what to check next. Quiet days and unavailable sources
+have separate messages.
 
-Questions such as “Who replied to my post about Bluetooth?” and “What did I
-miss this week?” open the appropriate view locally, without adding an
-assistant turn. Results and public posting approvals stay out of transcripts,
-conversation sharing, exports and persistent browser storage.
+**Sources** opens the cited news and tutorial links. Ask a follow-up below
+the text, or choose **Listen** to hear the finished edition. A new edition
+and each AI follow-up use the normal AI allowance. Listen uses the existing
+speech allowance. A deliberate sidebar open can start the first edition.
+Reloading, returning to a tab or opening a bookmark only checks the current
+edition. If one is available to write, choose **Create briefing**.
 
-Choose **Why these posts?** or ask “What are you showing me exactly?” inside
-Briefing for a local explanation of the selection. In chat, “What are my
-forum interests?” opens that explanation. Neither question uses a chat turn.
+The server uses public editorial articles for the writer. It rechecks
+access, dates and article revisions before reusing an edition. It keeps
+one encrypted edition per account for up to 24 hours. It does not cache
+follow-up questions. Briefing content stays out of conversation history,
+sharing and exports. Requests for replies and watched discussions point
+to the native XenForo pages. The reader never loads an activity feed.
 
-The forum suggests technical topics from public discussions you watch, posts
-from the last 60 days and discussions marked read in the last 14 days. One read
-alone is insufficient. In **Interests**, follow or mute a suggestion, or switch
-automatic suggestions off. Save to apply the changes. Suggestions are
-recomputed without saving an inferred profile.
+Use **Settings** to choose topics, mute suggestions or disable interest
+estimates. The forum can use public watches, saved links and recent public
+activity locally. Optional shared classification uses public editorial
+material. Member interests and reading records stay on the forum. Windows
+News and Tutorials begin enabled unless a previous setting says otherwise.
+Security alerts are opt-in. **Manage briefing data** allows individual
+removal of earlier saves and follows and a separate clear of the edition,
+saved items, feedback and viewing history. Topic settings are preserved.
 
-TypeSafe Jev can classify a shared sample of recent public topics. Member
-identities, personal selections and reading records stay out of the ranking
-request. Local ranking remains available when the scorer is offline. The
-initial summary uses up to three discussions and six useful posts. Direct
-interactions take priority. Social sections and short reactions are omitted
-from the automatic digest. Direct reply searches are still available.
-
-On hosts with the new reader, **Windows News** and **Tutorials** start on.
-**Security alerts** start off. Each has its own switch in **Interests**.
-If you had a combined setting, the reader keeps your choice for all three.
-Choose **Turn on news and tutorials** to add those two sources, or **Keep off**
-to dismiss the offer. Changing sources does not spend another AI request.
-
-- The reader pairs a discussion with a relevant article or guide. Open the
-  byline or a supporting link to see the exact passage, date and original
-  post. Older tutorials appear as references. **Compare evidence** keeps
-  member reports, AI replies and published articles distinct.
-- **Compare builds** checks a Windows version, build or KB you enter against
-  the release catalog. A match cannot tell whether your device has the
-  update installed. **Ask about this** narrows the question to one story.
-  **Continue in chat** previews the public context before opening an unsent
-  draft. Nothing is sent to chat until you choose to send it.
-- The bookmark saves a link. **More story actions** includes following a
-  discussion or issue, feedback, dismissal and fewer stories on a topic.
-  **Saved** and **Following** show current public sources. The reader
-  checks for changes on your next visit and collapses repeated stories.
-  It keeps its own viewing history for up to 60 days. Saved links and
-  follows expire after a year. Choose **Clear briefing data** in either
-  view to remove them and your visit history. Topic settings stay in place.
-- **Listen** plays a short recap using your speech allowance. **Research in
-  depth** compares only the selected public passages and costs one AI
-  request when started. Both offer a stop control. Neither runs in the
-  background on a schedule.
-
-- Choosing **Briefing** in the sidebar starts the first AI briefing immediately when
-  there are eligible public posts. The screen shows recent highlights while
-  it loads. With no personal updates it labels a selection from public
-  discussions. Opening the same evidence again in that chat session reuses
-  the answer after checking permissions. Ask a follow-up or choose **Focus on
-  one thread** to narrow the scope. Each new generation counts toward AI usage. The model compares
-  up to six public excerpts, combines related reports and cites the posts
-  behind each finding. A follow-up can become a draft reply in its original
-  thread. Only that discussion contributes context to the reply. You can also
-  provide your own facts before asking for a draft.
-- **Sources** groups posts and distinguishes quotes, mentions and other
-  activity. Change the focus to **Replies to me** or **Unanswered** or select
-  one discussion. Checking sources works without AI and leaves alerts unread.
-- The lead shows how the discussion relates to you. The browser adds the
-  greeting, author names and timestamps. Each headline belongs to its cited
-  posts. Comparisons can show excerpts side by side with their authors, and
-  typed follow-ups get a direct answer. When a headline is missing, the page
-  can lead with the original question.
-- **My interests** uses watches, members you follow and your chosen topics.
-  Choose **Interests** to mute topics or select sources. If you have the full
-  unfiltered selection, **Remember this catch-up** moves a separate marker.
-- **Write a support post** starts with the draft editor. Choose a public discussion
-  forum and prefix, or start a reply from a visible post. Review the exact
-  text and account before selecting **Post thread** or **Post reply**.
-  Completing a security check never submits the post. A reply from the site
-  can indicate pending moderation instead of returning a public link.
+**Write a support post** opens a separate editor. Choose a destination
+and review the exact text and account before selecting **Post thread**.
+A successful security check never submits a post. The forum may hold a
+submission for moderation.
 
 Guests can still copy drafts. When offered, **Sign in to post** opens the
 forum login separately. Return to the original tab within five minutes and
@@ -268,17 +219,17 @@ Successful responses are JSON objects whose exact shapes are typed in
 | `getUserData` | Verifies identity and returns the CSRF token and optional capabilities. Older responses use a separate capabilities request. |
 | `getUsage` | Returns `UsageData` (login state, tier, used/limit/remaining, reset). |
 | `draftForumPost` | Separate JSON request with `notes`, `request_id`, current identity and CSRF fields, and optional `captcha_token`. Returns `{success: true, post: {title, body}}`. On `captcha_required` only, continue the pending request after verification with the same ID. |
-| `getForumActivity` | Bounded member-only page with visible sources, read markers, optional cursor, partial-results indication and preference revision. |
-| `saveForumPreferences` | Revision-checked interests, muted topics and independent source choices, or an explicit catch-up timestamp. |
-| `verifyBriefing` | Recheck access, revisions and selected passages before reading aloud or opening a new chat draft. |
-| `getBriefingLibrary` | Retrieve current public sources for saved stories or followed issues. |
-| `updateBriefing` | Mark a viewed story, save, follow, dismiss, reduce a topic, remove a choice or clear the reader’s data. |
-| `checkBriefingBuild` | Check a user-supplied version, build or KB against an update in a visible source. |
+| `getBriefing` | Read version 3 state and a revalidated edition, if available. No generation. |
+| `writeBriefing` | Request one editorial update or follow-up using the current opaque revision and a unique request ID. |
+| `markBriefingViewed` | Record the visible edition without changing XenForo read markers. |
+| `getBriefingSettings` | Return preferences, topic suggestions and opaque removal keys. |
+| `saveForumPreferences` | Save the current preference revision, topics and independent source choices. |
+| `clearBriefingData` | Remove an earlier save or follow, or clear briefing data while retaining settings. |
 | `getForumDestinations` | Available public discussion forums with usable prefixes. |
 | `previewForumPost` | Server-prepared review and short-lived confirmation for a specific publication request. |
 | `publishForumPost` | One explicit confirmed submission of the reviewed draft, with a separate posting challenge where required. |
 | `getForumPostStatus` | Check a submission ID after uncertain delivery. Never retry a publication automatically. |
-| `assistForumPosts` | A metered answer or deeper comparison of selected passages, or a reply using only one thread. Every finding must cite one or more selected sources. |
+| `assistForumPosts` | Separate reviewed reply drafting for one thread on compatible hosts. |
 | `getChatCapabilities` | Returns capability flags, modes, and attachment limits; older backends leave new features disabled (`normalizeCapabilities`). |
 | `verifyCaptcha` | Body `{ action, token, expected_identity_id }`; returns `{ success }`. |
 | `clientTelemetry` | Fire-and-forget client events (also sent by `src/bootstrap.ts` on load failure). |

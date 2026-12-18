@@ -602,7 +602,7 @@ export class ChatAPI {
       ENV.ENDPOINTS.CHAT, {
         method: 'POST', cache: 'no-store', redirect: 'error', signal,
         body: JSON.stringify(this.protectedPayload({ ...input, action })),
-      }, action === 'assistForumPosts' ? 48_000 : action === 'publishForumPost' ? 35_000 : JSON_REQUEST_TIMEOUT_MS,
+      }, action === 'assistForumPosts' || action === 'writeBriefing' ? 48_000 : action === 'publishForumPost' ? 35_000 : JSON_REQUEST_TIMEOUT_MS,
     );
     if (identity !== this.expectedIdentityId) throw new APIError('Session changed.', { code: 'identity_changed' });
     if (!data?.success || !data.result || typeof data.result !== 'object') {

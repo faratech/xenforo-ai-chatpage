@@ -7,9 +7,9 @@ export interface ForumFeatures {
   assist: boolean;
 }
 
-export type ForumView = 'replies' | 'catchup' | 'waiting';
+export type ForumView = 'replies' | 'catchup' | 'waiting' | 'watched';
 export type ForumPeriod = 'day' | 'week' | 'since';
-export interface ForumIntent { view: ForumView | 'write'; query?: string; period?: ForumPeriod; manual?: boolean; pickThread?: boolean; briefing?: boolean; explain?: boolean; fromChat?: boolean }
+export interface ForumIntent { view: ForumView | 'write'; query?: string; period?: ForumPeriod; manual?: boolean; briefing?: boolean; explain?: boolean; }
 
 export function forumFeatures(input: unknown): ForumFeatures | undefined {
   const f = input as Partial<ForumFeatures> | null;
@@ -36,7 +36,8 @@ export function forumIntent(text: string): ForumIntent | undefined {
   if (/^(?:what are my (?:forum )?interests|what (?:do you think )?am i interested in|what do you think i['’]m interested in|show (?:me )?my (?:forum )?interests|why (?:these posts|this briefing)|how (?:did you|do you) (?:choose|pick) (?:my |these )?(?:forum )?(?:posts|topics|discussions))$/i.test(line)) {
     return { view: 'catchup', manual: true, briefing: true, explain: true };
   }
-  if (/^summari[sz]e (?:this|that|my) (?:discussion|thread)$/i.test(line)) return { view: 'catchup', pickThread: true };
+  if (/^(?:(?:show|list|check|read|summari[sz]e|open)(?: me)? )?(?:(?:my |the )?(?:watched|followed) (?:threads?|discussions?|forums?)|(?:threads?|discussions?) i(?:['’]m| am)? (?:follow|watch)|(?:this|that|my) (?:discussion|thread)$)/i.test(line)) return { view: 'watched' };
+  if (/^(?:show (?:me )?)?(?:(?:the |my )?(?:latest |recent |new )?(?:replies|mentions|alerts|notifications)(?: to me)?)\b/i.test(line)) return { view: 'replies' };
   if (/^(?:give me |show me )?(?:a |my )?(?:run ?down|recap|forum digest|forum briefing)\b/i.test(line)) return { view: 'catchup', period };
   const topic = line.match(/\b(?:about|regarding|related to|on the topic of)\s+(.+)/i)?.[1]
     ?.replace(/^my\s+/i, '').replace(/\s+(?:post|question|thread|today|this week)$/i, '').slice(0, 80).trim();
@@ -52,6 +53,12 @@ export function forumIntent(text: string): ForumIntent | undefined {
   }
 }
 
+export function nativeForum(view?: ForumIntent['view']) {
+  if (view === 'replies') return { url: '/account/alerts', label: 'View replies in XenForo Alerts' };
+  if (view === 'watched') return { url: '/watched/threads/', label: 'View watched discussions' };
+  if (view === 'waiting') return { url: '/find-threads/started', label: 'View threads you started' };
+}
+
 export interface ForumPreferences {
   version?: number;
   tutorials?: boolean;
@@ -64,57 +71,34 @@ export interface ForumPreferences {
   automatic?: boolean;
   caughtUp: number;
 }
-export type ForumInterest = { topic: string; basis: 'read' | 'post' | 'watch' | 'saved' };
+/** A publication target is never a source for the reader. */
 export interface ForumItem {
-  type?: 'news' | 'tutorials' | 'alerts' | null;
-  linkedTo?: number | null;
-  why?: string | null;
-  passage?: string | null;
-  heading?: string;
-  codes?: string[];
-  assistant?: boolean;
-  reference?: boolean;
-  correction?: boolean;
-  change?: 'answer' | 'correction' | 'edited' | 'reply' | 'question' | 'seen' | 'coverage' | null;
-  related?: { title: string; url: string }[];
-  issue?: string | null;
-  reduced?: boolean;
-  tracked?: boolean;
-  category?: string | null;
-  revision: string;
   id: number;
   thread: number;
-  time: number;
-  kind: 'quote' | 'mention' | 'own' | 'joined' | 'waiting' | 'thread' | 'forum' | 'following' | 'news' | 'topic' | 'search' | 'community';
-  title: string;
-  forum: string;
-  author: string;
-  excerpt: string;
+  revision: string;
   url: string;
   latest?: string;
-  original?: string | null;
-  topic?: string | null;
-  match?: ForumInterest | null;
-  article?: boolean;
-  useful?: boolean;
-  quality?: number;
-  unread: boolean;
-  accepted: boolean;
-  public: boolean;
-  canReply: boolean;
+  author: string;
+  title: string;
+  forum: string;
+  excerpt: string;
   canQuote: boolean;
 }
-export interface ForumPage {
-  edition?: ForumEdition | null;
-  inferred?: ForumInterest[];
-  articles?: boolean;
-  community?: boolean;
-  needsVerification?: boolean;
-  items: ForumItem[];
+export type ArticleLink = { index: number; type: 'news' | 'tutorials' | 'alerts'; date: string; title: string; url: string };
+export type BriefingInfo = {
+  version: 3; asOf: number; revision: string; community: boolean; audio: boolean;
+};
+export type WrittenBriefing = BriefingInfo & {
+  state: 'ready'; headline: string; paragraphs: { text: string; sources: number[] }[]; sources: ArticleLink[];
+};
+export type Briefing = WrittenBriefing | BriefingInfo & { state: 'quiet' | 'caught_up' | 'off' | 'available' };
+export type BriefingWrite = {
+  version: 3; revision: string; request_id: string; question?: string; captcha_token?: string;
+};
+export interface BriefingSettings {
   preferences: ForumPreferences;
-  partial: boolean;
-  cursor: string | null;
-  snapshot: number;
+  suggestions: string[];
+  library: Record<'saved' | 'tracked', { key: string; at: number }[]>;
 }
 export interface Destination {
   id: number;
@@ -140,35 +124,18 @@ export interface ForumReview {
   };
 }
 export type WriteResult = { state: 'pending' | 'moderated' | 'unavailable' } | { state: 'posted'; id: number; url: string };
-export type Evidence = { id: number; revision: string; passage?: string | null; anchor?: number };
-export type ForumAssist = { mode: 'summary' | 'reply' | 'research'; ids: number[]; evidence?: Evidence[]; notes?: string; question?: string; request_id: string; captcha_token?: string };
-export type LibraryTab = 'saved' | 'tracked';
-export type LibraryState = { saved: number[]; tracked: number[]; dismissed: number[]; less: string[]; issues: string[] };
-export type LibraryAction = { operation: 'clear' } | { operation: 'save' | 'track' | 'seen' | 'dismiss' | 'less'; items: Evidence[]; issue?: string }
-  | { operation: 'remove'; bucket: LibraryTab | 'dismissed' | 'less'; target: number | string };
-export interface ForumEdition {
-  version: number;
-  features: Record<'presentation' | 'library' | 'research' | 'audio' | 'builds' | 'ranking' | 'extraction', boolean>;
-  library: LibraryState;
-}
-export type BuildInfo = { status: 'match' | 'line' | 'different' | 'unknown'; kb: string; builds: string[]; family?: string;
-  version?: string; release?: string; url?: string; source?: string; preview?: boolean };
-export const findingLabels = {
-  follow_up: 'Your next reply', change: 'What changed', agreement: 'Where reports agree',
-  conflict: 'Where reports differ', open: 'Still unclear', accepted: 'Accepted answer',
-};
-export type ForumFinding = { kind: keyof typeof findingLabels; ids: number[]; text: string; headline?: string; why?: string; next?: 'read' | 'compare' | 'build' | 'setting' | 'reply' };
-export type ForumSuggestion = { body: string } | { findings: ForumFinding[] };
+export type ForumAssist = { mode: 'reply'; ids: number[]; notes?: string; request_id: string; captcha_token?: string };
+export type ForumSuggestion = { body: string };
 type Changes = Pick<ForumPreferences, 'revision'> & (
   Pick<ForumPreferences, 'topics' | 'muted' | 'news' | 'automatic' | 'tutorials' | 'alerts' | 'version'> | { catchUp: true; caughtUp: number }
 );
 type Submission = { request_id: string; draft: Publication };
 export interface ForumOperations {
-  verifyBriefing: [{ items: Evidence[] }, { valid: boolean }];
-  getForumActivity: [{ scope: ForumView; period: ForumPeriod; unread: boolean; query: string; cursor?: string; briefing?: boolean; rank?: boolean; articles?: boolean; edition?: number }, ForumPage];
-  getBriefingLibrary: [{ bucket: LibraryTab }, { items: ForumItem[]; library: LibraryState }];
-  updateBriefing: [LibraryAction, { library: LibraryState }];
-  checkBriefingBuild: [Evidence & { kb: string; value: string }, BuildInfo];
+  getBriefing: [{ version: 3; rank: boolean }, Briefing];
+  writeBriefing: [BriefingWrite, WrittenBriefing];
+  markBriefingViewed: [{ version: 3; revision: string }, { viewed: boolean }];
+  getBriefingSettings: [{ version: 3 }, BriefingSettings];
+  clearBriefingData: [{ version: 3; bucket: 'all' | 'saved' | 'tracked'; key?: string }, BriefingSettings];
   saveForumPreferences: [Changes, { preferences: ForumPreferences }];
   getForumDestinations: [Record<string, never>, { forums: Destination[]; needsVerification?: boolean }];
   previewForumPost: [Submission, ForumReview];

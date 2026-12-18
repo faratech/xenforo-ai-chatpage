@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { APIError, ChatAPI } from '../services/api';
-import { findingLabels, type ForumAssist, type ForumSuggestion } from '../services/memberForum';
+import type { ForumAssist, ForumSuggestion } from '../services/memberForum';
 
 export const forumId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   n => n.toString(16).padStart(2, '0')).join('');
@@ -17,7 +17,7 @@ export function forumNotice(error: unknown): string {
   if (error instanceof APIError) {
     if (error.code === 'rate_limited') return 'Please wait before trying again.';
     if (error.code === 'captcha_required') return 'Retry the security check.';
-    if (error.code?.startsWith('draft_')) return 'AI writing is unavailable. See Sources.';
+    if (error.code?.startsWith('draft_')) return 'AI writing is unavailable. You can still edit your draft.';
     if (error.code?.startsWith('csrf') || error.code?.startsWith('identity')) {
       return 'Your session changed. Copy edits before signing in again.';
     }
@@ -28,13 +28,11 @@ export function forumNotice(error: unknown): string {
   return 'Check your connection and try again.';
 }
 
-type Job = Pick<ForumAssist, 'mode' | 'ids' | 'notes' | 'question' | 'evidence'>;
-export type BriefingCache = Map<string, ForumSuggestion | undefined>;
+type Job = Pick<ForumAssist, 'mode' | 'ids' | 'notes'>;
 
 /** Dispatch only for an explicit gesture. A Turnstile continuation keeps the original id. */
 export function useForumAssistant(onGenerated: () => void) {
   const active = useRef<AbortController | null>(null);
-  const automatic = useRef<{ cache: BriefingCache; key: string } | null>(null);
   const [challenge, setChallenge] = useState<ForumAssist>();
   const [result, setResult] = useState<ForumSuggestion>();
   const [busy, setBusy] = useState(false);
@@ -59,16 +57,9 @@ export function useForumAssistant(onGenerated: () => void) {
     try {
       const value = await ChatAPI.memberForum('assistForumPosts', job, ctl.signal);
       if (ctl.signal.aborted) return;
-      if (job.mode === 'reply' ? !('body' in value && typeof value.body === 'string' && value.body.trim())
-        : !('findings' in value && Array.isArray(value.findings) && value.findings.length && value.findings.length <= 4
-          && value.findings.every(f => Object.prototype.hasOwnProperty.call(findingLabels, f.kind)
-            && (f.headline === undefined || (typeof f.headline === 'string' && f.headline.length <= 180))
-            && Array.isArray(f.ids) && f.ids.length && f.ids.every((id: number) => job.ids.includes(id))
-            && typeof f.text === 'string' && f.text.trim()))) {
+      if (typeof value.body !== 'string' || !value.body.trim()) {
         throw new APIError('Incomplete suggestion', { code: 'draft_incomplete' });
       }
-      const memo = automatic.current;
-      if (memo?.cache.has(memo.key)) memo.cache.set(memo.key, value);
       setResult(value);
       onGenerated();
     } catch (e) {
@@ -82,18 +73,8 @@ export function useForumAssistant(onGenerated: () => void) {
       }
     }
   }, [onGenerated]);
-  const start = useCallback((job: Job, memo?: { cache: BriefingCache; key: string }) => {
+  const start = useCallback((job: Job) => {
     if (active.current) return;
-    automatic.current = memo ?? null;
-    if (memo) {
-      // A repeated open checks current permissions first. Never resubmit an
-      // interrupted or failed generation without another deliberate request.
-      if (memo.cache.has(memo.key)) { setResult(memo.cache.get(memo.key)); return; }
-      // Keep the last few evidence sets in this member session. Returning
-      // from a temporary filter must not charge for the previous edition.
-      if (memo.cache.size >= 8) memo.cache.delete(memo.cache.keys().next().value!);
-      memo.cache.set(memo.key, undefined);
-    }
     void run({ ...job, request_id: forumId() });
   }, [run]);
   const verify = useCallback((token: string) => {

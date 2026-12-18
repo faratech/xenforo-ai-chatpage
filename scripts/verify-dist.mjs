@@ -179,9 +179,9 @@ const totalJsGzipBytes = [...jsGzipSizes.values()].reduce((total, size) => total
 // forum UI. Keep the 4 KiB bootstrap and 50 KiB ChatWindow caps unchanged.
 // 2026-12-18: interests and local selection explanations add ~2.7 kB.
 // The split keeps them off guest editor requests. Enforce both paths.
-// Source connections, the library and the optional comparison/research panel
-// bring all routes to ~228 kB. Keep the rest of the application under 208 KiB.
-const totalJsGzipBudget = 224 * 1024;
+// The prose reader and its on-demand settings replace the story feed.
+// Keep a little room above the measured ~219 kB, without raising startup caps.
+const totalJsGzipBudget = 216 * 1024;
 if (process.env.CI || totalJsGzipBytes > totalJsGzipBudget) {
   console.log('JavaScript by chunk (gzip bytes)');
   for (const [file, bytes] of [...jsGzipSizes].sort((a, b) => b[1] - a[1])) {

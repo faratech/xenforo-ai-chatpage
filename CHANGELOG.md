@@ -12,6 +12,15 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## 2026-12-18 — Editorial Briefing
+
+- Lead with one AI-written update and cited public articles. Let readers
+  ask a question at the end or listen to the finished text.
+- Keep replies and watched discussions in XenForo. Reject activity payloads
+  and leave member conversations out of the reading and writing paths.
+- Move interests and earlier saved-data controls to Settings. Recheck an
+  edition before showing it again and avoid paid retries on reload.
+
 ## 2026-12-18 — Connected stories in Briefing
 
 - Connect discussions to relevant news and dated tutorial passages. Keep

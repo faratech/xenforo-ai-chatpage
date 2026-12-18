@@ -1,142 +1,163 @@
 import assert from 'node:assert/strict';
 import { composer, prepare } from './browser-chat-fixture.mjs';
 
-// Called inside an isolated browser context. All data and actions are synthetic.
-export function installEdition({ sample, old, audio, silent, changed } = {}) {
+// Runs in a fresh browser with a synthetic member and no model or forum writes.
+export function installEdition({ state='available', community=false, audio, four=false, short=false, legacy=false }={}) {
   const lab = globalThis.chatLab;
-  const fixtures = {
-    saved: [], tracked: [], issues: [], dismissed: [], less: [],
+  const meta = { version:3, asOf:Math.floor(Date.now()/1000),revision:'c'.repeat(64),audio:true,community };
+  const article = {
+    ...meta,state:'ready',headline:'Why a Windows update can fail at 99%',
+    paragraphs:[
+      { text:'Windows can finish downloading an update and still fail at 99%. Even with the whole package on disk, Windows may be missing a component it needs to finish the installation.', sources:[0] },
+      { text:'Yesterday’s news changes what to try first. On affected PCs, Windows Update may now start a repair on its own after error 0x800f081f. That moves the manual repair in the older guide further down the list.', sources:[0,1] },
+      { text:'To tell whether the workaround helped, look past the first failure. Did Windows start a repair, and did the next installation finish? Those two details tell you more than another screenshot of the same error code.', sources:[0] },
+    ],
+    sources:[
+      {index:0,type:'news',title:'Automatic repair for the December update',date:'2026-12-17',url:'/news/automatic-repair.867/'},
+      {index:1,type:'tutorials',title:'Why Windows Update reports 0x800f081f',date:'2026-08-16',url:'/tutorials/recovery.840/'},
+    ],
   };
-  const features = { presentation: true, ranking: true, audio: true, builds: true, library: true, research: true, extraction: true };
-  const prefs = { version: old ? 1 : 2, revision: 1, tutorials: !old, news: !old, alerts: false, automatic: true,
-    topics: ['USB-C'], muted: [], legacyOff: !!old, caughtUp: 0 };
-  const base = { public: true, useful: true, canReply: true, canQuote: true, unread: true, accepted: false,
-    category: 'audio', forum: 'Windows Help', kind: 'joined', time: Math.floor(Date.now()/1000) - 7200 };
-  const posts = [
-    { id: 1, kind: 'quote', author: 'Mira', title: 'Sound after a meeting',
-      excerpt: 'The meeting ended, but the laptop speakers stayed silent. Which output is selected in the app?',
-      change: changed ? 'correction' : null },
-    { id: 2, article: true, forum: 'Windows Tutorials', type: 'tutorials', passage: 'e'.repeat(16),
-      linkedTo: 1, why: 'Covers Volume Mixer', heading: 'Choose app output', author: 'Editor', reference: true,
-      title: 'Select a playback device for each app', time: base.time - 35 * 86400,
-      excerpt: 'Open Settings → System → Sound → Volume Mixer. Check the output device beside the meeting app.' },
-    { id: 3, author: 'Rae', category: 'updates', title: 'Update failed during setup', codes: ['KB7000123'], kind: 'own',
-      excerpt: 'The optional update KB7000123 stopped while checking a sample driver.' },
-    { id: 4, article: true, type: 'news', linkedTo: 3, forum: 'Windows News', why: 'Same update KB7000123',
-      author: 'Lee', category: 'updates', title: 'Update paused for a driver check', codes: ['KB7000123'],
-      excerpt: 'The test team paused the rollout while investigating a particular driver. No fix has been announced.' },
-  ].map(p => ({ ...base, ...p, thread: p.id + 10, revision: String(p.id).repeat(64), url: '/posts/' + p.id + '/' }));
-  lab.actions = [];
-  lab.memberAction = (req, respond) => {
+  if (four) article.paragraphs.push({text:'The testing so far covers one Windows build. A preview build may behave differently even if it shows the same error.',sources:[0]});
+  if (short) {article.paragraphs.length=1;article.sources.length=1;}
+  const prefs={version:legacy?1:2,revision:1,legacyOff:legacy,news:!legacy,tutorials:!legacy,alerts:false,automatic:true,muted:[],topics:['Windows Update'],caughtUp:0};
+  const settings={preferences:prefs,suggestions:['Audio','Microsoft 365'],library:{saved:[{key:'a'.repeat(64),at:meta.asOf}],tracked:[]}};
+  lab.actions=[];
+  lab.editionState=state;
+  lab.memberAction=(req,respond)=>{
     lab.actions.push(req);
-    const ok = result => respond({ success: true, result });
-    if (req._xfToken !== 'synthetic' || req.expected_identity_id !== '1'.repeat(64)) return respond({ code: 'identity_changed' }, 409);
-    if (req.action === 'getForumActivity') {
-      const items = posts.filter(p => !p.article || prefs[p.type]);
-      return ok({ preferences: prefs, snapshot: base.time, cursor: null, partial: false, items: silent ? [] : items,
-        edition: { version: 2, features, library: fixtures }, articles: prefs.news || prefs.tutorials,
-        inferred: [{topic: 'Audio', basis: 'read'}] });
+    const ok=result=>respond({success:true,result});
+    if (req._xfToken!=='synthetic'||req.expected_identity_id!=='1'.repeat(64)) return respond({code:'identity_changed'},409);
+    const current=lab.editionState;
+    if (current==='denied') return respond({code:'forum_disabled',error:'Unavailable'},403);
+    if (req.action==='getBriefingSettings') return ok(settings);
+    if (req.action==='saveForumPreferences') {
+      Object.assign(prefs,{news:req.news,tutorials:req.tutorials,alerts:req.alerts,revision:prefs.revision+1});
+      lab.editionState='available';
+      return ok({preferences:prefs});
     }
-    if (req.action === 'saveForumPreferences') {
-      Object.assign(prefs, { news: req.news, tutorials: req.tutorials, alerts: req.alerts, revision: prefs.revision+1, version: 2, legacyOff: false });
-      return ok({ preferences: prefs });
+    if (req.action==='clearBriefingData') {settings.library.saved=[];return ok(settings);}
+    if (req.action==='markBriefingViewed') return ok({viewed:true});
+    if (req.action==='getBriefing') {
+      if (current==='error') return respond({error:'Sensitive provider data',code:'forum_unavailable'},503);
+      if (current==='old') return ok({ items:[{ author:'Hidden Author', excerpt:'A hidden reply' }] });
+      if (current==='ready') return ok(article);
+      return ok({...meta,state:current});
     }
-    if (req.action === 'getBriefingLibrary') return ok({ items: posts.filter(p => fixtures[req.bucket].includes(p.thread)), library: fixtures });
-    if (req.action === 'verifyBriefing') return ok({ valid: true });
-    if (req.action === 'updateBriefing') {
-      const field = { save: 'saved', track: 'tracked', less: 'less', dismiss: 'dismissed' }[req.operation];
-      if (field) fixtures[field].push(field === 'less' ? 'audio' : req.items[0].id + 10);
-      if (req.operation === 'remove') fixtures[req.bucket] = fixtures[req.bucket].filter(id => id !== req.target);
-      if (req.operation === 'clear') for (const key of Object.keys(fixtures)) fixtures[key] = [];
-      return ok({ library: fixtures });
-    }
-    if (req.action === 'checkBriefingBuild') return ok({ status: 'match', kb: req.kb, builds: ['88000.345'],
-      release: '2026-12-14', source: 'https://support.microsoft.com/help/7000123', url: '/builds/windows11/88000.345/' });
-    if (req.action !== 'assistForumPosts') throw new Error('Unexpected request ' + req.action);
-    if (req.mode === 'research') return ok({ findings: [{ kind: 'open', headline: 'Output routing needs checking',
-      ids: [1, 2], text: 'The app and the system can have different outputs. The original report does not identify the selected output.' }] });
-    if (req.question === 'What should I compare?') return ok({ findings: [{ kind: 'change', headline: 'Compare the two outputs',
-      text: 'Look at the app output and the Windows default.', ids: [1, 2] }] });
-    return ok(sample || { findings: [
-      { kind: 'change', headline: 'The meeting app may still be using the headset', ids: [1, 2].filter(id => req.ids.includes(id)),
-        text: 'Mira asked which output the app uses after a call. Windows and the app can route sound to different devices.',
-        why: 'The Volume Mixer guide shows where to compare the two settings.', next: 'setting' },
-      { kind: 'change', headline: 'A driver check paused the rollout', ids: [3, 4].filter(id => req.ids.includes(id)),
-        text: 'The team is investigating the driver. The pause only covers some machines.', next: 'build' },
-    ].filter(f => f.ids.length) });
+    if (req.action!=='writeBriefing'||req.revision!==meta.revision||req.version!==3) return respond({code:'forum_disabled'},403);
+    if (lab.rejectWriting) return respond({error:'Sensitive failure',code:'draft_incomplete'},502);
+    if (lab.verification&&!req.captcha_token) return respond({code:'captcha_required',captcha_required:true},403);
+    if (req.question) return ok({...article, headline:'The installation step matters', paragraphs:[
+      {text:'Compare the build and the stage of failure. The older guide covers manual repair, while this release can start repair automatically.', sources:[0,1]},
+    ]});
+    lab.editionState='ready';
+    return ok(article);
   };
-  const previous = globalThis.fetch;
-  globalThis.fetch = async (url, init) => {
-    if (!String(url).endsWith('/tts.php')) return previous(url, init);
-    lab.speech = JSON.parse(init.body).text;
-    if (!audio) return new Promise((_, reject) => {
-      init.signal.addEventListener('abort', () => { lab.audioAborted = true; reject(new Error('stopped')); });
-    });
-    return new Response(Uint8Array.from(atob(audio), c => c.charCodeAt(0)), {headers:{'Content-Type':'audio/ogg'}});
-  };
+  if (audio) {
+    const previous=globalThis.fetch;
+    globalThis.fetch=async (url,init)=>{
+      if (String(url).includes('/tts.php')) {
+        lab.spoken=String(init.body);
+        return new Response(Uint8Array.from(atob(audio),c=>c.charCodeAt(0)),{headers:{'Content-Type':'audio/ogg'}});
+      }
+      return previous(url,init);
+    };
+  }
 }
 
-export async function checkEdition(browser, origin, makePage) {
-  const { context, errors } = await prepare(browser, { member: true, myForum: true, viewport: { width: 1280, height: 820 } });
-  try {
-    const p = await makePage(context);
-    await p.goto(origin + '/pages/ai/');
-    const input = p.locator(composer);
-    await input.fill('Existing unsent text');
-    await p.evaluate(installEdition, { changed: true });
-    await p.getByRole('link', {name:'Briefing',exact:true}).click();
-    const b = name => p.getByRole('button', {name, exact:true});
-    const first = p.locator('article.wf-story').first();
-    const action = name => first.getByRole('button', {name,exact:true});
-    await b('Show the guide').waitFor();
-    assert(!await p.evaluate(() => performance.getEntriesByType('resource').some(e => e.name.includes('/StoryTools-'))));
-    const calls = () => p.evaluate(() => globalThis.chatLab.actions);
-    const turn = (await calls()).find(r => r.mode === 'summary');
-    assert.deepEqual(turn.ids, [1,3,2,4]);
-    assert.equal(turn.evidence.find(r => r.id === 2).anchor, 1);
-    assert(!JSON.stringify(turn).includes('Mira'));
-    await b('Show the guide').click();
-    await p.getByText('Choose app output').waitFor();
-    await b('Close story details').click();
-    await action('Save story').click();
-    await action('Remove saved story').waitFor();
-    await b('Saved').click();
-    await p.locator('.wf-reader-library').getByText('Sound after a meeting').waitFor();
-    await b('Briefing').click();
-    await action('More story actions').click();
-    await action('Follow discussion').click();
-    await action('Unfollow').waitFor();
-    await action('Compare evidence').click();
-    assert.equal(await p.locator('.wf-story-panel .wf-passage').count(), 2);
-    await b('Close story details').click();
-    await action('Research in depth').click();
-    await b('Research · 1 AI request').click();
-    await p.getByText('Output routing needs checking').waitFor();
-    await b('Close story details').click();
-    await b('Compare builds').click();
-    await p.getByLabel('Your build, version or KB').fill('88000.345');
-    await b('Check release').click();
-    await p.getByText('Exact match in the release catalog').waitFor();
-    await b('Close story details').click();
-    await b('Listen').click();
-    await p.waitForFunction(() => globalThis.chatLab.speech);
-    await b('Stop audio').click();
-    await p.waitForFunction(() => globalThis.chatLab.audioAborted);
-    await action('Ask about this').click();
-    const text = p.getByLabel('Ask about these discussions');
-    await text.fill('What should I compare?');
-    await text.press('Enter');
-    await p.getByText('Compare the two outputs').waitFor();
-    assert.deepEqual((await calls()).filter(r => r.mode === 'summary').at(-1).ids.sort(),[1,2]);
-    assert(!await p.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }).includes('Mira')));
-    await action('More story actions').click();
-    await action('Continue in chat').click();
-    const preview = await p.getByLabel('Public context for new chat').inputValue();
-    assert(preview.includes('Volume Mixer') && !preview.includes('KB7000123'));
-    await b('Open unsent draft').click();
-    await input.waitFor();
-    assert.equal(await input.inputValue(),preview);
-    assert(!await p.evaluate(() => globalThis.chatLab.requests.includes('send')));
-    assert.deepEqual(errors,[]);
-  } finally { await context.close(); }
+export async function checkEdition(browser, origin, fixturePage) {
+  for (const mobile of [false,true]) {
+    const {context,errors}=await prepare(browser,{member:true,myForum:true,holdIdentity:true,mobile,
+      viewport:mobile?{width:320,height:700}:{width:1280,height:820}});
+    try {
+      const p=await fixturePage(context);
+      const b=name=>p.getByRole('button',{name,exact:true});
+      const link=p.getByRole('link',{name:'Briefing',exact:true});
+      const heading=p.getByRole('heading',{name:'Why a Windows update can fail at 99%'});
+      const setup=async()=>{
+        await p.waitForFunction(()=>!!globalThis.chatLab.releaseIdentity);
+        await p.evaluate(installEdition,{});
+        await p.evaluate(()=>globalThis.chatLab.releaseIdentity());
+      };
+      const writes=()=>p.evaluate(()=>globalThis.chatLab.actions.filter(a=>a.action==='writeBriefing'));
+      await p.goto(origin+'/ai/briefing/');
+      await setup();
+      await b('Create briefing').waitFor();
+      assert.equal((await writes()).length,0);
+      await p.reload();
+      await setup();
+      await b('Create briefing').waitFor();
+      assert.equal((await writes()).length,0);
+      await b('Back to chat').click();
+      if (mobile) await p.evaluate(()=>{globalThis.chatLab.verification=true;});
+      await p.locator(composer).fill('Unsent text stays in chat');
+      if(mobile)await b('Open chat history').click();
+      await link.click();
+      const continuations=Number(mobile);
+      if (mobile) {
+        await p.waitForFunction(()=>!!globalThis.chatLab.challenge);
+        const box=await p.getByRole('group',{name:'Security check'}).boundingBox();
+        assert(box.x>=0 && box.width>=300 && box.x+box.width<=320);
+        await p.evaluate(()=>{
+          const challenge=globalThis.chatLab.challenge;
+          globalThis.chatLab.verification=false;
+          challenge.callback('synthetic-token');
+          challenge.callback('duplicate-token');
+        });
+        await heading.waitFor();
+        const jobs=await writes();
+        assert.equal(jobs.length,2);
+        assert.equal(jobs[0].request_id,jobs[1].request_id);
+        assert.equal(jobs[1].captcha_token,'synthetic-token');
+      }
+      await heading.waitFor();
+      assert.equal(new URL(p.url()).pathname,'/ai/briefing/');
+      assert.equal((await writes()).length,1+continuations);
+      assert.equal(await p.locator('.wf-edition-article > p').count(),3);
+      assert.equal(await p.getByRole('dialog').count(),0);
+      assert.equal(await p.getByRole('combobox').count(),0);
+      const section=p.getByRole('region',{name:'Forum briefing'});
+      assert(!/Replies to me|Unanswered|Focus on one thread|Saved|Filters|Draft a reply/.test(await section.innerText()));
+      const sources=p.locator('details > summary').first();
+      await sources.focus();
+      await p.keyboard.press('Enter');
+      await p.getByRole('link',{name:'Automatic repair for the December update'}).waitFor();
+      assert.equal(await p.locator('article a').count(),2);
+      assert.equal(await p.locator('.wf-chat-window').evaluate(el=>el.scrollTop),0);
+      const input=p.getByLabel('Ask about this briefing');
+      await input.fill('Who replied to me?');
+      await input.press('Enter');
+      await p.getByRole('link',{name:'View replies in XenForo Alerts'}).waitFor();
+      assert.equal((await writes()).length,1+continuations);
+      await input.fill('What should I compare?');
+      await input.press('Enter');
+      await p.getByText(/Compare the build and the stage/).waitFor();
+      assert.equal((await writes()).length,2+continuations);
+      assert.equal(await p.locator('.wf-brief-scroll').evaluate(el=>el.scrollWidth-el.clientWidth),0);
+      await p.goBack();
+      await p.locator(composer).waitFor();
+      assert.equal(await p.locator(composer).inputValue(),'Unsent text stays in chat');
+      await p.goForward();
+      await heading.waitFor();
+      assert.equal((await writes()).length,2+continuations);
+      await b('Settings').click();
+      await p.getByLabel('Tutorials',{exact:true}).waitFor();
+      assert(await p.getByLabel('Windows News').isChecked());
+      assert(!await p.getByLabel('Security alerts').isChecked());
+      await b('Cancel').click();
+      await heading.waitFor();
+      assert.equal((await writes()).length,2+continuations);
+      const actions=await p.evaluate(()=>globalThis.chatLab.actions);
+      assert(!JSON.stringify(actions).match(/excerpt|items|history|threads|ids|expected_member|getForumActivity|assistForumPosts|author/));
+      assert(!await p.evaluate(()=>/Automatic repair for|What should I compare|Why a Windows update/.test(JSON.stringify({...localStorage,...sessionStorage}))));
+      await p.evaluate(()=>{globalThis.chatLab.editionState='denied';globalThis.document.dispatchEvent(new Event('visibilitychange'));});
+      await p.getByText(/no longer available/).waitFor();
+      assert.equal(await heading.count(),0);
+      await p.evaluate(()=>{
+        globalThis.chatLab.switched=true;
+        globalThis.dispatchEvent(new Event('wf-chat-identity-changed'));
+      });
+      await section.waitFor({state:'hidden'});
+      assert.deepEqual(errors,[]);
+    } finally {await context.close();}
+  }
 }
