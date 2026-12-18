@@ -15,7 +15,7 @@ the markup.
 ## 2026-12-18 — Briefing with several stories
 
 Needs the matching `WindowsForum/ChatForum` backend (contract version 4).
-The backend answers version 3 with the first story until open pages reload.
+The backend answered version 3 during the release and now rejects it.
 
 - Carry up to three unrelated stories in one briefing, still written by one
   AI request. A later story that fails verification is left out instead of
@@ -29,6 +29,9 @@ The backend answers version 3 with the first story until open pages reload.
   briefing. Only that last button can spend an AI request.
 - List other recent articles under the briefing and on days with nothing
   new to write.
+- Name each settings group with a hidden legend and a visible title. Safari
+  drew the floated legend across the top edge of its card. Found on the
+  first WebKit run of the browser checks.
 
 ## 2026-12-18 — Briefing reading layout
 

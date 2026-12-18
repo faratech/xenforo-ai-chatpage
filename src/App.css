@@ -2467,9 +2467,10 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
-/* A rendered legend straddles the block-start edge. Floated, it is an
-   ordinary grid item inside the padding. */
-#react-chat-container .wf-forum-settings legend { float: left; width: 100%; padding: 0; font-size: 17px; font-weight: 650; }
+/* A rendered legend straddles the block-start edge, and WebKit keeps it
+   there even when floated. The legend names the group for assistive
+   technology; the visible title is an ordinary grid item. */
+#react-chat-container .wf-forum-settings fieldset > b { font-size: 17px; font-weight: 650; }
 #react-chat-container .wf-forum-settings label:has(input[type=checkbox]) { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 500; }
 #react-chat-container .wf-forum-settings p { margin: 0; color: var(--wf-muted); font-size: 14px; }
 #react-chat-container .wf-forum-settings .wf-edition-sources { margin: 0; }

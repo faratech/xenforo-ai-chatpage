@@ -100,13 +100,15 @@ function Preferences({ options, onClose }: { options: BriefingSettings; onClose:
   const open = suggestions.filter(t => !topics.some(v => same(v,t)) && !muted.some(v => same(v,t)));
   return <form className="wf-forum-settings" onSubmit={e => { e.preventDefault(); void update(); }}>
     <fieldset>
-      <legend>Topics</legend>
+      <legend className="wf-sr-only">Topics</legend>
+      <b aria-hidden="true">Topics</b>
       <p>Follow up to 12 topics. Use a name like Windows Update, Audio or a specific KB number.</p>
       <Topics label="Topics to follow" hint="Windows 11, Wi-Fi" value={topics} disabled={busy} onChange={setTopics} />
       <Topics label="Muted topics" hint="Leave these out" value={muted} disabled={busy} onChange={setMuted} />
     </fieldset>
     <fieldset>
-      <legend>Suggestions</legend>
+      <legend className="wf-sr-only">Suggestions</legend>
+      <b aria-hidden="true">Suggestions</b>
       <label><input type="checkbox" disabled={busy} checked={prefs.automatic}
         onChange={e => setPrefs({ ...prefs, automatic: e.target.checked })}/>Suggest topics from public forum activity</label>
       <p>WindowsForum can use saved links, watches, recent posts and reading to select topics locally. The AI receives public articles and any follow-up you type.</p>
@@ -119,7 +121,8 @@ function Preferences({ options, onClose }: { options: BriefingSettings; onClose:
       </div>)}
     </fieldset>
     <fieldset>
-      <legend>Sources</legend>
+      <legend className="wf-sr-only">Sources</legend>
+      <b aria-hidden="true">Sources</b>
       {prefs.legacyOff && <p>Your previous article setting is off. Choose the sources you want to include.</p>}
       {kinds.map(([field,label,about]) => <div key={field} className="wf-source-choice">
         <label><input type="checkbox" checked={!!prefs[field]} disabled={busy} aria-describedby={'wf-about-' + field}

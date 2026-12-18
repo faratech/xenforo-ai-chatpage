@@ -209,7 +209,7 @@ export async function checkEdition(browser, origin, fixturePage) {
       await topics.press('Enter');
       await b('Remove Wi-Fi').waitFor();
       assert.equal(await p.locator('.wf-forum-settings').count(),1);
-      const legend=await p.locator('.wf-forum-settings legend').first().boundingBox();
+      const legend=await p.locator('.wf-forum-settings fieldset > b').first().boundingBox();
       const card=await p.locator('.wf-forum-settings fieldset').first().boundingBox();
       assert(legend.y>=card.y+8);
       assert(await p.getByLabel('Windows News').isChecked());
