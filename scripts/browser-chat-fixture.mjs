@@ -38,7 +38,7 @@ export async function serve(dist, { compress = true, preload = false, workerTest
       res.end('self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));');
       return;
     }
-    const embedded = path === '/pages/ai/';
+    const embedded = path === '/pages/ai/' || path === '/ai/briefing/';
     const file = embedded ? 'index.html' : path.slice('/chatpage/'.length) || 'index.html';
     const target = resolve(root, file);
     const ext = extname(target);

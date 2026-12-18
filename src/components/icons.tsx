@@ -5,6 +5,7 @@ const ring = (x: number, y: number, r: number) => `M${x - r} ${y}a${r} ${r} 0 1 
 
 /** One outline icon set: 24px grid, 1.75px round strokes, always currentColor. */
 const PATHS = {
+  briefing: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1M8 8h8M8 12h8M8 16h4',
   archive: 'M4 5h16v4H4zM6 9v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9M10 13h4',
   arrowUp: 'M12 19V5M6 11l6-6 6 6',
   ban: ring(12, 12, 8.5) + 'M6 6l12 12',
@@ -30,6 +31,7 @@ const PATHS = {
   keyboard: 'M4 6h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z' + dot(7, 10) + dot(11, 10) + dot(15, 10) + 'M8 14h8',
   lifebuoy: ring(12, 12, 8.5) + ring(12, 12, 3.5) + 'M6 6l3.500 3.500M18 6l-3.500 3.500M6 18l3.500-3.500M18 18l-3.500-3.500',
   link: 'M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1',
+  lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
   mic: 'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3',
   moon: 'M20 14.500A8.500 8.500 0 0 1 9.500 4 8.500 8.500 0 1 0 20 14.500z',
   more: dot(5, 12) + dot(12, 12) + dot(19, 12),

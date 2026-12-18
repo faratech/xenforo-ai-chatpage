@@ -8,7 +8,7 @@ import {
 import { Icon } from './icons';
 import { useColorMode } from './ColorModeContext';
 import { SOURCE_PANEL_ID, SourcePanelContext } from './sourcePanel';
-import { forumIntent, type ForumIntent } from '../services/memberForum';
+import { BRIEFING_PATH, forumIntent, type ForumIntent } from '../services/memberForum';
 import type { ForumPost } from '../services/forumDraft';
 
 import type {
@@ -83,7 +83,7 @@ const ShareLinksDialog = lazyComponent(async () => (await import('./ShareLinksDi
 const AccountDataDialog = lazyComponent(async () => (await import('./AccountDataDialog')).AccountDataDialog);
 const PreferencesDialog = lazyComponent(async () => (await import('./PreferencesDialog')).PreferencesDialog);
 const ForumPostDialog = lazyComponent(async () => (await import('./ForumPostDialog')).ForumPostDialog);
-const MyForumDialog = lazyComponent(async () => (await import('./MyForumDialog')).MyForumDialog);
+const ForumBriefing = lazyComponent(async () => (await import('./ForumBriefing')).ForumBriefing);
 const ExportConversationDialog = lazyComponent(async () => (await import('./ExportConversationDialog')).ExportConversationDialog);
 const ExportConversationCollectionDialog = lazyComponent(async () => (await import('./ExportConversationCollectionDialog')).ExportConversationCollectionDialog);
 // A failed optional import must leave the composer, drafts and active stream
@@ -210,8 +210,14 @@ const retainShareTokenInHistory = (token: string): void => {
   history.replaceState({ ...state, wfShareToken: token }, '', url);
 };
 
+const isBriefingPath = () => window.location.pathname.replace(/\/?$/, '/') === BRIEFING_PATH;
 const writeConversationUrl = (conversationId: string, mode: 'push' | 'replace'): void => {
   const url = new URL(window.location.href);
+  if (isBriefingPath()) {
+    // Restoring private history in the background must not rewrite a deep link.
+    if (mode === 'replace') return;
+    url.pathname = history.state?.standalone ? '/chatpage/' : '/pages/ai/';
+  }
   url.searchParams.delete('share');
   url.searchParams.delete('message');
   url.hash = '';
@@ -988,6 +994,14 @@ const ChatSession = ({
     id: string; revision?: number; draft: string; intent?: ForumIntent; post?: ForumPost;
   }>();
   const showMemberForum = !isGuest && !!memberForum?.activity;
+  const [briefing, setBriefing] = useState<ForumIntent | undefined>(() =>
+    isBriefingPath() ? { view: 'catchup', briefing: true, manual: true } : undefined);
+  const onBriefingPage = showMemberForum && !!briefing;
+  const openMemberForum = useCallback((intent: ForumIntent = { view: 'catchup', briefing: true }) => {
+    history.pushState({ standalone: location.pathname.startsWith('/chatpage/') }, '', BRIEFING_PATH);
+    setDrawerOpen(false);
+    setBriefing(intent);
+  }, []);
   const [briefingCache] = useState(() => new Map<string, import('../services/memberForum').ForumSuggestion | undefined>());
   const [starter, setStarter] = useState<{ conversationId: string; hint: string }>();
   const starterHint = starter?.conversationId === currentConversationId ? starter.hint : undefined;
@@ -1363,6 +1377,7 @@ const ChatSession = ({
         || attachmentBusyRef.current
         || hasStagedAttachments
         || hasOpenDialog
+        || onBriefingPage
         || hasOpenMessageEditor
         || hasPendingMetadata
       ) {
@@ -1391,7 +1406,7 @@ const ChatSession = ({
     };
     window.addEventListener('wf-chat-save-before-update', saveBeforeUpdate);
     return () => window.removeEventListener('wf-chat-save-before-update', saveBeforeUpdate);
-  }, [panels, persistScrollPositions, persistStore]);
+  }, [onBriefingPage, panels, persistScrollPositions, persistStore]);
 
   const enforceCapWithLocalTrim = useCallback((
     next: ConversationMap,
@@ -1960,6 +1975,7 @@ const ChatSession = ({
   }, [enforceCapWithLocalTrim, setInput, welcomeMessage]);
 
   const handleNewConversation = useCallback(() => {
+    setBriefing(undefined);
     stopListening();
     abortActiveTurn(true);
     cancelPendingCaptcha();
@@ -1968,11 +1984,12 @@ const ChatSession = ({
   }, [abortActiveTurn, cancelPendingCaptcha, createAndSelectConversation, stopListening]);
 
   const handleSelectConversation = useCallback((conversationId: string, updateUrl = true, incoming?: Conversation) => {
+    if (updateUrl) setBriefing(undefined);
     cloudInitialSelectionResolvedRef.current = true;
     setSearchTarget(undefined);
     if (conversationId === currentConversationIdRef.current) {
       setDrawerOpen(false);
-      if (updateUrl) writeConversationUrl(conversationId, 'replace');
+      if (updateUrl) writeConversationUrl(conversationId, isBriefingPath() ? 'push' : 'replace');
       return;
     }
     stopListening();
@@ -2830,6 +2847,11 @@ const ChatSession = ({
   useEffect(() => {
     if (isGuest) writeConversationUrl(currentConversationIdRef.current, 'replace');
     const handlePopState = () => {
+      if (isBriefingPath()) {
+        setBriefing({ view: 'catchup', briefing: true, manual: true });
+        return;
+      }
+      setBriefing(undefined);
       const conversationId = safeConversationQuery();
       pendingMessageTargetRef.current = safeMessageQuery();
       if (!conversationId) return;
@@ -3509,7 +3531,8 @@ const ChatSession = ({
     const conversationId = currentConversationIdRef.current;
     const intent = !isGuest && memberForum ? forumIntent(content) : undefined;
     if (intent && (intent.view === 'write' || memberForum?.activity)) {
-      setForumDraft({ id: conversationId, revision: conversationsRef.current[conversationId]?.clearRevision, draft: '', intent });
+      if (intent.view !== 'write') openMemberForum(intent);
+      else setForumDraft({ id: conversationId, revision: conversationsRef.current[conversationId]?.clearRevision, draft: '', intent });
       return;
     }
     await runTurn({
@@ -3520,7 +3543,7 @@ const ChatSession = ({
         ({ id, name, mime, size }) => ({ id, name, mime, size }),
       ),
     });
-  }, [runTurn, isGuest, memberForum]);
+  }, [runTurn, isGuest, memberForum, openMemberForum]);
 
   useEffect(() => {
     // A retry can replace a challenge without closing the dialog.
@@ -4620,10 +4643,6 @@ const ChatSession = ({
   }, [isNewChat, messageModule, requestFormatting]);
   const openPreferences = useCallback(() => setPreferencesOpen(true), []);
   const refreshDraftUsage = useCallback(() => setUsageRefresh(value => value + 1), []);
-  const openMemberForum = () => {
-    setChatMenuAnchor(null);
-    setForumDraft({ id: currentConversationId, revision: currentConversation.clearRevision, draft: '', intent: { view: 'catchup', briefing: true } });
-  };
   const openForumDraft = () => {
     setChatMenuAnchor(null);
     setForumDraft({ id: currentConversationId, revision: currentConversation.clearRevision, draft: inputRef.current });
@@ -4660,7 +4679,9 @@ const ChatSession = ({
           onClose={closeDrawer}
           conversations={sortedConversations}
           historyLoading={!isGuest && !cloudReady && isOnline && !cloudSyncPaused}
-          currentConversationId={currentConversationId}
+          currentConversationId={onBriefingPage ? '' : currentConversationId}
+          onBriefing={showMemberForum ? openMemberForum : undefined}
+          briefingActive={onBriefingPage}
           onSelectConversation={handleSelectConversation}
           onDeleteConversation={requestDeleteConversation}
           onNewConversation={handleNewConversation}
@@ -4682,7 +4703,13 @@ const ChatSession = ({
         />
       )}
 
-      <div className={isNewChat ? 'wf-chat-main is-new' : 'wf-chat-main'}>
+      {onBriefingPage && memberForum && (
+        <React.Suspense fallback={<div className="wf-app-center"><Spinner size={28} aria-label="Loading briefing" /></div>}>
+          <ForumBriefing features={memberForum} initial={briefing} userName={userName} cache={briefingCache}
+            onOpenNavigation={openDrawer} onGenerated={refreshDraftUsage} onClose={() => handleSelectConversation(currentConversationId)} />
+        </React.Suspense>
+      )}
+      <div hidden={onBriefingPage} inert={onBriefingPage} className={isNewChat ? 'wf-chat-main is-new' : 'wf-chat-main'}>
         {/* Just the first row of a fixed-height column — no stickiness needed.
             It was sticky only while the document was the scroller. */}
         <div className="wf-chat-header">
@@ -4800,7 +4827,6 @@ const ChatSession = ({
               hasCloudRevision={Boolean(currentConversation.cloudRevision)}
               hasTranscript={!isNewChat}
               onSupportPost={openForumDraft}
-              onMemberForum={showMemberForum ? openMemberForum : undefined}
               onRename={() => {
                 setChatMenuAnchor(null);
                 requestRenameConversation(currentConversationIdRef.current);
@@ -4995,10 +5021,6 @@ const ChatSession = ({
         )}
         {isNewChat && showExamples && (
           <div className="wf-starters" role="group" aria-label="Suggestions">
-            {showMemberForum && <button type="button" aria-haspopup="dialog" onClick={openMemberForum}
-              aria-description={memberForum?.assist ? 'Generates a briefing using your AI allowance.' : undefined}>
-              Forum briefing{memberForum?.assist && <span className="wf-post-ai-tag" aria-hidden="true">AI</span>}
-            </button>}
             {STARTER_ACTIONS.map(starter => (
               <button
                 key={starter.id}
@@ -5293,10 +5315,7 @@ const ChatSession = ({
 
       {forumDraft?.id === currentConversationId && forumDraft.revision === currentConversation.clearRevision && (
         <React.Suspense fallback={<div className="wf-sr-only" role="status">Preparing draft…</div>}>
-          {forumDraft.intent && forumDraft.intent.view !== 'write' && showMemberForum && memberForum ? (
-            <MyForumDialog features={memberForum} initial={forumDraft.intent} userName={userName} cache={briefingCache}
-              onGenerated={refreshDraftUsage} onClose={() => setForumDraft(undefined)} />
-          ) : !forumDraft.intent || forumDraft.intent.view === 'write' ? <ForumPostDialog
+          <ForumPostDialog
             conversation={currentConversation}
             draft={forumDraft.draft}
             initialPost={forumDraft.post}
@@ -5308,7 +5327,7 @@ const ChatSession = ({
               setForumDraft(undefined);
               textFieldRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
             }}
-          /> : null}
+          />
         </React.Suspense>
       )}
       {exportConversationOpen && (

@@ -271,6 +271,8 @@ export interface MessageProps {
 }
 
 export interface ConversationSidebarProps {
+  onBriefing?: () => void;
+  briefingActive?: boolean;
   open: boolean;
   /** True while the verified member's account inventory is incomplete. */
   historyLoading?: boolean;

@@ -1,4 +1,5 @@
-/** Private forum state is scoped to one open panel. Never put it into a ChatMessage. */
+/** Private forum state never enters a ChatMessage. */
+export const BRIEFING_PATH = '/ai/briefing/';
 export interface ForumFeatures {
   activity: boolean;
   threads: boolean;

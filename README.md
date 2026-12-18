@@ -20,19 +20,24 @@ toward AI usage. Nothing is posted automatically or added to chat history.
 
 ## Forum briefing
 
-On compatible hosts, signed-in members can open **Forum briefing** from a new
-chat or **Chat actions**. The panel loads only on request. It also handles
-questions such as “Who replied to my post about Bluetooth?” and “What did I
-miss this week?” locally. These requests open the panel without adding an
+On compatible hosts, eligible members can open **Briefing** directly under
+**New chat** in the AI sidebar. The page at `/ai/briefing/` keeps chat history
+and unsent chat text in place. Use **Back to chat** or browser history to
+return. The forum host must serve the same AI shell at the protected URL.
+Opening a bookmark or reloading shows recent highlights without spending AI
+usage. Choose **Create briefing** to request a new summary there.
+
+Questions such as “Who replied to my post about Bluetooth?” and “What did I
+miss this week?” open the appropriate view locally, without adding an
 assistant turn. Results and public posting approvals stay out of transcripts,
 conversation sharing, exports and persistent browser storage.
 
-- Choosing **Forum briefing** starts the first AI briefing immediately when
+- Choosing **Briefing** in the sidebar starts the first AI briefing immediately when
   there are eligible public posts. The screen shows recent highlights while
   it loads. With no personal updates it labels a selection from public
   discussions. Opening the same evidence again in that chat session reuses
-  the answer after checking permissions. **Ask another question** lets you
-  narrow the focus. Each new generation counts toward AI usage. The model compares
+  the answer after checking permissions. Ask a follow-up or choose **Focus on
+  one thread** to narrow the scope. Each new generation counts toward AI usage. The model compares
   up to six public excerpts, combines related reports and cites the posts
   behind each finding. A follow-up can become a draft reply in its original
   thread. Only that discussion contributes context to the reply. You can also

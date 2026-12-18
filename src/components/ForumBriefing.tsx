@@ -4,7 +4,8 @@ import { reportClientEvent } from '../services/telemetry';
 import { findingLabels } from '../services/memberForum';
 import { redactPost } from '../services/forumDraft';
 import type { ForumFeatures, ForumIntent, ForumItem, ForumPage, ForumPeriod, ForumPreferences, ForumView } from '../services/memberForum';
-import { NativeDialog, NativeDialogActions, NativeDialogContent, NativeDialogTitle, NativeTextField } from './NativeDialog';
+import { NativeTextField } from './NativeDialog';
+import { Icon } from './icons';
 import { ForumPostVerification } from './ForumPostVerification';
 import { ForumPublisher } from './ForumPublisher';
 import { forumLink, forumNotice, useForumAssistant, type BriefingCache } from './forumCommon';
@@ -16,6 +17,7 @@ interface Props {
   initial: ForumIntent;
   onGenerated: () => void;
   onClose: () => void;
+  onOpenNavigation?: () => void;
 }
 
 const priority = { quote: 0, mention: 0, own: 1, waiting: 1, joined: 2, thread: 2, forum: 3, following: 3, topic: 4, search: 4, news: 5, community: 6 };
@@ -75,8 +77,16 @@ const prompts = {
   waiting: 'Which details are missing from my unanswered questions?',
 };
 
-export function MyForumDialog({ features, userName, initial, cache, onClose, onGenerated }: Props) {
+export function ForumBriefing({ features, userName, initial, cache, onClose, onOpenNavigation, onGenerated }: Props) {
   const opened = useRef(!!initial.briefing);
+  const scroll = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const old = document.title;
+    document.title = 'Briefing | WindowsForum AI';
+    heading.current?.focus({ preventScroll: true });
+    return () => { document.title = old; };
+  }, []);
   const [view, setView] = useState<ForumView>(initial.view === 'write' ? 'replies' : initial.view);
   const [period, setPeriod] = useState<ForumPeriod>(initial.period ?? 'week');
   const [unread, setUnread] = useState(false);
@@ -184,22 +194,34 @@ export function MyForumDialog({ features, userName, initial, cache, onClose, onG
   const byThread = groups.flatMap(group => group.filter(eligible).slice(0, 1));
   const sources = [...new Set([...byThread, ...all])].slice(0, 6);
   const findings = summary.result && 'findings' in summary.result ? summary.result.findings : [];
+  const citations = [...new Set(findings.flatMap(f => f.ids))];
   const { start } = summary;
   useEffect(() => {
     if (!page || !opened.current) return;
     opened.current = false;
     if (!features.assist || !sources.length || view !== 'catchup' || period !== 'week' || query) return;
     const key = sources.map(s => s.id + ':' + s.revision).sort().join();
+    // Direct URLs and browser history can restore a prior answer, but a
+    // reload, link preview or cross-site navigation must never trigger billing.
+    if (initial.manual && !cache?.has(key)) return;
     const prompt = page.community ? 'What stands out in recent public discussions?' : prompts.catchup;
     start({ mode: 'summary', ids: sources.map(s => s.id), question: prompt }, cache && { cache, key });
-  }, [cache, features.assist, page, period, query, sources, start, view]);
+  }, [cache, features.assist, initial.manual, page, period, query, sources, start, view]);
+  const showStart = () => {
+    const column = scroll.current;
+    if (column) column.scrollTop = 0;
+    if (column?.parentElement) column.parentElement.scrollTop = 0;
+  };
   const ask = (items: ForumItem[]) => {
+    showStart();
     const prompt = question.trim() || prompts[view];
     if (redactPost(prompt) !== prompt) {
       setNotice('Remove private details from your question first.');
       return;
     }
     setAsked(prompt);
+    setQuestion('');
+    setPickThread(false);
     setNotice('');
     summary.start({ mode: 'summary', ids: items.map(item => item.id), question: prompt });
   };
@@ -211,19 +233,13 @@ export function MyForumDialog({ features, userName, initial, cache, onClose, onG
   const changeView = (mode: ForumView) => {
     stop();
     setSettings(false);
+    setAsked('');
     setPickThread(false);
     setQuestion('');
     setQuery('');
     setUnread(false);
     setView(mode);
   };
-
-  if (reply && features.replies) {
-    return <ForumPublisher initial={{ title: reply.item.title, body: reply.body }} reply={reply.item}
-      assisted={reply.assisted} contextIds={reply.ids} mayAssist={features.assist && !!reply.item.excerpt}
-      onBack={draft => { replyDrafts.current.set(reply.item.id, draft.body); setReply(undefined); }}
-      onClose={onClose} onGenerated={onGenerated} />;
-  }
 
   const row = (item: ForumItem) => (
     <div className="wf-forum-row" key={item.id} data-kind={item.kind}>
@@ -249,118 +265,155 @@ export function MyForumDialog({ features, userName, initial, cache, onClose, onG
 
   const working = summary.busy || !!summary.challenge;
   const topic = query ? ' about “' + query + '”' : '';
+  const canAsk = features.assist && sources.length > 0;
   return (
-    <NativeDialog open fullWidth className="wf-member" aria-labelledby="wf-member-heading" onClose={onClose}>
-      <NativeDialogTitle id="wf-member-heading">Forum briefing<span className="wf-member-name">Private to {userName}</span></NativeDialogTitle>
-      <NativeDialogContent className="wf-forum-page" dividers>
-        {settings && page ? <TopicEditor value={page.preferences} busy={saving} onSave={prefs => void save(prefs)}
-          onCancel={() => setSettings(false)} /> : <>
-          {page?.community && !!groups.length && <p className="wf-forum-secondary">No personal updates. Recent community discussions</p>}
-          {page && features.assist && sources.length > 0 && <>
-            {findings.length ? (
-              <section className="wf-forum-brief" aria-label="AI briefing" aria-live="polite">
-                {asked && <p className="wf-brief-question">{asked}</p>}
-                {findings.map((finding, i) => {
-                  const refs = finding.ids.map(id => all.find(p => p.id === id)).filter((p): p is ForumItem => !!p);
-                  if (refs.length !== finding.ids.length) return null;
-                  const target = refs[0];
-                  return <div key={i} className="wf-finding" data-kind={finding.kind}>
-                    <h3>{findingLabels[finding.kind]}</h3>
-                    <p>{finding.text}</p>
-                    <div className="wf-forum-links">
-                      {refs.map((source, n) => <a key={source.id} href={forumLink(source.url)} onClick={openCitation}
-                        target="_blank" rel="noopener noreferrer">{n + 1}. {source.author} <span className="wf-sr-only">· {source.title}</span>↗</a>)}
-                    </div>
-                    {finding.kind === 'follow_up' && target.canReply && features.replies &&
-                      <button type="button" className="wf-btn wf-btn-outlined"
-                        onClick={() => startReply(target, true)}>Draft a reply to {target.author} with AI</button>}
-                  </div>;
-                })}
-              </section>
-            ) : <>
-              {initial.briefing && <div className="wf-forum-brief" role="status">
-                {working && <strong>Preparing your briefing…</strong>}
-                {byThread.slice(0, 3).map(s => <div key={s.id}><a href={forumLink(s.url)} target="_blank" rel="noopener noreferrer">{s.title}</a>
-                  <p>{s.author} {why(s)}</p></div>)}
-              </div>}
-              {!working && <div className="wf-ask-forum">
-                <NativeTextField label="Ask about these discussions" value={question} placeholder={prompts[view]}
-                  onChange={e => { setQuestion(e.target.value); setNotice(''); }} multiline minRows={2} maxLength={240} />
-                <div className="wf-forum-links">
-                  {!pickThread && <button type="button" className="wf-btn wf-btn-contained" disabled={loading || saving}
-                    onClick={() => ask(sources)}>{question.trim() ? 'Ask AI' : 'Create briefing'}</button>}
-                  <button type="button" className="wf-btn wf-btn-sm" onClick={() => setPickThread(!pickThread)}>
-                    {pickThread ? 'All discussions' : 'Focus on one thread'}</button>
-                  <span className="wf-forum-secondary">Uses AI · Up to 6 public posts</span>
+    <section className="wf-member wf-brief-page" aria-label="Forum briefing">
+      <header className="wf-chat-header wf-brief-nav">
+        <button type="button" className="wf-icon-btn wf-header-menu-btn" aria-label="Open chat history" aria-haspopup="dialog" onClick={onOpenNavigation}>
+          <Icon name="sidebar" />
+        </button>
+        <button type="button" className="wf-btn wf-brief-back" onClick={onClose}><Icon name="chat" /> Back to chat</button>
+        <button type="button" className="wf-btn" disabled={!page || loading || saving || working}
+          aria-expanded={settings} onClick={() => { showStart(); setSettings(!settings); }}><Icon name="sliders" />Interests</button>
+        <button type="button" aria-label="Refresh" className="wf-icon-btn" disabled={settings || working || saving || loading}
+          onClick={() => void refresh()}><Icon name="refresh" /></button>
+      </header>
+      <div className="wf-brief-scroll" ref={scroll}>
+        <div className="wf-brief-column">
+          <div className="wf-brief-date">
+            <span>{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</span>
+            <span><Icon name="lock" size={14} /> Private to {userName}</span>
+          </div>
+          <div className="wf-brief-title">
+            <h1 tabIndex={-1} ref={heading}>Your briefing</h1>
+            {!settings && (
+              <div className="wf-forum-options">
+                <select aria-label="Briefing focus" value={view} disabled={working || saving} onChange={e => changeView(e.target.value as ForumView)}>
+                  <option value="catchup">My interests</option>
+                  <option value="replies">Replies to me</option>
+                  <option value="waiting">Unanswered</option>
+                </select>
+                <select aria-label="Activity period" value={period} disabled={working || saving} onChange={e => setPeriod(e.target.value as ForumPeriod)}>
+                  <option value="day">Last 24 hours</option><option value="week">Last 7 days</option>
+                  {(page?.preferences.caughtUp || period === 'since') ? <option value="since">Since last catch-up</option> : null}
+                </select>
+              </div>
+            )}
+          </div>
+          {settings && page ? <TopicEditor value={page.preferences} busy={saving} onSave={prefs => void save(prefs)}
+            onCancel={() => setSettings(false)} /> : <>
+            {notice && <p className="wf-forum-status" role="status">{notice}</p>}
+            {page?.community && !!groups.length && <p className="wf-forum-secondary">No personal updates this week. Here’s what the community is discussing.</p>}
+            {page && canAsk && <>
+              {summary.challenge && <ForumPostVerification onToken={summary.verify} />}
+              {summary.error && <p role="status">{summary.error}</p>}
+              {pickThread ? (
+                <div className="wf-forum-settings"><strong>Which discussion should AI summarize?</strong>
+                  {byThread.map(item => <button key={item.thread} className="wf-btn wf-btn-outlined" type="button"
+                    onClick={() => ask(all.filter(p => p.thread === item.thread).slice(0, 6))}>{item.title}</button>)}
+                  <button type="button" className="wf-btn" onClick={() => setPickThread(false)}>Cancel</button>
                 </div>
-                {pickThread && (
-                  <div className="wf-forum-settings"><strong>Which discussion should AI summarize?</strong>
-                    {byThread.map(item => <button key={item.thread} className="wf-btn wf-btn-outlined" type="button"
-                      onClick={() => ask(all.filter(p => p.thread === item.thread).slice(0, 6))}>{item.title}</button>)}
+              ) : findings.length ? (
+                <section className="wf-forum-brief" aria-label="AI briefing" aria-live="polite">
+                  {asked && <p className="wf-brief-question">{asked}</p>}
+                  {findings.map((finding, i) => {
+                    const refs = finding.ids.map(id => all.find(p => p.id === id)).filter((p): p is ForumItem => !!p);
+                    if (refs.length !== finding.ids.length) return null;
+                    const target = refs[0];
+                    return <div key={i} className="wf-finding" data-kind={finding.kind}>
+                      <h2>{findingLabels[finding.kind]}</h2>
+                      <p>{finding.text}</p>
+                      <div className="wf-forum-links">
+                        {refs.map(source => <a key={source.id} href={forumLink(source.url)} onClick={openCitation}
+                          title={source.title} target="_blank" rel="noopener noreferrer"><span aria-hidden="true">{citations.indexOf(source.id) + 1}</span>{source.author} <span className="wf-sr-only">· {source.title}</span><Icon name="external" size={12} /></a>)}
+                      </div>
+                      {finding.kind === 'follow_up' && target.canReply && features.replies &&
+                        <button type="button" className="wf-btn wf-btn-outlined"
+                          onClick={() => startReply(target, true)}>Draft a reply to {target.author} with AI</button>}
+                    </div>;
+                  })}
+                </section>
+              ) : view === 'catchup' || working ? (
+                <div className="wf-brief-digest" role="status">
+                  {summary.busy && <strong>Preparing your briefing…</strong>}
+                  {byThread.slice(0, 3).map(s => <div key={s.id}>
+                    <a href={forumLink(s.url)} target="_blank" rel="noopener noreferrer">{s.title}</a>
+                    <p>{s.author} {why(s)}</p>
                   </div>)}
-              </div>}
+                </div>
+              ) : null}
             </>}
-            {summary.challenge && <ForumPostVerification onToken={summary.verify} />}
-            {summary.error && <p role="status">{summary.error}</p>}
-            {(working || !!findings.length) && <button type="button" className="wf-btn" onClick={stop}>
-              {working ? 'Stop AI' : 'Ask another question'}</button>}
+            {page?.needsVerification && <a href="/account/security" target="_blank" rel="noopener noreferrer">
+              Set up two-step verification or a passkey to post</a>}
+            <div aria-live="polite" className="wf-forum-status">
+              {loading ? 'Checking recent discussions…' : page && !groups.length ? (
+                view === 'catchup' ? 'No matching updates. Choose Interests or explore public forums.'
+                  : view === 'waiting' ? 'No unanswered questions found for this period.' : 'No matching replies found for this period.'
+              ) : null}
+            </div>
+            {page && !groups.length && <a href="/forums/" target="_blank" rel="noopener noreferrer">Explore public forums</a>}
+            <details className="wf-brief-evidence" key={view + query + period}
+              open={(!canAsk || view !== 'catchup' || !groups.length) && !findings.length}>
+              <summary>{groups.length ? 'Sources · ' + groups.length + (groups.length === 1 ? ' discussion' : ' discussions') : 'Find a topic'}{topic}</summary>
+              <form className="wf-forum-search" onSubmit={e => {
+                e.preventDefault();
+                setQuery(new FormData(e.currentTarget).get('topic')?.toString().trim() ?? '');
+              }}>
+                <input type="search" name="topic" defaultValue={query} placeholder="Topic or member" aria-label="Filter forum activity" maxLength={80} />
+                <button className="wf-btn wf-btn-sm" type="submit" disabled={working}>Filter</button>
+                {view !== 'waiting' && <label><input type="checkbox" checked={unread} disabled={working}
+                  onChange={e => setUnread(e.target.checked)} /> Unread only</label>}
+              </form>
+              {groups.map(([first, ...rest]) => (
+                <section key={first.thread} className="wf-forum-group" aria-label={first.title}>
+                  {row(first)}
+                  {rest.length > 0 && <details><summary>{rest.length} more in this discussion · {
+                    [...new Set(rest.map(p => p.author))].slice(0, 3).join(', ')
+                  }{rest.length > 3 && '…'}</summary>{rest.map(row)}</details>}
+                </section>
+              ))}
+              {page?.partial && <p className="wf-forum-secondary">Some older activity may be missing.</p>}
+              {page?.cursor && <button type="button" className="wf-btn" disabled={loading || working} onClick={() => void refresh(page.cursor ?? undefined)}>Load more</button>}
+              {page && view === 'catchup' && !page.community && !page.cursor && !page.partial && !unread && !query && !!page.items.length &&
+                <button type="button" className="wf-btn" disabled={saving || working} onClick={() => void save()}>Remember this catch-up</button>}
+            </details>
           </>}
-          <div className="wf-forum-options">
-            <select aria-label="Briefing focus" value={view} disabled={working || saving} onChange={e => changeView(e.target.value as ForumView)}>
-              <option value="catchup">My interests</option>
-              <option value="replies">Replies to me</option>
-              <option value="waiting">Unanswered</option>
-            </select>
-            <select aria-label="Activity period" value={period} disabled={working || saving} onChange={e => setPeriod(e.target.value as ForumPeriod)}>
-              <option value="day">Last 24 hours</option><option value="week">Last 7 days</option>
-              {(page?.preferences.caughtUp || period === 'since') ? <option value="since">Since last catch-up</option> : null}
-            </select>
-          </div>
-          {page?.needsVerification && <a href="/account/security" target="_blank" rel="noopener noreferrer">
-            Set up two-step verification or a passkey to post</a>}
-          <div aria-live="polite" className="wf-forum-status">
-            {loading ? 'Checking recent discussions…' : page && !groups.length ? (
-              view === 'catchup' ? 'No matching updates. Choose Interests or explore public forums.'
-                : view === 'waiting' ? 'No unanswered questions found for this period.' : 'No matching replies found for this period.'
-            ) : null}
-          </div>
-          {page && !groups.length && <a href="/forums/" target="_blank" rel="noopener noreferrer">Explore public forums</a>}
-          <details className="wf-brief-evidence" key={view + query + period}
-            open={(!features.assist || view !== 'catchup' || !groups.length) && !findings.length}>
-            <summary>{groups.length ? 'Sources · ' + groups.length + (groups.length === 1 ? ' discussion' : ' discussions') : 'Find a topic'}{topic}</summary>
-            <form className="wf-forum-search" onSubmit={e => {
-              e.preventDefault();
-              setQuery(new FormData(e.currentTarget).get('topic')?.toString().trim() ?? '');
-            }}>
-              <input type="search" name="topic" defaultValue={query} placeholder="Topic or member" aria-label="Filter forum activity" maxLength={80} />
-              <button className="wf-btn wf-btn-sm" type="submit" disabled={working}>Filter</button>
-              {view !== 'waiting' && <label><input type="checkbox" checked={unread} disabled={working}
-                onChange={e => setUnread(e.target.checked)} /> Unread only</label>}
-            </form>
-            {groups.map(([first, ...rest]) => (
-              <section key={first.thread} className="wf-forum-group" aria-label={first.title}>
-                {row(first)}
-                {rest.length > 0 && <details><summary>{rest.length} more in this discussion · {
-                  [...new Set(rest.map(p => p.author))].slice(0, 3).join(', ')
-                }{rest.length > 3 && '…'}</summary>{rest.map(row)}</details>}
-              </section>
-            ))}
-            {page?.partial && <p className="wf-forum-secondary">Some older activity may be missing.</p>}
-            {page?.cursor && <button type="button" className="wf-btn" disabled={loading || working} onClick={() => void refresh(page.cursor ?? undefined)}>Load more</button>}
-            {page && view === 'catchup' && !page.community && !page.cursor && !page.partial && !unread && !query && !!page.items.length &&
-              <button type="button" className="wf-btn" disabled={saving || working} onClick={() => void save()}>Remember this catch-up</button>}
-          </details>
-        </>}
-        {notice && <p role="status">{notice}</p>}
-      </NativeDialogContent>
-      <NativeDialogActions>
-        {!settings && <>
-          <button type="button" className="wf-btn" disabled={!page || loading || saving || working}
-            onClick={() => { stop(); setSettings(true); }}>Interests</button>
-          <button type="button" className="wf-btn" disabled={working || saving || loading} onClick={() => void refresh()}>Refresh</button>
-        </>}
-        <button type="button" className="wf-btn" onClick={onClose}>Close</button>
-      </NativeDialogActions>
-    </NativeDialog>
+          {settings && notice && <p role="status">{notice}</p>}
+        </div>
+      </div>
+      {canAsk && !settings && !pickThread && (
+        <div className="wf-brief-composer">
+          <form className="wf-composer-shell" onSubmit={e => { e.preventDefault(); if (!working && (!findings.length || question.trim())) ask(sources); }}>
+            <textarea className="wf-composer-textarea" aria-label="Ask about these discussions" rows={2} maxLength={240} value={question} disabled={working}
+              onChange={e => { setQuestion(e.target.value); setNotice(''); }}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+              placeholder={working ? 'Reading the discussions…' : findings.length ? 'Ask a follow-up…' : 'Ask about these posts…'} />
+            <div>
+              {byThread.length > 1 && <button type="button" className="wf-btn wf-btn-sm" disabled={working}
+                onClick={() => { showStart(); setPickThread(true); }}>
+                <Icon name="filter" size={16} /> Focus on one thread
+              </button>}
+              {working ? <button type="button" className="wf-btn" onClick={stop}>Stop AI</button>
+                : <button type="submit" className="wf-send-btn wf-brief-send" disabled={!!findings.length && !question.trim()}
+                    aria-label={question.trim() || findings.length ? 'Ask AI' : 'Create briefing'}>
+                    {!question.trim() && !findings.length && 'Create briefing'}<Icon name="arrowUp" size={20} />
+                  </button>}
+            </div>
+          </form>
+          <p className="wf-composer-caption">AI reads up to 6 public posts. Each request counts toward usage.</p>
+        </div>
+      )}
+      {reply && features.replies && (
+        <ForumPublisher initial={{ title: reply.item.title, body: reply.body }} reply={reply.item}
+          assisted={reply.assisted} contextIds={reply.ids} mayAssist={features.assist && !!reply.item.excerpt}
+          onBack={draft => { replyDrafts.current.set(reply.item.id, draft.body); setReply(undefined); }}
+          onClose={() => setReply(undefined)} onGenerated={onGenerated} />
+      )}
+    </section>
   );
 }

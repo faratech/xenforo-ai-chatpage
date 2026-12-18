@@ -6,7 +6,7 @@ import { ChatAPI } from '../services/api';
 import { forumFeatures, forumIntent, type ForumItem } from '../services/memberForum';
 import { forumLink } from '../components/forumCommon';
 import { ForumPublisher, suggestedForum } from '../components/ForumPublisher';
-import { MyForumDialog, groupForumItems } from '../components/MyForumDialog';
+import { ForumBriefing, groupForumItems } from '../components/ForumBriefing';
 
 const features = { activity: true, threads: true, replies: true, assist: true };
 const item: ForumItem = {
@@ -115,9 +115,56 @@ describe('member entry', () => {
 
 describe('private activity and interests', () => {
   const openBriefing = (cache: Map<string, undefined>, assist = true) => (
-    <StrictMode><MyForumDialog userName="Jamie" initial={{ view: 'catchup', briefing: true }} cache={cache}
+    <StrictMode><ForumBriefing userName="Jamie" initial={{ view: 'catchup', briefing: true }} cache={cache}
       features={{ ...features, assist }} onClose={vi.fn()} onGenerated={vi.fn()} /></StrictMode>
   );
+  it('shows a dedicated page with highlights on a direct visit and waits for a gesture before billing', async () => {
+    const originalTitle = document.title;
+    transport(({ action }) => action === 'getForumActivity' ? ok(page)
+      : ok({ findings: [{ kind: 'change', ids: [42], text: 'A fresh briefing.' }] }));
+    const view = render(<StrictMode><ForumBriefing userName="Jamie" cache={new Map()} features={features}
+      initial={{ view: 'catchup', briefing: true, manual: true }} onClose={vi.fn()} onGenerated={vi.fn()} /></StrictMode>);
+    expect(await screen.findByText('Example member quoted you')).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+    expect(document.title).toContain('Briefing');
+    expect(calls.map(r => r.action)).toEqual(['getForumActivity']);
+    fireEvent.click(button('Create briefing'));
+    expect(await screen.findByText('A fresh briefing.')).toBeVisible();
+    expect(calls.map(r => r.action)).toEqual(['getForumActivity', 'assistForumPosts']);
+    view.unmount();
+    expect(document.title).toBe(originalTitle);
+  });
+  it('gives the same post a stable citation number across findings', async () => {
+    transport(({ action }) => action === 'getForumActivity'
+      ? ok({ ...page, items: [item, { ...item, id: 43, url: '/posts/43/', author: 'Second' }] })
+      : ok({ findings: [
+        { kind: 'change', ids: [42, 43], text: 'Two reports.' },
+        { kind: 'follow_up', ids: [43], text: 'Answer the second person.' },
+      ] }));
+    render(openBriefing(new Map()));
+    await screen.findByText('Answer the second person.');
+    const links = screen.getAllByRole('link', { name: /Second · Which dock/ });
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link).toHaveAttribute('href', 'https://windowsforum.com/posts/43/');
+      expect(link.textContent).toMatch(/^2/);
+    }
+  });
+  it('drops the previous answer and its private sources if a refresh loses access', async () => {
+    let allowed = true;
+    transport(({ action }) => !allowed ? error('forum_disabled', 403, 'Access changed.')
+      : action === 'getForumActivity' ? ok(page)
+      : ok({ findings: [{ kind: 'change', ids: [42], text: 'Private summary' }] }));
+    render(openBriefing(new Map()));
+    await screen.findByText('Private summary');
+    allowed = false;
+    fireEvent.click(button('Refresh'));
+    await screen.findByText('Access changed.');
+    expect(screen.queryByText('Private summary')).toBeNull();
+    expect(screen.queryByText('Example member')).toBeNull();
+    expect(calls.filter(r => r.action === 'assistForumPosts')).toHaveLength(1);
+  });
   it('opens on evidence, synthesizes once, and only reuses a result after rechecking current sources', async () => {
     const cache = new Map();
     let current = item;
@@ -169,7 +216,7 @@ describe('private activity and interests', () => {
     expect(calls.map(r => r.action)).toEqual(['getForumActivity']);
   });
 
-  const panel = <StrictMode><MyForumDialog userName="Jamie" initial={{ view: 'catchup' }} features={features}
+  const panel = <StrictMode><ForumBriefing userName="Jamie" initial={{ view: 'catchup' }} features={features}
     onClose={vi.fn()} onGenerated={vi.fn()} /></StrictMode>;
   it('prioritizes direct interactions and groups by thread before displaying discoveries', () => {
     const newTopic: ForumItem = { ...item, id: 44, thread: 16, kind: 'topic' };
@@ -259,7 +306,7 @@ describe('private activity and interests', () => {
     transport(({ action }) => action === 'getForumActivity' ? ok({
       ...page, items: [item, { ...item, thread: 15, id: 47, title: 'Another discussion' }],
     }) : ok({ findings: [{ kind: 'change', ids: [47], text: 'A separate summary.' }] }));
-    render(<MyForumDialog userName="Jamie" initial={{ view: 'catchup', pickThread: true }} features={features}
+    render(<ForumBriefing userName="Jamie" initial={{ view: 'catchup', pickThread: true }} features={features}
       onClose={vi.fn()} onGenerated={vi.fn()} />);
     await screen.findByText(/Which discussion should AI summarize/);
     expect(calls).toHaveLength(1);

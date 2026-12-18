@@ -12,8 +12,11 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
-## Unreleased — Forum briefing
+## 2026-12-18 — Forum briefing
 
+- Open **Briefing** below **New chat** in the sidebar. Read highlights right
+  away while the AI compares recent posts. Bookmarks and browser history
+  work without automatically spending more AI usage.
 - Answer questions across selected public discussions, surface agreement
   and conflicting evidence, and link each finding to its sources. The
   private briefing stays separate from conversation history.
