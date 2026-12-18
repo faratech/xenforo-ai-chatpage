@@ -72,15 +72,21 @@ export async function checkMemberForum(browser, origin, fixturePage) {
       .match(/ExampleAuthor|Here is the revised text|Dock model requested|forum-token/)));
     await button('Close').click();
     await button('Forum briefing').click();
-    await dialog.getByText('ExampleAuthor', { exact: true }).first().waitFor();
-    assert(!await dialog.locator('.wf-brief-evidence').evaluate(el => el.open), 'The briefing should lead with the question');
+    await dialog.getByText('Dock model requested.').waitFor();
+    const summaryCount = () => page.evaluate(() => globalThis.chatLab.forumCalls.filter(r => r.mode === 'summary').length);
+    assert.equal(await summaryCount(), 2, 'Opening the briefing generates one new summary');
+    assert(!await dialog.locator('.wf-brief-evidence').evaluate(el => el.open), 'Lead with the briefing');
+    await button('Close').click();
+    await button('Forum briefing').click();
+    await dialog.getByText('Dock model requested.').waitFor();
+    assert.equal(await summaryCount(), 2, 'No repeat charge for the same evidence');
     await page.evaluate(() => {
       globalThis.chatLab.switched = true;
       globalThis.dispatchEvent(new Event('wf-chat-identity-changed'));
     });
     await dialog.waitFor({ state: 'hidden' });
     await button('Forum briefing').waitFor({ state: 'hidden' });
-    assert.equal(await page.getByText('ExampleAuthor').count(), 0);
+    assert.equal(await page.getByText('Dock model requested.').count(), 0);
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 }

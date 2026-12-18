@@ -29,10 +29,12 @@ export function forumNotice(error: unknown): string {
 }
 
 type Job = Pick<ForumAssist, 'mode' | 'ids' | 'notes' | 'question'>;
+export type BriefingCache = Map<string, ForumSuggestion | undefined>;
 
 /** Dispatch only for an explicit gesture. A Turnstile continuation keeps the original id. */
 export function useForumAssistant(onGenerated: () => void) {
   const active = useRef<AbortController | null>(null);
+  const automatic = useRef<{ cache: BriefingCache; key: string } | null>(null);
   const [challenge, setChallenge] = useState<ForumAssist>();
   const [result, setResult] = useState<ForumSuggestion>();
   const [busy, setBusy] = useState(false);
@@ -64,6 +66,8 @@ export function useForumAssistant(onGenerated: () => void) {
             && typeof f.text === 'string' && f.text.trim()))) {
         throw new APIError('Incomplete suggestion', { code: 'draft_incomplete' });
       }
+      const memo = automatic.current;
+      if (memo?.cache.has(memo.key)) memo.cache.set(memo.key, value);
       setResult(value);
       onGenerated();
     } catch (e) {
@@ -77,7 +81,18 @@ export function useForumAssistant(onGenerated: () => void) {
       }
     }
   }, [onGenerated]);
-  const start = useCallback((job: Job) => { void run({ ...job, request_id: forumId() }); }, [run]);
+  const start = useCallback((job: Job, memo?: { cache: BriefingCache; key: string }) => {
+    if (active.current) return;
+    automatic.current = memo ?? null;
+    if (memo) {
+      // A repeated open checks current permissions first. Never resubmit an
+      // interrupted or failed generation without another deliberate request.
+      if (memo.cache.has(memo.key)) { setResult(memo.cache.get(memo.key)); return; }
+      memo.cache.clear();
+      memo.cache.set(memo.key, undefined);
+    }
+    void run({ ...job, request_id: forumId() });
+  }, [run]);
   const verify = useCallback((token: string) => {
     if (challenge && token) void run({ ...challenge, captcha_token: token });
   }, [challenge, run]);

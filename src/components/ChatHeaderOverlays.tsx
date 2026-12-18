@@ -262,7 +262,9 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
       )}
       {onMemberForum && (
         <button type="button" role="menuitem" className="wf-msg-menu-item" aria-haspopup="dialog"
-          disabled={isLoading} onClick={onMemberForum}><Icon name="chat" />Forum briefing</button>
+          disabled={isLoading} onClick={onMemberForum} aria-description="Uses your AI allowance when available.">
+          <Icon name="chat" />Forum briefing<span className="wf-post-ai-tag" aria-hidden="true">AI</span>
+        </button>
       )}
       <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading} onClick={onSupportPost}
         aria-description="Uses AI to draft from your text. Counts toward AI usage.">

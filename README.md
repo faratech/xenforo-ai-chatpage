@@ -27,7 +27,12 @@ miss this week?” locally. These requests open the panel without adding an
 assistant turn. Results and public posting approvals stay out of transcripts,
 conversation sharing, exports and persistent browser storage.
 
-- Ask a specific question or select **Create briefing**. The model compares
+- Choosing **Forum briefing** starts the first AI briefing immediately when
+  there are eligible public posts. The screen shows recent highlights while
+  it loads. With no personal updates it labels a selection from public
+  discussions. Opening the same evidence again in that chat session reuses
+  the answer after checking permissions. **Ask another question** lets you
+  narrow the focus. Each new generation counts toward AI usage. The model compares
   up to six public excerpts, combines related reports and cites the posts
   behind each finding. A follow-up can become a draft reply in its original
   thread. Only that discussion contributes context to the reply. You can also

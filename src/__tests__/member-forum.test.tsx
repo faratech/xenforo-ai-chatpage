@@ -114,6 +114,61 @@ describe('member entry', () => {
 });
 
 describe('private activity and interests', () => {
+  const openBriefing = (cache: Map<string, undefined>, assist = true) => (
+    <StrictMode><MyForumDialog userName="Jamie" initial={{ view: 'catchup', briefing: true }} cache={cache}
+      features={{ ...features, assist }} onClose={vi.fn()} onGenerated={vi.fn()} /></StrictMode>
+  );
+  it('opens on evidence, synthesizes once, and only reuses a result after rechecking current sources', async () => {
+    const cache = new Map();
+    let current = item;
+    let deliver!: (r: Response) => void;
+    transport(({ action }) => action === 'getForumActivity' ? ok({ ...page, items: [current] })
+      : new Promise(resolve => { deliver = resolve; }));
+    const first = render(openBriefing(cache));
+    await screen.findByText(/Preparing your briefing/);
+    expect(screen.getByText(/Example member quoted you/)).toBeVisible();
+    expect(calls.map(r => r.action)).toEqual(['getForumActivity', 'assistForumPosts']);
+    expect(calls[0].briefing).toBe(true);
+    await act(async () => deliver(ok({ findings: [{ kind: 'change', ids: [42], text: 'My immediate briefing' }] })));
+    expect(await screen.findByText('My immediate briefing')).toBeVisible();
+    first.unmount();
+    const second = render(openBriefing(cache));
+    expect(await screen.findByText('My immediate briefing')).toBeVisible();
+    expect(calls.map(r => r.action)).toEqual(['getForumActivity', 'assistForumPosts', 'getForumActivity']);
+    second.unmount();
+    current = { ...item, revision: 'different' };
+    render(openBriefing(cache));
+    await screen.findByText(/Preparing your briefing/);
+    expect(screen.queryByText('My immediate briefing')).toBeNull();
+    expect(calls.filter(r => r.action === 'assistForumPosts')).toHaveLength(2);
+  });
+
+  it('does not bill for empty or inaccessible posts, or on refresh after a stopped generation', async () => {
+    const cache = new Map();
+    let visible = false;
+    transport(({ action }) => action === 'getForumActivity' ? ok({ ...page, items: visible ? [item] : [] }) : new Promise(() => {}));
+    const first = render(openBriefing(cache));
+    await screen.findByText(/No matching updates/);
+    visible = true;
+    fireEvent.click(button('Refresh'));
+    await screen.findByRole('button', { name: 'Create briefing' });
+    expect(calls.filter(r => r.action === 'assistForumPosts')).toHaveLength(0);
+    first.unmount();
+    const second = render(openBriefing(cache));
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop AI' }));
+    second.unmount();
+    render(openBriefing(cache));
+    await screen.findByRole('button', { name: 'Create briefing' });
+    expect(calls.filter(r => r.action === 'assistForumPosts')).toHaveLength(1);
+  });
+
+  it('identifies public fallback material and never invokes AI when assistance is disabled', async () => {
+    transport(() => ok({ ...page, community: true, items: [{ ...item, kind: 'community' }] }));
+    render(openBriefing(new Map(), false));
+    await screen.findByText(/No personal updates/);
+    expect(calls.map(r => r.action)).toEqual(['getForumActivity']);
+  });
+
   const panel = <StrictMode><MyForumDialog userName="Jamie" initial={{ view: 'catchup' }} features={features}
     onClose={vi.fn()} onGenerated={vi.fn()} /></StrictMode>;
   it('prioritizes direct interactions and groups by thread before displaying discoveries', () => {

@@ -7,9 +7,10 @@ import type { ForumFeatures, ForumIntent, ForumItem, ForumPage, ForumPeriod, For
 import { NativeDialog, NativeDialogActions, NativeDialogContent, NativeDialogTitle, NativeTextField } from './NativeDialog';
 import { ForumPostVerification } from './ForumPostVerification';
 import { ForumPublisher } from './ForumPublisher';
-import { forumLink, forumNotice, useForumAssistant } from './forumCommon';
+import { forumLink, forumNotice, useForumAssistant, type BriefingCache } from './forumCommon';
 
 interface Props {
+  cache?: BriefingCache;
   features: ForumFeatures;
   userName: string;
   initial: ForumIntent;
@@ -17,13 +18,13 @@ interface Props {
   onClose: () => void;
 }
 
-const priority = { quote: 0, mention: 0, own: 1, waiting: 1, joined: 2, thread: 2, forum: 3, following: 3, topic: 4, search: 4, news: 5 };
+const priority = { quote: 0, mention: 0, own: 1, waiting: 1, joined: 2, thread: 2, forum: 3, following: 3, topic: 4, search: 4, news: 5, community: 6 };
 const openPost = () => reportClientEvent('source_opened', { outcome: 'my_forum_post' });
 const openCitation = () => reportClientEvent('source_opened', { outcome: 'my_forum_citation' });
 const why = (item: ForumItem) => ({
   quote: 'quoted you', mention: 'mentioned you', own: 'replied in your thread', search: 'matches your topic',
   joined: 'posted in a discussion you joined', waiting: 'started this thread', thread: 'posted in a thread you watch',
-  forum: 'posted in a forum you watch', following: 'is someone you follow', topic: 'posted about ' + item.topic, news: 'posted in News',
+  forum: 'posted in a forum you watch', following: 'is someone you follow', topic: 'posted about ' + item.topic, news: 'posted in News', community: 'posted in the community',
 })[item.kind];
 
 export function groupForumItems(items: ForumItem[]) {
@@ -74,7 +75,8 @@ const prompts = {
   waiting: 'Which details are missing from my unanswered questions?',
 };
 
-export function MyForumDialog({ features, userName, initial, onClose, onGenerated }: Props) {
+export function MyForumDialog({ features, userName, initial, cache, onClose, onGenerated }: Props) {
+  const opened = useRef(!!initial.briefing);
   const [view, setView] = useState<ForumView>(initial.view === 'write' ? 'replies' : initial.view);
   const [period, setPeriod] = useState<ForumPeriod>(initial.period ?? 'week');
   const [unread, setUnread] = useState(false);
@@ -103,7 +105,7 @@ export function MyForumDialog({ features, userName, initial, onClose, onGenerate
     setNotice('');
     try {
       const next = await ChatAPI.memberForum('getForumActivity', { scope: view, period,
-        unread: view !== 'waiting' && unread, query, ...(cursor && { cursor }) }, ctl.signal);
+        unread: view !== 'waiting' && unread, query, briefing: initial.briefing, ...(cursor && { cursor }) }, ctl.signal);
       if (ctl.signal.aborted) return;
       if (!Array.isArray(next.items) || !next.preferences || next.items.some(item =>
         !Number.isSafeInteger(item.id) || !Number.isSafeInteger(item.thread) || !forumLink(item.url)
@@ -126,7 +128,7 @@ export function MyForumDialog({ features, userName, initial, onClose, onGenerate
     } finally {
       if (active.current === ctl) { active.current = null; setLoading(false); }
     }
-  }, [period, query, stop, unread, view]);
+  }, [initial.briefing, period, query, stop, unread, view]);
 
   useEffect(() => {
     if (reply || settings) return;
@@ -182,6 +184,15 @@ export function MyForumDialog({ features, userName, initial, onClose, onGenerate
   const byThread = groups.flatMap(group => group.filter(eligible).slice(0, 1));
   const sources = [...new Set([...byThread, ...all])].slice(0, 6);
   const findings = summary.result && 'findings' in summary.result ? summary.result.findings : [];
+  const { start } = summary;
+  useEffect(() => {
+    if (!page || !opened.current) return;
+    opened.current = false;
+    if (!features.assist || !sources.length || view !== 'catchup' || period !== 'week' || query) return;
+    const key = sources.map(s => s.id + ':' + s.revision).sort().join();
+    const prompt = page.community ? 'What stands out in recent public discussions?' : prompts.catchup;
+    start({ mode: 'summary', ids: sources.map(s => s.id), question: prompt }, cache && { cache, key });
+  }, [cache, features.assist, page, period, query, sources, start, view]);
   const ask = (items: ForumItem[]) => {
     const prompt = question.trim() || prompts[view];
     if (redactPost(prompt) !== prompt) {
@@ -237,7 +248,6 @@ export function MyForumDialog({ features, userName, initial, onClose, onGenerate
   );
 
   const working = summary.busy || !!summary.challenge;
-  const direct = all.find(p => p.kind === 'quote' || p.kind === 'mention');
   const topic = query ? ' about “' + query + '”' : '';
   return (
     <NativeDialog open fullWidth className="wf-member" aria-labelledby="wf-member-heading" onClose={onClose}>
@@ -245,10 +255,11 @@ export function MyForumDialog({ features, userName, initial, onClose, onGenerate
       <NativeDialogContent className="wf-forum-page" dividers>
         {settings && page ? <TopicEditor value={page.preferences} busy={saving} onSave={prefs => void save(prefs)}
           onCancel={() => setSettings(false)} /> : <>
+          {page?.community && !!groups.length && <p className="wf-forum-secondary">No personal updates. Recent community discussions</p>}
           {page && features.assist && sources.length > 0 && <>
             {findings.length ? (
               <section className="wf-forum-brief" aria-label="AI briefing" aria-live="polite">
-                <p className="wf-brief-question">{asked}</p>
+                {asked && <p className="wf-brief-question">{asked}</p>}
                 {findings.map((finding, i) => {
                   const refs = finding.ids.map(id => all.find(p => p.id === id)).filter((p): p is ForumItem => !!p);
                   if (refs.length !== finding.ids.length) return null;
@@ -267,25 +278,27 @@ export function MyForumDialog({ features, userName, initial, onClose, onGenerate
                 })}
               </section>
             ) : <>
-            {view === 'catchup' && direct && !working && <p><strong>{direct.author}</strong> {why(direct)} in{' '}
-                <a href={forumLink(direct.url)} onClick={openPost} target="_blank" rel="noopener noreferrer">{direct.title}</a>.</p>}
-              <div className="wf-ask-forum">
+              {initial.briefing && <div className="wf-forum-brief" role="status">
+                {working && <strong>Preparing your briefing…</strong>}
+                {byThread.slice(0, 3).map(s => <div key={s.id}><a href={forumLink(s.url)} target="_blank" rel="noopener noreferrer">{s.title}</a>
+                  <p>{s.author} {why(s)}</p></div>)}
+              </div>}
+              {!working && <div className="wf-ask-forum">
                 <NativeTextField label="Ask about these discussions" value={question} placeholder={prompts[view]}
-                  onChange={e => { setQuestion(e.target.value); setNotice(''); }} multiline minRows={2} maxLength={240} disabled={working} />
+                  onChange={e => { setQuestion(e.target.value); setNotice(''); }} multiline minRows={2} maxLength={240} />
                 <div className="wf-forum-links">
-                  {!working && !pickThread && <button type="button" className="wf-btn wf-btn-contained" disabled={loading || saving}
+                  {!pickThread && <button type="button" className="wf-btn wf-btn-contained" disabled={loading || saving}
                     onClick={() => ask(sources)}>{question.trim() ? 'Ask AI' : 'Create briefing'}</button>}
-                  {!working && <button type="button" className="wf-btn wf-btn-sm" onClick={() => setPickThread(!pickThread)}>
-                    {pickThread ? 'All discussions' : 'Focus on one thread'}</button>}
-                  <span className="wf-forum-secondary">{working ? 'Preparing your briefing…'
-                    : 'Uses AI on request · Up to 6 public posts'}</span>
+                  <button type="button" className="wf-btn wf-btn-sm" onClick={() => setPickThread(!pickThread)}>
+                    {pickThread ? 'All discussions' : 'Focus on one thread'}</button>
+                  <span className="wf-forum-secondary">Uses AI · Up to 6 public posts</span>
                 </div>
-                {pickThread && !working && (
+                {pickThread && (
                   <div className="wf-forum-settings"><strong>Which discussion should AI summarize?</strong>
                     {byThread.map(item => <button key={item.thread} className="wf-btn wf-btn-outlined" type="button"
                       onClick={() => ask(all.filter(p => p.thread === item.thread).slice(0, 6))}>{item.title}</button>)}
                   </div>)}
-              </div>
+              </div>}
             </>}
             {summary.challenge && <ForumPostVerification onToken={summary.verify} />}
             {summary.error && <p role="status">{summary.error}</p>}
@@ -334,7 +347,7 @@ export function MyForumDialog({ features, userName, initial, onClose, onGenerate
             ))}
             {page?.partial && <p className="wf-forum-secondary">Some older activity may be missing.</p>}
             {page?.cursor && <button type="button" className="wf-btn" disabled={loading || working} onClick={() => void refresh(page.cursor ?? undefined)}>Load more</button>}
-            {page && view === 'catchup' && !page.cursor && !page.partial && !unread && !query && !!page.items.length &&
+            {page && view === 'catchup' && !page.community && !page.cursor && !page.partial && !unread && !query && !!page.items.length &&
               <button type="button" className="wf-btn" disabled={saving || working} onClick={() => void save()}>Remember this catch-up</button>}
           </details>
         </>}

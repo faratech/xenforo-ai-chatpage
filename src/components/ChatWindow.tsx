@@ -988,6 +988,7 @@ const ChatSession = ({
     id: string; revision?: number; draft: string; intent?: ForumIntent; post?: ForumPost;
   }>();
   const showMemberForum = !isGuest && !!memberForum?.activity;
+  const [briefingCache] = useState(() => new Map<string, import('../services/memberForum').ForumSuggestion | undefined>());
   const [starter, setStarter] = useState<{ conversationId: string; hint: string }>();
   const starterHint = starter?.conversationId === currentConversationId ? starter.hint : undefined;
   const dismissStarter = useCallback(() => setStarter(undefined), []);
@@ -4621,7 +4622,7 @@ const ChatSession = ({
   const refreshDraftUsage = useCallback(() => setUsageRefresh(value => value + 1), []);
   const openMemberForum = () => {
     setChatMenuAnchor(null);
-    setForumDraft({ id: currentConversationId, revision: currentConversation.clearRevision, draft: inputRef.current, intent: { view: 'catchup' } });
+    setForumDraft({ id: currentConversationId, revision: currentConversation.clearRevision, draft: '', intent: { view: 'catchup', briefing: true } });
   };
   const openForumDraft = () => {
     setChatMenuAnchor(null);
@@ -4994,7 +4995,10 @@ const ChatSession = ({
         )}
         {isNewChat && showExamples && (
           <div className="wf-starters" role="group" aria-label="Suggestions">
-            {showMemberForum && <button type="button" aria-haspopup="dialog" onClick={openMemberForum}>Forum briefing</button>}
+            {showMemberForum && <button type="button" aria-haspopup="dialog" onClick={openMemberForum}
+              aria-description={memberForum?.assist ? 'Generates a briefing using your AI allowance.' : undefined}>
+              Forum briefing{memberForum?.assist && <span className="wf-post-ai-tag" aria-hidden="true">AI</span>}
+            </button>}
             {STARTER_ACTIONS.map(starter => (
               <button
                 key={starter.id}
@@ -5290,7 +5294,7 @@ const ChatSession = ({
       {forumDraft?.id === currentConversationId && forumDraft.revision === currentConversation.clearRevision && (
         <React.Suspense fallback={<div className="wf-sr-only" role="status">Preparing draft…</div>}>
           {forumDraft.intent && forumDraft.intent.view !== 'write' && showMemberForum && memberForum ? (
-            <MyForumDialog features={memberForum} initial={forumDraft.intent} userName={userName}
+            <MyForumDialog features={memberForum} initial={forumDraft.intent} userName={userName} cache={briefingCache}
               onGenerated={refreshDraftUsage} onClose={() => setForumDraft(undefined)} />
           ) : !forumDraft.intent || forumDraft.intent.view === 'write' ? <ForumPostDialog
             conversation={currentConversation}

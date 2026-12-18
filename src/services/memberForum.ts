@@ -8,7 +8,7 @@ export interface ForumFeatures {
 
 export type ForumView = 'replies' | 'catchup' | 'waiting';
 export type ForumPeriod = 'day' | 'week' | 'since';
-export interface ForumIntent { view: ForumView | 'write'; query?: string; period?: ForumPeriod; manual?: boolean; pickThread?: boolean }
+export interface ForumIntent { view: ForumView | 'write'; query?: string; period?: ForumPeriod; manual?: boolean; pickThread?: boolean; briefing?: boolean }
 
 export function forumFeatures(input: unknown): ForumFeatures | undefined {
   const f = input as Partial<ForumFeatures> | null;
@@ -60,7 +60,7 @@ export interface ForumItem {
   id: number;
   thread: number;
   time: number;
-  kind: 'quote' | 'mention' | 'own' | 'joined' | 'waiting' | 'thread' | 'forum' | 'following' | 'news' | 'topic' | 'search';
+  kind: 'quote' | 'mention' | 'own' | 'joined' | 'waiting' | 'thread' | 'forum' | 'following' | 'news' | 'topic' | 'search' | 'community';
   title: string;
   forum: string;
   author: string;
@@ -76,6 +76,7 @@ export interface ForumItem {
   canQuote: boolean;
 }
 export interface ForumPage {
+  community?: boolean;
   needsVerification?: boolean;
   items: ForumItem[];
   preferences: ForumPreferences;
@@ -119,7 +120,7 @@ type Changes = Pick<ForumPreferences, 'revision'> & (
 );
 type Submission = { request_id: string; draft: Publication };
 export interface ForumOperations {
-  getForumActivity: [{ scope: ForumView; period: ForumPeriod; unread: boolean; query: string; cursor?: string }, ForumPage];
+  getForumActivity: [{ scope: ForumView; period: ForumPeriod; unread: boolean; query: string; cursor?: string; briefing?: boolean }, ForumPage];
   saveForumPreferences: [Changes, { preferences: ForumPreferences }];
   getForumDestinations: [Record<string, never>, { forums: Destination[]; needsVerification?: boolean }];
   previewForumPost: [Submission, ForumReview];
