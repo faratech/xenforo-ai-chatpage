@@ -26,8 +26,12 @@ unsent chat text. The headline and paragraphs explain what changed, why
 it matters and what to check next. Quiet days and unavailable sources
 have separate messages.
 
-**Sources** opens the cited news and tutorial links. Ask a follow-up below
-the text, or choose **Listen** to hear the finished edition. A new edition
+The cited news and tutorial articles are listed as **Sources**, beside
+the text on a wide screen and below it on a phone. Numbered markers after
+each paragraph link to the article behind it. Ask a follow-up below the
+text, start from a suggested question, or choose **Listen** to hear the
+finished edition. Earlier answers stay on the page for the visit.
+**Check for a newer briefing** rechecks the edition without using AI. A new edition
 and each AI follow-up use the normal AI allowance. Listen uses the existing
 speech allowance. A deliberate sidebar open can start the first edition.
 Reloading, returning to a tab or opening a bookmark only checks the current
@@ -40,8 +44,8 @@ follow-up questions. Briefing content stays out of conversation history,
 sharing and exports. Requests for replies and watched discussions point
 to the native XenForo pages. The reader never loads an activity feed.
 
-Use **Settings** to choose topics, mute suggestions or disable interest
-estimates. The forum can use public watches, saved links and recent public
+Use **Settings** to add or remove topics as chips, mute suggestions or
+disable interest estimates. The forum can use public watches, saved links and recent public
 activity locally. Optional shared classification uses public editorial
 material. Member interests and reading records stay on the forum. Windows
 News and Tutorials begin enabled unless a previous setting says otherwise.

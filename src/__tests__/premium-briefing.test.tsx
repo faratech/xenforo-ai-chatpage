@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { StrictMode } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ForumBriefing } from '../components/ForumBriefing';
 import { checkedAnswer, checkedBriefing } from '../components/briefingSelection';
@@ -98,9 +98,13 @@ describe('briefing reading flow',()=>{
     expect(calls[1]).toEqual({action:'writeBriefing',version:3,revision:meta.revision,request_id:expect.stringMatching(/^[a-f\d]{32}$/),_xfToken:'csrf',expected_identity_id:'viewer'});
     expect(screen.queryByRole('combobox')).toBeNull();
     expect(screen.queryByText(/replies to me|unanswered|saved|following|remember this|focus on one|draft a reply|more story actions/i)).toBeNull();
-    expect(document.querySelector('details')).not.toHaveAttribute('open');
-    fireEvent.click(screen.getByText('Sources (2)'));
-    for (const s of edition.sources) expect(screen.getByRole('link',{name:s.title})).toHaveAttribute('href','https://windowsforum.com'+s.url);
+    const rail=within(screen.getByRole('complementary',{name:'Sources'}));
+    edition.sources.forEach((s,i)=>{
+      expect(rail.getByRole('link',{name:s.title})).toHaveAttribute('href','https://windowsforum.com'+s.url);
+      expect(screen.getAllByRole('link',{name:'Source '+(i+1)+', '+s.title})[0]).toHaveAttribute('href','https://windowsforum.com'+s.url);
+    });
+    expect(document.querySelectorAll('article sup a')).toHaveLength(4);
+    expect(screen.getByText('1 min read')).toBeVisible();
     expect(calls).toHaveLength(2);
   });
   it('never bills for direct navigation and only starts after a deliberate request',async()=>{
@@ -124,6 +128,8 @@ describe('briefing reading flow',()=>{
     open(true);
     await screen.findByText(edition.headline);
     fireEvent(document,new Event('visibilitychange'));
+    // The verified page stays in place while it is rechecked.
+    expect(screen.getByText(edition.headline)).toBeVisible();
     await waitFor(()=>expect(calls).toHaveLength(2));
     expect(await screen.findByText(edition.headline)).toBeVisible();
     expect(calls.every(c=>c.action==='getBriefing'&&c.rank===false)).toBe(true);
@@ -181,6 +187,71 @@ describe('briefing reading flow',()=>{
     expect(question()).toHaveValue('Which release?');
     expect(calls[1]).toMatchObject({revision:meta.revision,question:'Which release?'});
     expect(JSON.stringify(calls)).not.toMatch(/excerpt|title|posts|history|source|ids|passage/i);
+  });
+  it('keeps earlier answers, offers each prompt once and bills one request per question',async()=>{
+    useTransport(c=>ok(c.question?{...edition,paragraphs:[{text:'Answer to '+c.question,sources:[0]}],sources:[edition.sources[0]]}:edition));
+    open(true);
+    await screen.findByText(edition.headline);
+    fireEvent.click(button('What should I check first?'));
+    await screen.findByText('Answer to What should I check first?');
+    expect(screen.queryByRole('button',{name:'What should I check first?'})).toBeNull();
+    expect(button('Who does this affect?')).toBeEnabled();
+    await submit('Which build?');
+    await screen.findByText('Answer to Which build?');
+    expect(screen.getByText('Answer to What should I check first?')).toBeVisible();
+    expect(question()).toHaveValue('');
+    expect(actions()).toEqual(['getBriefing','writeBriefing','writeBriefing']);
+    expect(calls.slice(1).map(c=>c.question)).toEqual(['What should I check first?','Which build?']);
+    expect(document.querySelectorAll('.wf-edition-answer sup')).toHaveLength(0);
+  });
+  it('checks for a newer edition on request without writing',async()=>{
+    useTransport(()=>ok(edition));
+    open(true);
+    await screen.findByText(edition.headline);
+    fireEvent.click(button('Check for a newer briefing'));
+    await screen.findByText('This is the latest briefing.');
+    expect(screen.getByText(edition.headline)).toBeVisible();
+    expect(calls.map(c=>[c.action,c.rank])).toEqual([['getBriefing',false],['getBriefing',false]]);
+  });
+  it('marks codes for scanning without changing the text',async()=>{
+    useTransport(()=>ok({...edition,paragraphs:[{text:'KB5034441 can stop with 0x80070005 before it finishes.',sources:[0,1]}]}));
+    open(true);
+    await screen.findByText(edition.headline);
+    expect([...document.querySelectorAll('article code')].map(c=>c.textContent)).toEqual(['KB5034441','0x80070005']);
+    expect(document.querySelector('article > p')!.textContent).toBe('KB5034441 can stop with 0x80070005 before it finishes.12');
+  });
+  it('offers settings and public sections instead of a paid action when nothing is new',async()=>{
+    useTransport(c=>ok(c.action==='getBriefingSettings'?settings:{...meta,state:'quiet'}));
+    open();
+    await screen.findByText('You’re caught up');
+    expect(screen.getByRole('link',{name:'Browse Windows News'})).toHaveAttribute('href','https://windowsforum.com/news/');
+    expect(screen.getByRole('link',{name:'Browse Tutorials'})).toHaveAttribute('href','https://windowsforum.com/tutorials/');
+    fireEvent.click(button('Adjust topics and sources'));
+    await screen.findByLabelText('Topics to follow');
+    expect(actions()).toEqual(['getBriefing','getBriefingSettings']);
+  });
+  it('edits topics as chips and saves only values the server accepts',async()=>{
+    useTransport(c=>ok(c.action==='getBriefingSettings'?{...settings,preferences:{...pref,topics:['Windows Update']}}:c.action==='saveForumPreferences'?{preferences:pref}:edition));
+    open(true);
+    await screen.findByText(edition.headline);
+    fireEvent.click(button('Settings'));
+    const follow=await screen.findByLabelText('Topics to follow');
+    fireEvent.change(follow,{target:{value:'Wi-Fi, windows update, KB5034441,'}});
+    expect(screen.getByRole('button',{name:'Remove Wi-Fi'})).toBeVisible();
+    expect(screen.getByRole('button',{name:'Remove KB5034441'})).toBeVisible();
+    fireEvent.change(follow,{target:{value:'bad@topic'}});
+    fireEvent.keyDown(follow,{key:'Enter'});
+    expect(screen.getByRole('alert')).toHaveTextContent(/letters, numbers/);
+    expect(screen.queryByRole('button',{name:'Remove bad@topic'})).toBeNull();
+    fireEvent.change(follow,{target:{value:''}});
+    fireEvent.click(button('Remove Windows Update'));
+    fireEvent.change(screen.getByLabelText('Muted topics'),{target:{value:'Xbox'}});
+    fireEvent.blur(screen.getByLabelText('Muted topics'));
+    fireEvent.click(button('Follow Audio'));
+    expect(screen.queryByRole('button',{name:'Mute Audio'})).toBeNull();
+    fireEvent.click(button('Save settings'));
+    await screen.findByText(edition.headline);
+    expect(calls[2]).toMatchObject({action:'saveForumPreferences',topics:['Wi-Fi','KB5034441','Audio'],muted:['Xbox']});
   });
   it('answers a selection question locally and rejects a private value',async()=>{
     useTransport(()=>ok(edition));open();

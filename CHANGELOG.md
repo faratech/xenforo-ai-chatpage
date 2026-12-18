@@ -12,6 +12,20 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## 2026-12-18 — Briefing reading layout
+
+- Show the cited articles without a click, in a rail beside the text when
+  there is room. Mark which article supports each paragraph and set error
+  codes and KB numbers apart for scanning.
+- Keep earlier follow-up answers on the page and offer three starting
+  questions. A click on one is a deliberate request and uses one AI turn.
+- Keep the verified edition on screen while it is rechecked. Returning to
+  the tab used to blank the page and drop the reader's place.
+- Give quiet, caught-up and source-off days a next step: settings, or the
+  public news and tutorial sections. None of them offers a paid action.
+- Edit topics as chips that accept only what the server accepts. The
+  region's script-focus ring is gone; it drew a border around the page.
+
 ## 2026-12-18 — Editorial Briefing
 
 - Lead with one AI-written update and cited public articles. Let readers

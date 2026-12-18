@@ -117,12 +117,24 @@ export async function checkEdition(browser, origin, fixturePage) {
       assert.equal(await p.getByRole('combobox').count(),0);
       const section=p.getByRole('region',{name:'Forum briefing'});
       assert(!/Replies to me|Unanswered|Focus on one thread|Saved|Filters|Draft a reply/.test(await section.innerText()));
-      const sources=p.locator('details > summary').first();
-      await sources.focus();
-      await p.keyboard.press('Enter');
-      await p.getByRole('link',{name:'Automatic repair for the December update'}).waitFor();
-      assert.equal(await p.locator('article a').count(),2);
+      // Sources are readable without a click: beside the text when there
+      // is room, below it on a phone, with every marker inside the column.
+      const rail=p.getByRole('complementary',{name:'Sources'});
+      const source=rail.getByRole('link',{name:'Automatic repair for the December update',exact:true});
+      await source.focus();
+      assert.equal(await rail.getByRole('link').count(),2);
+      assert.equal(await p.locator('article sup a').count(),4);
+      assert.equal(await p.locator('article code').innerText(),'0x800f081f');
       assert.equal(await p.locator('.wf-chat-window').evaluate(el=>el.scrollTop),0);
+      const text=await p.locator('.wf-edition-article').boundingBox();
+      const side=await rail.boundingBox();
+      if (mobile) assert(side.y>=text.y+text.height && side.x===text.x);
+      else assert(side.x>=text.x+text.width && side.y<text.y+text.height && text.width>=560);
+      for (const mark of await p.locator('article sup a').all()) {
+        const m=await mark.boundingBox();
+        assert(m.x>=text.x && m.x+m.width<=text.x+text.width+1);
+      }
+      assert.equal(await section.evaluate(el=>globalThis.getComputedStyle(el).outlineStyle),'none');
       const input=p.getByLabel('Ask about this briefing');
       await input.fill('Who replied to me?');
       await input.press('Enter');
@@ -132,6 +144,8 @@ export async function checkEdition(browser, origin, fixturePage) {
       await input.press('Enter');
       await p.getByText(/Compare the build and the stage/).waitFor();
       assert.equal((await writes()).length,2+continuations);
+      assert.equal(await p.getByRole('heading',{name:'What should I compare?'}).count(),1);
+      assert.equal(await p.getByRole('group',{name:'Ask a follow-up'}).getByRole('button').count(),3);
       assert.equal(await p.locator('.wf-brief-scroll').evaluate(el=>el.scrollWidth-el.clientWidth),0);
       await p.goBack();
       await p.locator(composer).waitFor();
@@ -141,6 +155,14 @@ export async function checkEdition(browser, origin, fixturePage) {
       assert.equal((await writes()).length,2+continuations);
       await b('Settings').click();
       await p.getByLabel('Tutorials',{exact:true}).waitFor();
+      const topics=p.getByLabel('Topics to follow');
+      await topics.fill('Wi-Fi');
+      await topics.press('Enter');
+      await b('Remove Wi-Fi').waitFor();
+      assert.equal(await p.locator('.wf-forum-settings').count(),1);
+      const legend=await p.locator('.wf-forum-settings legend').first().boundingBox();
+      const card=await p.locator('.wf-forum-settings fieldset').first().boundingBox();
+      assert(legend.y>=card.y+8);
       assert(await p.getByLabel('Windows News').isChecked());
       assert(!await p.getByLabel('Security alerts').isChecked());
       await b('Cancel').click();

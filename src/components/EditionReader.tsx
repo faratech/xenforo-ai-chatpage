@@ -9,6 +9,14 @@ import { Icon } from './icons';
 
 const publicationDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const sections = { news: 'Windows News', tutorials: 'Tutorial', alerts: 'Security alert' };
+const written = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const codes = /\b(KB\d{6,8}|0x[0-9a-f]{8}|CVE-\d{4}-\d{4,8})\b/i;
+const opened = () => reportClientEvent('source_opened', { outcome:'briefing_article' });
+
+/** Error codes and update numbers are what a reader scans for. Text stays text. */
+export function Prose({ text }: { text: string }) {
+  return <>{text.split(codes).map((part,i) => i % 2 ? <code key={i}>{part}</code> : part)}</>;
+}
 const spoken = (edition: WrittenBriefing) => [edition.headline, ...edition.paragraphs.map(p => p.text)].join('\n\n');
 
 function Listen({ edition, onStale }: { edition: WrittenBriefing; onStale: () => void }) {
@@ -51,23 +59,29 @@ function Listen({ edition, onStale }: { edition: WrittenBriefing; onStale: () =>
     }
   };
   return <>
-    <button type="button" className="wf-btn wf-btn-sm" aria-pressed={playing} onClick={() => void play()}
+    <button type="button" className="wf-btn wf-btn-sm wf-btn-outlined wf-edition-listen" aria-pressed={playing} onClick={() => void play()}
       title="Uses your speech allowance"><Icon name={playing ? 'stop' : 'volume'} size={16} />{playing ? 'Stop audio' : 'Listen'}</button>
     {error && <span role="status">Audio unavailable</span>}
   </>;
 }
 
-export function References({ sources }: Pick<WrittenBriefing,'sources'>) {
-  return <details className="wf-edition-sources">
-    <summary>Sources ({sources.length}) <Icon name="chevronDown" size={14} /></summary>
-    <ol>{sources.map(s => <li key={s.index}>
-      <span>{sections[s.type]} <time dateTime={s.date}>{publicationDate.format(new Date(s.date))}</time></span>
-      <a href={forumLink(s.url)} target="_blank" rel="noopener noreferrer" onClick={() =>
-        reportClientEvent('source_opened', { outcome:'briefing_article' })}>
-        {s.title} <Icon name="external" size={13} />
-      </a>
-    </li>)}</ol>
-  </details>;
+/** Every cited article, numbered to match the markers in the text. */
+export function Sources({ sources, compact }: Pick<WrittenBriefing,'sources'> & { compact?: boolean }) {
+  return <ol className={compact ? 'wf-edition-refs' : 'wf-edition-cards'}>{sources.map((s,i) => <li key={s.index} data-kind={s.type}>
+    <span className="wf-edition-num" aria-hidden="true">{i + 1}</span>
+    {!compact && <span className="wf-edition-kind">{sections[s.type]} · <time dateTime={s.date}>{publicationDate.format(new Date(s.date))}</time></span>}
+    <a href={forumLink(s.url)} target="_blank" rel="noopener noreferrer" onClick={opened}>
+      {s.title} <Icon name="external" size={13} />
+    </a>
+  </li>)}</ol>;
+}
+
+export function SourceRail({ sources }: Pick<WrittenBriefing,'sources'>) {
+  return <aside className="wf-edition-rail" aria-labelledby="wf-edition-sources">
+    <h2 id="wf-edition-sources">{sources.length === 1 ? 'Source' : 'Sources'}</h2>
+    <Sources sources={sources} />
+    <p>Written by AI from {sources.length === 1 ? 'this public article' : 'these public articles'}. Open a source before you act on it.</p>
+  </aside>;
 }
 
 export function EditionReader({ edition, onStale }: { edition: WrittenBriefing; onStale: () => void }) {
@@ -91,14 +105,28 @@ export function EditionReader({ edition, onStale }: { edition: WrittenBriefing; 
     return () => { window.clearTimeout(timer); observer.disconnect(); ctl.abort(); };
   }, [edition.revision]);
   const day = new Date(edition.asOf * 1000);
+  const minutes = Math.max(1, Math.round(spoken(edition).split(/\s+/).length / 220));
+  const count = edition.sources.length;
   return <article className="wf-edition-article" aria-labelledby="wf-edition-title">
-    <div className="wf-edition-date">
+    <div className="wf-edition-kicker">
+      <span className="wf-edition-public">{edition.community ? 'Around WindowsForum' : 'Your briefing'}</span>
       <time dateTime={day.toISOString()}>{day.toLocaleDateString(undefined, { weekday:'long', month:'long', day:'numeric' })}</time>
+    </div>
+    <h1 id="wf-edition-title" ref={headline}>{edition.headline}</h1>
+    <div className="wf-edition-date">
+      <span>{minutes} min read</span>
+      <span>{count} {count === 1 ? 'source' : 'sources'}</span>
+      <span>Written {written.format(day)}</span>
       {ENV.ENABLE_VOICE && edition.audio && <Listen edition={edition} onStale={onStale}/>}
     </div>
-    {edition.community && <span className="wf-edition-public">Around WindowsForum</span>}
-    <h1 id="wf-edition-title" ref={headline}>{edition.headline}</h1>
-    {edition.paragraphs.map((paragraph,i) => <p key={i}>{paragraph.text}</p>)}
-    <References sources={edition.sources} />
+    {edition.paragraphs.map((paragraph,i) => <p key={i}>
+      <Prose text={paragraph.text} />
+      {count > 1 && paragraph.sources.map(index => {
+        const at = edition.sources.findIndex(s => s.index === index);
+        const source = edition.sources[at];
+        return <sup key={index}><a href={forumLink(source.url)} target="_blank" rel="noopener noreferrer"
+          aria-label={'Source ' + (at + 1) + ', ' + source.title} title={source.title} onClick={opened}>{at + 1}</a></sup>;
+      })}
+    </p>)}
   </article>;
 }
