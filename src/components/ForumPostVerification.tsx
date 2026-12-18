@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ENV } from '../config/env';
 import { loadTurnstile } from '../services/turnstile';
 
-export function ForumPostVerification({ onToken }: { onToken: (token: string) => void }) {
+export function ForumPostVerification({ onToken, siteKey }: { onToken: (token: string) => void; siteKey?: string }) {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -16,7 +16,7 @@ export function ForumPostVerification({ onToken }: { onToken: (token: string) =>
     void loadTurnstile().then(api => {
       if (!current) return;
       const id = api.render('#wf-post-verification', {
-        sitekey: ENV.TURNSTILE_SITE_KEY,
+        sitekey: siteKey ?? ENV.TURNSTILE_SITE_KEY,
         callback: (token: string) => {
           if (!current || consumed || !token) return;
           consumed = true;
@@ -32,10 +32,11 @@ export function ForumPostVerification({ onToken }: { onToken: (token: string) =>
       current = false;
       try { remove?.(); } catch { /* The provider may have already removed it. */ }
     };
-  }, [attempt, onToken]);
+  }, [attempt, onToken, siteKey]);
   return (
     <div className="wf-post-verification">
-      <div role="status">{failed ? 'The check didn’t finish. Retry or keep editing locally.' : 'Complete the security check to write with AI.'}</div>
+      <div role="status">{failed ? 'The check didn’t finish. Retry or keep editing locally.'
+        : siteKey ? 'Complete the forum security check, then confirm your post.' : 'Complete the security check to write with AI.'}</div>
       <div id="wf-post-verification" role="group" aria-label="Security check" tabIndex={0} />
       <button type="button" className="wf-btn wf-btn-sm" onClick={() => {
         setFailed(false);

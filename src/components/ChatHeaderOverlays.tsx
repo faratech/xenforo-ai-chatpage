@@ -167,6 +167,7 @@ export interface ChatActionsMenuProps {
   hasTranscript: boolean;
   hasCloudRevision: boolean;
   onSupportPost: () => void;
+  onMemberForum?: () => void;
   onRename: () => void;
   onBranch: () => void;
   onShareLinks: () => void;
@@ -190,6 +191,7 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
   hasTranscript,
   hasCloudRevision,
   onSupportPost,
+  onMemberForum,
   onRename,
   onBranch,
   onShareLinks,
@@ -257,6 +259,10 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
             <Icon name="print" />Print
           </button>
         </>
+      )}
+      {onMemberForum && (
+        <button type="button" role="menuitem" className="wf-msg-menu-item" aria-haspopup="dialog"
+          disabled={isLoading} onClick={onMemberForum}><Icon name="chat" />Forum briefing</button>
       )}
       <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading} onClick={onSupportPost}
         aria-description="Uses AI to draft from your text. Counts toward AI usage.">

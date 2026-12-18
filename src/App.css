@@ -2041,6 +2041,110 @@
 }
 #react-chat-container .wf-forum-draft p { margin: 0; }
 #react-chat-container .wf-forum-draft textarea { resize: vertical; }
+#react-chat-container .wf-member { overflow-wrap: anywhere; }
+#react-chat-container .wf-member :is(h3, p, blockquote) { margin: 0; }
+#react-chat-container .wf-member h3 { font: 650 1rem/1.4 var(--wf-font); color: var(--wf-text); }
+#react-chat-container .wf-member .wf-dialog-title { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; }
+#react-chat-container .wf-member-name { font-size: 13px; color: var(--wf-muted); font-weight: 500; }
+#react-chat-container .wf-member .wf-dialog-content { display: flex; flex-direction: column; gap: 12px; overscroll-behavior: contain; }
+#react-chat-container .wf-member .wf-dialog-content > * { flex-shrink: 0; }
+#react-chat-container .wf-member a,
+#react-chat-container .wf-forum-handoff a { color: var(--wf-primary); text-decoration: underline; text-underline-offset: 3px; }
+#react-chat-container :is(.wf-forum-links,.wf-forum-options,.wf-forum-byline,.wf-forum-search) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+}
+#react-chat-container .wf-ask-forum { display: grid; gap: 9px; padding: 14px; border-radius: 14px; background: var(--wf-alt); }
+#react-chat-container .wf-ask-forum textarea { font-size: 16px; line-height: 1.45; resize: vertical; field-sizing: content; min-height: 76px; }
+#react-chat-container .wf-ask-forum .wf-field-label { font-size: 15px; font-weight: 650; }
+#react-chat-container .wf-ask-forum .wf-forum-secondary { width: 100%; }
+#react-chat-container .wf-brief-question { padding: 10px 14px; border-radius: 13px 13px 4px 13px; background: var(--wf-bubble); justify-self: end; max-width: 92%; }
+#react-chat-container .wf-brief-evidence { border-top: 1px solid var(--wf-border); }
+#react-chat-container .wf-brief-evidence > summary { padding: 9px 0 0; font-weight: 600; cursor: pointer; color: var(--wf-primary); }
+#react-chat-container .wf-brief-evidence[open] > *+* { margin-top: 14px; }
+#react-chat-container .wf-forum-settings,
+#react-chat-container .wf-forum-field { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+#react-chat-container .wf-forum-search input[type=search] { flex: 1 1 145px; }
+#react-chat-container .wf-member select,
+#react-chat-container .wf-forum-search input {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  font: inherit;
+  color: var(--wf-text);
+  border: 1px solid var(--wf-border-strong);
+  border-radius: var(--wf-radius);
+  background: var(--wf-paper);
+}
+#react-chat-container .wf-member input[type=checkbox] {
+  height: 17px; width: 17px; vertical-align: middle; accent-color: var(--wf-primary); margin: 0 4px 2px 0;
+}
+#react-chat-container .wf-forum-secondary,
+#react-chat-container .wf-forum-byline time { font-size: 13px; color: var(--wf-muted); }
+#react-chat-container .wf-forum-options .wf-btn,
+#react-chat-container .wf-forum-byline time { margin-inline-start: auto; }
+#react-chat-container .wf-member .wf-dialog-actions .wf-forum-secondary { margin-inline-end: auto; }
+#react-chat-container .wf-forum-status:empty { display: none; }
+#react-chat-container .wf-forum-status:not(:empty),
+#react-chat-container .wf-forum-audience {
+  padding: 12px;
+  border-radius: var(--wf-radius);
+  background-color: var(--wf-selected);
+  color: var(--wf-text);
+}
+#react-chat-container .wf-forum-brief { display: grid; gap: 17px; line-height: 1.6; }
+#react-chat-container .wf-finding { border-inline-start: 3px solid var(--wf-border-strong); padding-inline-start: 13px; }
+#react-chat-container .wf-finding[data-kind=follow_up] { border-color: var(--wf-primary); }
+#react-chat-container .wf-finding h3 { margin-bottom: 4px; font-size: 15px; }
+#react-chat-container .wf-finding .wf-forum-links { margin-top: 5px; }
+#react-chat-container .wf-finding .wf-btn { margin-top: 8px; }
+#react-chat-container .wf-forum-brief a,
+#react-chat-container .wf-forum-links a { font-size: 13px; font-weight: 600; }
+#react-chat-container .wf-forum-text,
+#react-chat-container .wf-member blockquote { white-space: pre-wrap; color: var(--wf-text); }
+#react-chat-container .wf-member blockquote { border-inline-start: 3px solid var(--wf-primary); padding-inline-start: 12px; }
+#react-chat-container .wf-forum-group + .wf-forum-group { padding-top: 14px; border-top: 1px solid var(--wf-border); }
+#react-chat-container .wf-forum-group summary { color: var(--wf-primary); cursor: pointer; margin: 7px 0 0 46px; font-weight: 600; }
+#react-chat-container .wf-forum-row { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px; }
+#react-chat-container .wf-forum-group details .wf-forum-row { padding-top: 15px; }
+#react-chat-container .wf-forum-avatar {
+  display: grid;
+  place-items: center;
+  height: 34px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--wf-primary) 11%, var(--wf-paper));
+  color: var(--wf-primary);
+  font-weight: 700;
+}
+#react-chat-container .wf-forum-row:is([data-kind=quote],[data-kind=mention]) .wf-forum-avatar {
+  background: var(--wf-primary);
+  color: var(--wf-on-primary);
+}
+#react-chat-container .wf-member a.wf-forum-subject { display: inline-block; margin: 3px 0; font-size: 15px; font-weight: 650; text-decoration: none; }
+#react-chat-container .wf-member a.wf-forum-subject:hover { text-decoration: underline; }
+#react-chat-container .wf-forum-row p + p { margin: 6px 0; }
+#react-chat-container .wf-forum-row .wf-forum-links { margin-top: 7px; }
+#react-chat-container .wf-member :is(button, a, input, select, summary):focus-visible { outline: 2px solid var(--wf-primary); outline-offset: 2px; }
+@media (max-width: 600px) {
+  #react-chat-container .wf-dialog-backdrop:has(.wf-member) { padding: 6px; }
+  #react-chat-container .wf-member.wf-dialog-surface {
+    width: 100%; max-width: 100%; min-width: 0; max-height: calc(100dvh - 12px);
+  }
+  #react-chat-container .wf-member .wf-dialog-title { padding: 12px 14px; }
+  #react-chat-container .wf-member .wf-dialog-content { padding: 12px; }
+  #react-chat-container .wf-member .wf-dialog-actions { padding: 8px 12px; }
+  #react-chat-container .wf-ask-forum { padding: 11px; }
+  #react-chat-container .wf-forum-options select { flex: 1 1 146px; }
+  #react-chat-container .wf-forum-options select:last-child { flex-basis: 162px; }
+  #react-chat-container .wf-forum-links { gap: 4px 10px; }
+  #react-chat-container .wf-member :is(input, textarea, select) { font-size: 16px; }
+  #react-chat-container .wf-member :is(.wf-btn, summary, .wf-forum-links a, .wf-forum-options label) { min-height: 44px; }
+  #react-chat-container .wf-member :is(.wf-forum-links a, .wf-forum-options label) { display: inline-flex; align-items: center; }
+  #react-chat-container .wf-forum-options { gap: 4px 8px; }
+}
 #react-chat-container .wf-post-ai-tag {
   display: inline-block;
   margin-inline-start: 4px;

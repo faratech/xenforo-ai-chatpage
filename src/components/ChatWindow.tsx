@@ -8,6 +8,8 @@ import {
 import { Icon } from './icons';
 import { useColorMode } from './ColorModeContext';
 import { SOURCE_PANEL_ID, SourcePanelContext } from './sourcePanel';
+import { forumIntent, type ForumIntent } from '../services/memberForum';
+import type { ForumPost } from '../services/forumDraft';
 
 import type {
   Annotation,
@@ -81,6 +83,7 @@ const ShareLinksDialog = lazyComponent(async () => (await import('./ShareLinksDi
 const AccountDataDialog = lazyComponent(async () => (await import('./AccountDataDialog')).AccountDataDialog);
 const PreferencesDialog = lazyComponent(async () => (await import('./PreferencesDialog')).PreferencesDialog);
 const ForumPostDialog = lazyComponent(async () => (await import('./ForumPostDialog')).ForumPostDialog);
+const MyForumDialog = lazyComponent(async () => (await import('./MyForumDialog')).MyForumDialog);
 const ExportConversationDialog = lazyComponent(async () => (await import('./ExportConversationDialog')).ExportConversationDialog);
 const ExportConversationCollectionDialog = lazyComponent(async () => (await import('./ExportConversationCollectionDialog')).ExportConversationCollectionDialog);
 // A failed optional import must leave the composer, drafts and active stream
@@ -859,6 +862,7 @@ function needsHistoryRenderer(userId: string): boolean {
 }
 
 const ChatSession = ({
+  memberForum, incomingDraft, discardIncomingDraft, onCarryDraft,
   panels,
   messageModule,
   requestFormatting,
@@ -980,7 +984,10 @@ const ChatSession = ({
   const dialogs = useChatDialogs(needsDialogs);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [exportConversationOpen, setExportConversationOpen] = useState(false);
-  const [forumDraft, setForumDraft] = useState<{ id: string; revision?: number; draft: string }>();
+  const [forumDraft, setForumDraft] = useState<{
+    id: string; revision?: number; draft: string; intent?: ForumIntent; post?: ForumPost;
+  }>();
+  const showMemberForum = !isGuest && !!memberForum?.activity;
   const [starter, setStarter] = useState<{ conversationId: string; hint: string }>();
   const starterHint = starter?.conversationId === currentConversationId ? starter.hint : undefined;
   const dismissStarter = useCallback(() => setStarter(undefined), []);
@@ -3499,6 +3506,11 @@ const ChatSession = ({
     }
     const content = messageContent === null ? inputRef.current : messageContent;
     const conversationId = currentConversationIdRef.current;
+    const intent = !isGuest && memberForum ? forumIntent(content) : undefined;
+    if (intent && (intent.view === 'write' || memberForum?.activity)) {
+      setForumDraft({ id: conversationId, revision: conversationsRef.current[conversationId]?.clearRevision, draft: '', intent });
+      return;
+    }
     await runTurn({
       conversationId,
       content,
@@ -3507,7 +3519,7 @@ const ChatSession = ({
         ({ id, name, mime, size }) => ({ id, name, mime, size }),
       ),
     });
-  }, [runTurn]);
+  }, [runTurn, isGuest, memberForum]);
 
   useEffect(() => {
     // A retry can replace a challenge without closing the dialog.
@@ -4607,6 +4619,10 @@ const ChatSession = ({
   }, [isNewChat, messageModule, requestFormatting]);
   const openPreferences = useCallback(() => setPreferencesOpen(true), []);
   const refreshDraftUsage = useCallback(() => setUsageRefresh(value => value + 1), []);
+  const openMemberForum = () => {
+    setChatMenuAnchor(null);
+    setForumDraft({ id: currentConversationId, revision: currentConversation.clearRevision, draft: inputRef.current, intent: { view: 'catchup' } });
+  };
   const openForumDraft = () => {
     setChatMenuAnchor(null);
     setForumDraft({ id: currentConversationId, revision: currentConversation.clearRevision, draft: inputRef.current });
@@ -4783,6 +4799,7 @@ const ChatSession = ({
               hasCloudRevision={Boolean(currentConversation.cloudRevision)}
               hasTranscript={!isNewChat}
               onSupportPost={openForumDraft}
+              onMemberForum={showMemberForum ? openMemberForum : undefined}
               onRename={() => {
                 setChatMenuAnchor(null);
                 requestRenameConversation(currentConversationIdRef.current);
@@ -4966,8 +4983,18 @@ const ChatSession = ({
           </div>
         )}
 
+        {incomingDraft && !isGuest && memberForum?.threads && (
+          <div className="wf-starters" role="group" aria-label="Guest draft">
+            <button type="button" onClick={() => {
+              setForumDraft({ id: currentConversationId, revision: currentConversation.clearRevision, draft: '', post: incomingDraft });
+              discardIncomingDraft?.();
+            }}>Continue draft as {userName}</button>
+            <button type="button" onClick={discardIncomingDraft}>Discard guest draft</button>
+          </div>
+        )}
         {isNewChat && showExamples && (
           <div className="wf-starters" role="group" aria-label="Suggestions">
+            {showMemberForum && <button type="button" aria-haspopup="dialog" onClick={openMemberForum}>Forum briefing</button>}
             {STARTER_ACTIONS.map(starter => (
               <button
                 key={starter.id}
@@ -5262,15 +5289,22 @@ const ChatSession = ({
 
       {forumDraft?.id === currentConversationId && forumDraft.revision === currentConversation.clearRevision && (
         <React.Suspense fallback={<div className="wf-sr-only" role="status">Preparing draft…</div>}>
-          <ForumPostDialog
+          {forumDraft.intent && forumDraft.intent.view !== 'write' && showMemberForum && memberForum ? (
+            <MyForumDialog features={memberForum} initial={forumDraft.intent} userName={userName}
+              onGenerated={refreshDraftUsage} onClose={() => setForumDraft(undefined)} />
+          ) : !forumDraft.intent || forumDraft.intent.view === 'write' ? <ForumPostDialog
             conversation={currentConversation}
             draft={forumDraft.draft}
+            initialPost={forumDraft.post}
+            manual={forumDraft.intent?.manual}
+            onCarryDraft={onCarryDraft}
+            mayPublish={!isGuest && !!memberForum?.threads}
             onGenerated={refreshDraftUsage}
             onClose={() => {
               setForumDraft(undefined);
               textFieldRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
             }}
-          />
+          /> : null}
         </React.Suspense>
       )}
       {exportConversationOpen && (

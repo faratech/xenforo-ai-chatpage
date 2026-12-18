@@ -12,6 +12,21 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## Unreleased — Forum briefing
+
+- Answer questions across selected public discussions, surface agreement
+  and conflicting evidence, and link each finding to its sources. The
+  private briefing stays separate from conversation history.
+- Review a new public thread or reply before a separate confirmation. Check
+  the existing submission receipt if a connection drops.
+- Let members choose topics, mute unwanted updates and summarize recent
+  public posts or a single discussion on request.
+
+## 2026-12-18 — Guest draft recovery
+
+- Ask for a topic before spending AI usage on greetings or test messages.
+  Keep short symptoms and error codes eligible.
+
 ## 2026-12-17 — AI forum drafts
 
 - Start an isolated AI writing request when the author chooses **Write a support post** with usable notes. Leave the composer and chat history alone.

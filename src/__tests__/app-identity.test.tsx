@@ -120,6 +120,45 @@ const dispatchPageShow = (persisted: boolean) => {
 };
 
 describe('identity lifecycle', () => {
+  it('offers a guest draft to only the first verified member and never persists it', async () => {
+    const guest = { ...user('guest_initial', 'Guest'), forum_sign_in: true, identity_id: 'a'.repeat(64) };
+    identityMocks.getUserData.mockResolvedValueOnce(guest)
+      .mockResolvedValueOnce({ ...user(42), member_forum: { threads: true } })
+      .mockResolvedValueOnce({ ...user(43), member_forum: { threads: true } })
+      .mockResolvedValueOnce({ ...user(42), member_forum: { threads: true } });
+    render(<App initialChatWindow={({ userId, incomingDraft, onCarryDraft }) => <>
+      <span>Account {userId}</span>
+      {onCarryDraft && <button onClick={() => onCarryDraft({ title: 'Draft', body: 'Synthetic guest handoff' })}>Keep</button>}
+      {incomingDraft && <span>Available to {userId}</span>}
+    </>} />);
+    fireEvent.click(await screen.findByText('Keep'));
+    expect(screen.queryByText(/Available to/)).toBeNull();
+    act(() => { window.dispatchEvent(new Event('wf-chat-identity-changed')); });
+    await screen.findByText('Available to 42');
+    expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain('Synthetic guest handoff');
+    for (const id of [43, 42]) {
+      act(() => { window.dispatchEvent(new Event('wf-chat-identity-changed')); });
+      await screen.findByText('Account ' + id);
+      expect(screen.queryByText(/Available to/)).toBeNull();
+    }
+  });
+
+  it('drops an expired handoff when sign-in completes', async () => {
+    identityMocks.getUserData
+      .mockResolvedValueOnce({ ...user('guest_initial'), forum_sign_in: true, identity_id: 'b'.repeat(64) })
+      .mockResolvedValueOnce({ ...user(42), member_forum: { threads: true } });
+    render(<App initialChatWindow={({ userId, incomingDraft, onCarryDraft }) => <>
+      <span>Account {userId}</span>
+      {onCarryDraft && <button onClick={() => onCarryDraft({ title: 'Test', body: 'Private' })}>Keep</button>}
+      {incomingDraft && <span>Available draft</span>}
+    </>} />);
+    fireEvent.click(await screen.findByText('Keep'));
+    advanceClock(301_000);
+    act(() => { window.dispatchEvent(new Event('wf-chat-identity-changed')); });
+    await screen.findByText('Account 42');
+    expect(screen.queryByText('Available draft')).toBeNull();
+  });
+
   it('names the initial progress indicator while identity is pending', () => {
     render(<App initialIdentityPromise={new Promise(() => {})} />);
     expect(screen.getByRole('progressbar', { name: 'Loading chat identity' })).toBeInTheDocument();
