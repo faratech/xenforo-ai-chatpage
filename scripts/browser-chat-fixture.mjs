@@ -122,7 +122,7 @@ export function savedHistories(conversations = histories(3, 9)) {
 
 export async function prepare(browser, {
   conversations, mobile = false, member = false, streaming = false, holdCapabilities = false, saved = [],
-  holdIdentity = false, detailDelays = {}, forumReplay = false, allowWorker = false,
+  holdIdentity = false, detailDelays = {}, forumReplay = false, allowWorker = false, myForum = false,
   viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
 } = {}) {
   const context = await browser.newContext({
@@ -131,7 +131,7 @@ export async function prepare(browser, {
   });
   const errors = [];
   context.on('page', page => page.on('pageerror', e => errors.push(e.message)));
-  await context.addInitScript(({ conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay }) => {
+  await context.addInitScript(({ conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay, myForum }) => {
     if (globalThis.top !== globalThis || globalThis.location.hostname !== (forumReplay ? 'windowsforum.com' : '127.0.0.1')) return;
     const user = member ? '42' : 'guest_lab';
     const key = 'chat_store:v5:' + user;
@@ -172,8 +172,11 @@ export async function prepare(browser, {
       }
       if (action === 'getUserData') return reply({
         user_id: user, identity_id: '1'.repeat(64), name: 'Fixture', avatar: '/chatpage/bot-avatar.webp', csrf_token: 'synthetic',
+        ...(myForum && member && { member_forum: { activity: true, threads: true, replies: true, assist: true } }),
+        ...(myForum && lab.switched && { user_id: 'guest_changed', identity_id: '2'.repeat(64), member_forum: null }),
         ...(!holdCapabilities ? { capabilities } : {}),
       });
+      if (myForum && lab.memberAction && /Forum/.test(action)) return lab.memberAction(request, reply);
       if (action === 'getChatCapabilities' && holdCapabilities) {
         const fail = await new Promise(resolve => { lab.releaseCapabilities = resolve; });
         if (fail) return reply({ code: 'unavailable' }, 503);
@@ -283,6 +286,6 @@ export async function prepare(browser, {
         },
       }), { headers });
     };
-  }, { conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay });
+  }, { conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay, myForum });
   return { context, errors };
 }

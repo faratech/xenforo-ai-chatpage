@@ -1,0 +1,286 @@
+import '@testing-library/jest-dom/vitest';
+import { StrictMode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ChatAPI } from '../services/api';
+import { forumFeatures, forumIntent, type ForumItem } from '../services/memberForum';
+import { forumLink } from '../components/forumCommon';
+import { ForumPublisher, suggestedForum } from '../components/ForumPublisher';
+import { MyForumDialog, groupForumItems } from '../components/MyForumDialog';
+
+const features = { activity: true, threads: true, replies: true, assist: true };
+const item: ForumItem = {
+  revision: 'b'.repeat(64),
+  id: 42, thread: 13, author: 'Example member', url: '/posts/42/', title: 'Which dock?', forum: 'Hardware',
+  time: 1713120000, unread: true, excerpt: 'Check the cable', public: true, kind: 'quote',
+  accepted: false, canReply: true, canQuote: true,
+};
+const prefs = { revision: 1, topics: ['USB'], muted: [], news: false, caughtUp: 0 };
+const page = { items: [item], partial: false, cursor: null, snapshot: 1713120001, preferences: prefs };
+const initial = { title: item.title, body: 'Which port did you test?' };
+const props = { initial, reply: item, onBack: vi.fn(), onClose: vi.fn(), onGenerated: vi.fn() };
+const button = (name: string) => screen.getByRole('button', { name });
+const calls: Record<string, unknown>[] = [];
+const ok = (result: unknown) => new Response(JSON.stringify({ success: true, result }));
+const error = (code: string, status: number, message: string) => new Response(JSON.stringify({ code, error: message }), { status });
+
+function transport(handle: (request: Record<string, unknown>) => Response | Promise<Response>) {
+  vi.stubGlobal('fetch', vi.fn((_url: string, options: RequestInit) => {
+    expect(options.credentials).toBe('include');
+    expect(options.cache).toBe('no-store');
+    expect(options.redirect).toBe('error');
+    const request = JSON.parse(String(options.body));
+    expect(request.expected_identity_id).toBe('identity');
+    expect(request._xfToken).toBe('csrf');
+    calls.push(request);
+    return handle(request);
+  }));
+}
+const preview = (request: Record<string, unknown>, siteKey: string | null = null) => ({
+  confirmation: 'a'.repeat(64), validFor: 120, request_id: request.request_id, siteKey,
+  review: { ...initial, ...(request.draft as object), author: 'Jamie', forum: item.forum, url: item.url, prefix: '' },
+});
+
+beforeEach(() => {
+  calls.length = 0;
+  vi.clearAllMocks();
+  ChatAPI.setExpectedIdentityId('identity');
+  ChatAPI.setCsrfToken('csrf');
+});
+afterEach(() => {
+  cleanup();
+  ChatAPI.setExpectedIdentityId('');
+  ChatAPI.setCsrfToken('');
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe('member entry', () => {
+  it('keeps missing and malformed flags off and separates write permissions', () => {
+    expect(forumFeatures(undefined)).toBeUndefined();
+    expect(forumFeatures({ activity: 1, threads: 'yes' })).toBeUndefined();
+    expect(forumFeatures({ replies: true, threads: true })).toEqual({
+      activity: false, replies: false, threads: true, assist: false,
+    });
+  });
+
+  it.each([
+    ['Who replied to my post about USB?', 'replies'],
+    ['Did anyone answer my question?', 'replies'],
+    ['What happened on WindowsForum this week?', 'catchup'],
+    ['Anything new about Windows 11 updates?', 'catchup'],
+    ['Summarize discussions I’m following.', 'catchup'],
+    ['What did I miss this week?', 'catchup'],
+    ['Give me a rundown of topics I follow', 'catchup'],
+    ['Who’s replied to stuff I wrote?', 'replies'],
+    ['Summarize this discussion', 'catchup'],
+    ['Which of my threads still need a response?', 'waiting'],
+    ['Can you post this?', 'write'],
+    ['Post it', 'write'],
+  ])('routes the explicit request %s without publishing', (text, view) => {
+    expect(forumIntent(text)?.view).toBe(view);
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each(['yes', 'confirm', 'What are forum alerts?', 'Is USB-C fast?', 'Post this log to the server', 'I want to write a driver',
+    'What did I miss in the second step?', 'What is new in Windows Server 2025?', 'Catch me up on C++'])(
+    'leaves ordinary chat alone for %s', text => expect(forumIntent(text)).toBeUndefined(),
+  );
+  it('extracts a topic and a bounded period', () => {
+    expect(forumIntent('Who replied about my dock today?')).toEqual({ view: 'replies', query: 'dock', period: 'day' });
+  });
+  it('keeps a reference on the current site', () => {
+    expect(forumLink('/posts/42/')).toBe('https://windowsforum.com/posts/42/');
+    for (const path of ['//another.test/', '/\\another.test', 'javascript:alert(1)', 'data:,x', '/\n/another.test']) {
+      expect(forumLink(path)).toBeUndefined();
+    }
+  });
+  it('suggests only a returned destination', () => {
+    const board = { title: 'Hardware', id: 7, url: '/forums/7/', required: false, prefixes: [] };
+    expect(suggestedForum([board], 'USB dock')).toBe(7);
+    expect(suggestedForum([], 'USB dock')).toBe(0);
+  });
+  it('does not send without identity or accept a delayed result for a different user', async () => {
+    let done!: (r: Response) => void;
+    transport(() => new Promise(resolve => { done = resolve; }));
+    const result = ChatAPI.memberForum('getForumDestinations', {});
+    ChatAPI.setExpectedIdentityId('');
+    done(ok({ forums: [] }));
+    await expect(result).rejects.toMatchObject({ code: 'identity_changed' });
+    await expect(ChatAPI.memberForum('getForumDestinations', {})).rejects.toMatchObject({ code: 'identity_required' });
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe('private activity and interests', () => {
+  const panel = <StrictMode><MyForumDialog userName="Jamie" initial={{ view: 'catchup' }} features={features}
+    onClose={vi.fn()} onGenerated={vi.fn()} /></StrictMode>;
+  it('prioritizes direct interactions and groups by thread before displaying discoveries', () => {
+    const newTopic: ForumItem = { ...item, id: 44, thread: 16, kind: 'topic' };
+    const other: ForumItem = { ...item, id: 43, kind: 'own' };
+    expect(groupForumItems([newTopic, other, item])).toEqual([[item, other], [newTopic]]);
+  });
+  it('never includes a restricted post in the AI request and maps every summary back to a source', async () => {
+    transport(({ action }) => action === 'getForumActivity'
+      ? ok({ ...page, items: [item, { ...item, id: 48, public: false, thread: 19, excerpt: '', canReply: false }] })
+      : ok({ findings: [{ kind: 'change', ids: [42], text: 'A dock was discussed.' }] }));
+    render(panel);
+    fireEvent.click(await screen.findByRole('button', { name: 'Create briefing' }));
+    await screen.findByText('A dock was discussed.');
+    expect(calls.map(c => c.action)).toEqual(['getForumActivity', 'assistForumPosts']);
+    expect(calls[1].ids).toEqual([42]);
+    expect(JSON.stringify(calls)).not.toContain(item.excerpt);
+    expect(screen.getByRole('link', { name: /Example member · Which dock/ })).toHaveAttribute('href', 'https://windowsforum.com/posts/42/');
+    expect(screen.getByRole('link', { name: 'Open in forum' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Reply' })).toHaveLength(1);
+  });
+  it('rejects invented summary references and preserves the original posts', async () => {
+    transport(({ action }) => action === 'getForumActivity' ? ok(page) : ok({ findings: [{ kind: 'change', ids: [1000], text: 'Unsupported claim' }] }));
+    render(panel);
+    fireEvent.click(await screen.findByRole('button', { name: 'Create briefing' }));
+    await screen.findByText(/AI writing is unavailable/);
+    expect(screen.queryByText('Unsupported claim')).toBeNull();
+    expect(screen.getByText(item.excerpt)).toBeInTheDocument();
+  });
+  it('saves topic preferences only on request and never invokes the model when filtering', async () => {
+    transport(({ action }) => action === 'getForumActivity' ? ok(page) : ok({ preferences: { ...prefs, revision: 2 } }));
+    render(panel);
+    await screen.findByText(item.excerpt);
+    fireEvent.click(button('Interests'));
+    fireEvent.change(screen.getByLabelText('Topics to follow'), { target: { value: 'USB, Windows 11' } });
+    fireEvent.change(screen.getByLabelText('Muted topics'), { target: { value: 'tablets' } });
+    expect(calls).toHaveLength(1);
+    fireEvent.click(button('Save interests'));
+    await screen.findByText(item.excerpt);
+    expect(calls[1]).toMatchObject({ action: 'saveForumPreferences', topics: ['USB', 'Windows 11'], muted: ['tablets'], news: false, revision: 1 });
+    expect(calls.map(c => c.action)).toEqual(['getForumActivity', 'saveForumPreferences', 'getForumActivity']);
+  });
+
+  it('keeps a paid briefing through read-state changes and drops it on a source revision', async () => {
+    let source = item;
+    transport(({ action }) => action === 'getForumActivity' ? ok({ ...page, items: [source] })
+      : ok({ findings: [{ kind: 'change', ids: [42], text: 'Supported by the earlier post.' }] }));
+    render(panel);
+    fireEvent.click(await screen.findByRole('button', { name: 'Create briefing' }));
+    await screen.findByText('Supported by the earlier post.');
+    source = { ...source, unread: false };
+    fireEvent.click(button('Refresh'));
+    await screen.findByText('Supported by the earlier post.');
+    source = { ...source, revision: 'edited' };
+    fireEvent.click(button('Refresh'));
+    await screen.findByRole('button', { name: 'Create briefing' });
+    expect(screen.queryByText('Supported by the earlier post.')).toBeNull();
+    expect(calls.filter(c => c.action === 'assistForumPosts')).toHaveLength(1);
+  });
+
+  it('synthesizes different discussions but only shares the destination thread with reply drafting', async () => {
+    const questions = [item, { ...item, id: 45, thread: 110, author: 'OtherAuthor' }, { ...item, id: 46, kind: 'own' }];
+    transport(request => request.action === 'getForumActivity' ? ok({ ...page, items: questions })
+      : request.mode === 'summary' ? ok({ findings: [{ kind: 'conflict', ids: [42, 45], text: 'Reports differ.' },
+        { kind: 'follow_up', ids: [42], text: 'Describe your dock.' }] }) : ok({ body: 'I use a wired dock.' }));
+    render(panel);
+    fireEvent.change(await screen.findByLabelText('Ask about these discussions'), { target: { value: 'Which results disagree?' } });
+    fireEvent.click(button('Ask AI'));
+    await screen.findByText('Where reports differ');
+    expect(calls[1].question).toBe('Which results disagree?');
+    expect(screen.getByRole('link', { name: /OtherAuthor · Which dock/ })).toBeInTheDocument();
+    fireEvent.click(button('Draft a reply to Example member with AI'));
+    await screen.findByDisplayValue('I use a wired dock.');
+    expect(calls[2]).toMatchObject({ mode: 'reply', ids: [42, 46] });
+    expect(calls[2]).not.toHaveProperty('question');
+    expect(calls.filter(c => c.action === 'publishForumPost')).toHaveLength(0);
+  });
+  it('marks only the separate catch-up cursor after an explicit gesture', async () => {
+    transport(({ action }) => action === 'getForumActivity' ? ok(page) : ok({ preferences: { ...prefs, revision: 2, caughtUp: page.snapshot } }));
+    render(panel);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remember this catch-up' }));
+    await waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls[1]).toMatchObject({ action: 'saveForumPreferences', caughtUp: page.snapshot, catchUp: true });
+    expect(calls[2]).toMatchObject({ action: 'getForumActivity', period: 'since' });
+  });
+
+  it('requires a deliberate selection before summarizing one discussion', async () => {
+    transport(({ action }) => action === 'getForumActivity' ? ok({
+      ...page, items: [item, { ...item, thread: 15, id: 47, title: 'Another discussion' }],
+    }) : ok({ findings: [{ kind: 'change', ids: [47], text: 'A separate summary.' }] }));
+    render(<MyForumDialog userName="Jamie" initial={{ view: 'catchup', pickThread: true }} features={features}
+      onClose={vi.fn()} onGenerated={vi.fn()} />);
+    await screen.findByText(/Which discussion should AI summarize/);
+    expect(calls).toHaveLength(1);
+    fireEvent.click(button('Another discussion'));
+    await screen.findByText('A separate summary.');
+    expect(calls[1]).toMatchObject({ action: 'assistForumPosts', ids: [47] });
+  });
+});
+
+describe('reviewed posting', () => {
+  it('revalidates the exact edited text before a single submission, and recovers a lost response by status', async () => {
+    transport(request => {
+      if (request.action === 'previewForumPost') return ok(preview(request));
+      if (request.action === 'publishForumPost') throw new TypeError('offline');
+      return ok({ state: 'posted', id: 92, url: '/posts/92/' });
+    });
+    render(<StrictMode><ForumPublisher {...props} /></StrictMode>);
+    expect(calls).toHaveLength(0);
+    fireEvent.click(button('Review public post'));
+    await screen.findByText('Jamie');
+    fireEvent.click(button('Edit'));
+    fireEvent.change(screen.getByLabelText('Your reply'), { target: { value: 'Only this text' } });
+    fireEvent.click(button('Review public post'));
+    const confirm = await screen.findByRole('button', { name: 'Post reply' });
+    expect(calls.map(c => c.action)).toEqual(['previewForumPost', 'previewForumPost']);
+    expect(calls[0].request_id).not.toEqual(calls[1].request_id);
+    expect(screen.getByText('Only this text')).toBeInTheDocument();
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await screen.findByText('Reply posted');
+    expect(calls.map(c => c.action)).toEqual(['previewForumPost', 'previewForumPost', 'publishForumPost', 'getForumPostStatus']);
+    expect(calls[2]).toMatchObject({ draft: { body: 'Only this text' }, confirmed: true, request_id: calls[1].request_id, confirmation: 'a'.repeat(64) });
+    expect(calls[3]).toEqual({ action: 'getForumPostStatus', request_id: calls[1].request_id, expected_identity_id: 'identity', _xfToken: 'csrf' });
+  });
+  it('never claims moderated content has a public link', async () => {
+    transport(r => r.action === 'previewForumPost' ? ok(preview(r)) : ok({ state: 'moderated' }));
+    render(<ForumPublisher {...props} />);
+    fireEvent.click(button('Review public post'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Post reply' }));
+    await screen.findByText(/Awaiting moderation/);
+    expect(screen.queryByRole('link', { name: 'Open your post' })).toBeNull();
+  });
+  it('does not silently retry or drop edits when the native editor already has a draft', async () => {
+    transport(() => error('native_draft_exists', 409, 'Your existing draft is safe. Continue in the forum editor.'));
+    render(<ForumPublisher {...props} />);
+    fireEvent.click(button('Review public post'));
+    await screen.findByText(/existing draft is safe/);
+    expect(calls).toHaveLength(1);
+    expect(screen.getByLabelText('Your reply')).toHaveValue(initial.body);
+  });
+  it('asks for a separate posting check and never publishes on successful verification alone', async () => {
+    let pass!: (value: string) => void;
+    vi.stubGlobal('turnstile', { render: vi.fn((_id, opts) => { pass = opts.callback; return 'a'; }), remove: vi.fn() });
+    transport(r => r.action === 'previewForumPost' ? ok(preview(r, 'forum-key')) : ok({ state: 'posted', id: 44, url: '/posts/44/' }));
+    render(<ForumPublisher {...props} />);
+    fireEvent.click(button('Review public post'));
+    const confirm = await screen.findByRole('button', { name: 'Post reply' });
+    await waitFor(() => expect(pass).toBeDefined());
+    expect(confirm).toBeDisabled();
+    act(() => { pass('approval'); pass('stale'); });
+    expect(confirm).toBeEnabled();
+    expect(calls).toHaveLength(1);
+    fireEvent.click(confirm);
+    await screen.findByText('Reply posted');
+    expect(calls[1].captcha_token).toBe('approval');
+  });
+  it('offers a delayed AI reply alongside manual edits', async () => {
+    let finish!: (res: Response) => void;
+    transport(() => new Promise(resolve => { finish = resolve; }));
+    render(<StrictMode><ForumPublisher {...props} initial={{ ...initial, body: '' }} assisted mayAssist /></StrictMode>);
+    await waitFor(() => expect(calls).toHaveLength(1));
+    fireEvent.change(screen.getByLabelText('Your reply'), { target: { value: 'My edit' } });
+    await act(async () => { finish(ok({ body: 'Late draft' })); });
+    expect(screen.getByLabelText('Your reply')).toHaveValue('My edit');
+    fireEvent.click(await screen.findByRole('button', { name: 'Use AI reply' }));
+    expect(screen.getByLabelText('Your reply')).toHaveValue('Late draft');
+    expect(calls).toHaveLength(1);
+  });
+});

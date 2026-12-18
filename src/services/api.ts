@@ -4,6 +4,7 @@
  */
 
 import { ENV } from '../config/env';
+import type { ForumOperations } from './memberForum';
 import type {
   UserData,
   UsageData,
@@ -589,6 +590,25 @@ export class ChatAPI {
       method: 'POST', signal, body: JSON.stringify({ action: 'getChatCapabilities' }),
     });
     return normalizeCapabilities(result);
+  }
+
+  /** One private request per gesture. Publication retries are always status reads. */
+  static async memberForum<K extends keyof ForumOperations>(
+    action: K, input: ForumOperations[K][0], signal?: AbortSignal,
+  ): Promise<ForumOperations[K][1]> {
+    const identity = this.expectedIdentityId;
+    if (!identity) throw new APIError('Recheck your session.', { code: 'identity_required' });
+    const data = await fetchAPI<{ success?: boolean; result?: ForumOperations[K][1] }>(
+      ENV.ENDPOINTS.CHAT, {
+        method: 'POST', cache: 'no-store', redirect: 'error', signal,
+        body: JSON.stringify(this.protectedPayload({ ...input, action })),
+      }, action === 'assistForumPosts' ? 48_000 : action === 'publishForumPost' ? 35_000 : JSON_REQUEST_TIMEOUT_MS,
+    );
+    if (identity !== this.expectedIdentityId) throw new APIError('Session changed.', { code: 'identity_changed' });
+    if (!data?.success || !data.result || typeof data.result !== 'object') {
+      throw new APIError('Unexpected forum response.', { code: 'forum_response' });
+    }
+    return data.result;
   }
 
   /** A standalone, user-initiated edit. Never append to or retry a chat turn. */

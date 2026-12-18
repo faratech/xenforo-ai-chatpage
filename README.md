@@ -18,6 +18,43 @@ generation, edit locally if the service is unavailable, compare a late
 suggestion with your edits, or request a rewrite. Each generation counts
 toward AI usage. Nothing is posted automatically or added to chat history.
 
+## Forum briefing
+
+On compatible hosts, signed-in members can open **Forum briefing** from a new
+chat or **Chat actions**. The panel loads only on request. It also handles
+questions such as “Who replied to my post about Bluetooth?” and “What did I
+miss this week?” locally. These requests open the panel without adding an
+assistant turn. Results and public posting approvals stay out of transcripts,
+conversation sharing, exports and persistent browser storage.
+
+- Ask a specific question or select **Create briefing**. The model compares
+  up to six public excerpts, combines related reports and cites the posts
+  behind each finding. A follow-up can become a draft reply in its original
+  thread. Only that discussion contributes context to the reply. You can also
+  provide your own facts before asking for a draft.
+- **Sources** groups posts and distinguishes quotes, mentions and other
+  activity. Change the focus to **Replies to me** or **Unanswered** or select
+  one discussion. Checking sources works without AI and leaves alerts unread.
+- **My interests** uses watches, members you follow and your chosen topics.
+  Choose **Interests** to mute topics or include news. If you have the full
+  unfiltered selection, **Remember this catch-up** moves a separate marker.
+- **Write a support post** starts with the draft editor. Choose a public discussion
+  forum and prefix, or start a reply from a visible post. Review the exact
+  text and account before selecting **Post thread** or **Post reply**.
+  Completing a security check never submits the post. A reply from the site
+  can indicate pending moderation instead of returning a public link.
+
+Guests can still copy drafts. When offered, **Sign in to post** opens the
+forum login separately. Return to the original tab within five minutes and
+choose whether to continue the text under the displayed account. Guest
+history is never attached. Posting uses a separate server receipt so a
+connection problem can be checked without submitting the same text again.
+Removing a chat does not remove a published post or reset forum preferences.
+
+An older host can omit `member_forum` entirely. The private UI requires a
+verified account and explicit boolean capabilities. The host must validate
+every action against the current session and current forum permissions.
+
 Search results can open the matching message. Use **Previous** and **Next**
 for other matching messages. The latest completed reply also has optional
 outcome feedback under **Message actions**. Its history label belongs to the
@@ -172,6 +209,13 @@ Successful responses are JSON objects whose exact shapes are typed in
 | `getUserData` | Verifies identity and returns the CSRF token and optional capabilities. Older responses use a separate capabilities request. |
 | `getUsage` | Returns `UsageData` (login state, tier, used/limit/remaining, reset). |
 | `draftForumPost` | Separate JSON request with `notes`, `request_id`, current identity and CSRF fields, and optional `captcha_token`. Returns `{success: true, post: {title, body}}`. On `captcha_required` only, continue the pending request after verification with the same ID. |
+| `getForumActivity` | Bounded member-only page with visible sources, read markers, optional cursor, partial-results indication and preference revision. |
+| `saveForumPreferences` | Revision-checked interests, muted topics and news opt-in, or an explicit catch-up timestamp. |
+| `getForumDestinations` | Available public discussion forums with usable prefixes. |
+| `previewForumPost` | Server-prepared review and short-lived confirmation for a specific publication request. |
+| `publishForumPost` | One explicit confirmed submission of the reviewed draft, with a separate posting challenge where required. |
+| `getForumPostStatus` | Check a submission ID after uncertain delivery. Never retry a publication automatically. |
+| `assistForumPosts` | A metered answer to a question about selected posts, or a reply using only one thread. Every finding must cite one or more selected sources. |
 | `getChatCapabilities` | Returns capability flags, modes, and attachment limits; older backends leave new features disabled (`normalizeCapabilities`). |
 | `verifyCaptcha` | Body `{ action, token, expected_identity_id }`; returns `{ success }`. |
 | `clientTelemetry` | Fire-and-forget client events (also sent by `src/bootstrap.ts` on load failure). |

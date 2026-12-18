@@ -4,12 +4,18 @@ import { APIError, ChatAPI } from '../services/api';
 import { buildForumDraft, editedPostNotes, needsForumTopic, redactPost, type ForumPost } from '../services/forumDraft';
 import { writeClipboardText } from './managementDialogHelpers';
 import { ForumPostVerification } from './ForumPostVerification';
+import { ForumPublisher } from './ForumPublisher';
+import { forumId } from './forumCommon';
 import { Spinner } from './StartupPrimitives';
 import {
   NativeDialog, NativeDialogActions, NativeDialogContent, NativeDialogTitle, NativeTextField,
 } from './NativeDialog';
 
 interface Props {
+  initialPost?: ForumPost;
+  manual?: boolean;
+  mayPublish?: boolean;
+  onCarryDraft?: (draft: ForumPost | null) => void;
   conversation: Conversation;
   draft: string;
   onClose: () => void;
@@ -34,8 +40,7 @@ interface Editor {
 
 function requestFor(notes: string[], revision: number): Request | null {
   if (!notes.length) return null;
-  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
-  return { id, notes, revision };
+  return { id: forumId(), notes, revision };
 }
 
 const topicPrompt = 'What should the post be about? Add a question or describe the issue below, then choose Write with AI.';
@@ -57,12 +62,15 @@ function errorNotice(error: unknown): string {
 
 /** Mounting follows an explicit Write a support post action. Never watch live
  * chat text for changes or send edits until the author requests a rewrite. */
-export function ForumPostDialog({ conversation, draft, onClose, onGenerated }: Props) {
-  const [source] = useState(() => buildForumDraft(conversation, draft));
+export function ForumPostDialog({ conversation, draft, onClose, onGenerated, mayPublish, initialPost, manual, onCarryDraft }: Props) {
+  const [source] = useState(() => initialPost
+    ? { ...initialPost, notes: [], omitted: false, needsTopic: false } : buildForumDraft(conversation, draft));
+  const [publishing, setPublishing] = useState(false);
+  const [carrying, setCarrying] = useState(false);
   const [editor, setEditor] = useState<Editor>(() => ({
-    post: { title: source.title, body: source.body }, revision: 0,
+    post: { title: source.title, body: manual ? source.notes.join('\n\n') : source.body }, revision: 0,
   }));
-  const [job, setJob] = useState(() => requestFor(source.notes, 0));
+  const [job, setJob] = useState(() => manual ? null : requestFor(source.notes, 0));
   const [lastNotes, setLastNotes] = useState(source.notes);
   const [notice, setNotice] = useState('');
   const [copying, setCopying] = useState(false);
@@ -105,6 +113,7 @@ export function ForumPostDialog({ conversation, draft, onClose, onGenerated }: P
   }, [job, onGenerated]);
 
   const edit = (next: ForumPost) => {
+    if (carrying) { onCarryDraft?.(null); setCarrying(false); }
     setNotice('');
     setEditor(current => ({ ...current, post: next, revision: current.revision + 1, generated: false }));
   };
@@ -115,6 +124,7 @@ export function ForumPostDialog({ conversation, draft, onClose, onGenerated }: P
   };
   const close = () => {
     active.current?.abort();
+    if (carrying) onCarryDraft?.(null);
     onClose();
   };
   const write = () => {
@@ -139,6 +149,10 @@ export function ForumPostDialog({ conversation, draft, onClose, onGenerated }: P
       setNotice('Clipboard permission unavailable. Select and copy the draft manually.');
     } finally { setCopying(false); }
   };
+  if (publishing && mayPublish) {
+    return <ForumPublisher initial={post} onGenerated={onGenerated} onClose={onClose}
+      onBack={value => { edit(value); setPublishing(false); }} />;
+  }
   return (
     <NativeDialog open fullWidth onClose={close} className="wf-post-dialog"
       aria-labelledby="wf-post-title" aria-describedby="wf-post-review">
@@ -152,6 +166,7 @@ export function ForumPostDialog({ conversation, draft, onClose, onGenerated }: P
           ) : needsReview ? 'Remove possible private details before copying or rewriting.'
             : alternative ? 'Your edits are intact. An AI version is ready to compare.'
               : notice || (editor.generated ? 'AI draft ready. Check the facts before sharing.'
+                : initialPost ? 'Your draft is here. Review the text before posting.'
                 : !job && !source.notes.length ? source.needsTopic ? topicPrompt
                   : 'Describe your issue below, then choose Write with AI.' : '')}
         </div>
@@ -198,6 +213,19 @@ export function ForumPostDialog({ conversation, draft, onClose, onGenerated }: P
           </details>
         )}
         {source.omitted && <p>Some notes were left out. Add any missing details in your own words.</p>}
+        {onCarryDraft && !job && !alternative && title.trim() && body.trim() && !needsReview && (
+          <div className="wf-forum-handoff">
+            <a href="/login/" target="_blank" rel="noopener noreferrer" onClick={() => {
+              onCarryDraft({ title, body });
+              setCarrying(true);
+            }}>Sign in to post on WindowsForum</a>
+            {carrying && <>
+              <p>Return to this tab within five minutes to choose whether to keep this draft.</p>
+              <button type="button" className="wf-btn" onClick={() =>
+                window.dispatchEvent(new Event('wf-chat-identity-changed'))}>Check sign-in</button>
+            </>}
+          </div>
+        )}
       </NativeDialogContent>
       <NativeDialogActions>
         <button type="button" className="wf-btn" onClick={close}>Close</button>
@@ -211,8 +239,12 @@ export function ForumPostDialog({ conversation, draft, onClose, onGenerated }: P
             {editor.generated || (editor.revision > 0 && source.notes.length > 0) ? 'Rewrite with AI' : 'Write with AI'}
           </button>
         )}
-        <button type="button" className="wf-btn wf-btn-contained"
+        <button type="button" className={mayPublish ? 'wf-btn' : 'wf-btn wf-btn-contained'}
           disabled={!!job || needsReview || copying || !title.trim() || !body.trim()} onClick={copy}>Copy draft</button>
+        {mayPublish && !job && !alternative && (
+          <button type="button" className="wf-btn wf-btn-contained" disabled={needsReview || !body.trim() || !title.trim()}
+            onClick={() => setPublishing(true)}>Choose forum</button>
+        )}
       </NativeDialogActions>
     </NativeDialog>
   );
