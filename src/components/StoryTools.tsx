@@ -73,7 +73,7 @@ function Preferences({ options, onClose }: { options: BriefingSettings; onClose:
     setMessage('');
     try {
       if (removal) {
-        const data = await ChatAPI.memberForum('clearBriefingData', { version: 3, ...removal }, ctl.signal);
+        const data = await ChatAPI.memberForum('clearBriefingData', { version: 4, ...removal }, ctl.signal);
         if (ctl.signal.aborted) return;
         setLibrary(data.library);
         setSuggestions(data.suggestions);
@@ -157,7 +157,7 @@ export default function Settings({ onClose }: { onClose: () => void }) {
     const ctl = new AbortController();
     void Promise.resolve().then(async () => {
       if (ctl.signal.aborted) return;
-      const data = await ChatAPI.memberForum('getBriefingSettings', { version:3 }, ctl.signal);
+      const data = await ChatAPI.memberForum('getBriefingSettings', { version:4 }, ctl.signal);
       if (!ctl.signal.aborted) setOptions(data);
     }).catch(() => { if (!ctl.signal.aborted) setError(true); });
     return () => ctl.abort();

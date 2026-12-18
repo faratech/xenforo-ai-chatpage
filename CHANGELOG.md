@@ -12,6 +12,24 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## 2026-12-18 — Briefing with several stories
+
+Needs the matching `WindowsForum/ChatForum` backend (contract version 4).
+The backend answers version 3 with the first story until open pages reload.
+
+- Carry up to three unrelated stories in one briefing, still written by one
+  AI request. A later story that fails verification is left out instead of
+  discarding the whole response. The multi-story prompt caps each paragraph
+  at 45 words: longer ones kept tripping the copied-passage check.
+- List key facts under each story from the cited articles without AI, and
+  link a catalog-confirmed update to its build page and Microsoft article.
+- Say why each story was chosen and let the reader ask for more or less of
+  its topic, mute it, or follow its update. A choice changes the selection,
+  so the page keeps the text, pauses follow-ups and offers Undo or a new
+  briefing. Only that last button can spend an AI request.
+- List other recent articles under the briefing and on days with nothing
+  new to write.
+
 ## 2026-12-18 — Briefing reading layout
 
 - Show the cited articles without a click, in a rail beside the text when

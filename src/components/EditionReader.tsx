@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ENV } from '../config/env';
 import { ChatAPI } from '../services/api';
 import { reportClientEvent } from '../services/telemetry';
-import type { WrittenBriefing } from '../services/memberForum';
+import type { ArticleHead, BriefingFact, BriefingStory, BriefingTune, WrittenBriefing } from '../services/memberForum';
 import { checkedBriefing } from './briefingSelection';
 import { forumLink } from './forumCommon';
 import { Icon } from './icons';
@@ -17,7 +17,13 @@ const opened = () => reportClientEvent('source_opened', { outcome:'briefing_arti
 export function Prose({ text }: { text: string }) {
   return <>{text.split(codes).map((part,i) => i % 2 ? <code key={i}>{part}</code> : part)}</>;
 }
-const spoken = (edition: WrittenBriefing) => [edition.headline, ...edition.paragraphs.map(p => p.text)].join('\n\n');
+const spoken = (edition: WrittenBriefing) => [edition.headline, ...edition.stories.flatMap(story =>
+  [...(edition.stories.length > 1 ? [story.title] : []), ...story.paragraphs.map(p => p.text)])].join('\n\n');
+const shown = (issue: string) => issue.replace(/^0X/, '0x');
+const kinds = { product: 'Applies to', version: 'Version', kb: 'Update', build: 'Build', cve: 'Security ID', error: 'Error code' };
+const reason = ({ why }: BriefingStory) => !why ? '' : why.basis === 'issue' ? 'You follow ' + shown(why.label!)
+  : why.basis === 'topic' ? 'You follow “' + why.label + '”' : why.basis === 'suggested' ? 'Suggested for you: ' + why.label
+  : 'A general pick from this week’s articles';
 
 function Listen({ edition, onStale }: { edition: WrittenBriefing; onStale: () => void }) {
   const [playing, setPlaying] = useState(false);
@@ -43,7 +49,7 @@ function Listen({ edition, onStale }: { edition: WrittenBriefing; onStale: () =>
     try {
       const signal = pending.controller.signal;
       const [{ AudioService }, latest] = await Promise.all([import('../services/speech'),
-        ChatAPI.memberForum('getBriefing', { version: 3, rank: false }, signal)]);
+        ChatAPI.memberForum('getBriefing', { version: 4, rank: false }, signal)]);
       if (signal.aborted) return;
       const verified = checkedBriefing(latest);
       if (verified.state !== 'ready' || verified.revision !== edition.revision || spoken(verified) !== spoken(edition)) {
@@ -84,7 +90,67 @@ export function SourceRail({ sources }: Pick<WrittenBriefing,'sources'>) {
   </aside>;
 }
 
-export function EditionReader({ edition, onStale }: { edition: WrittenBriefing; onStale: () => void }) {
+/** Other recent articles from the same selection. Titles and links only. */
+export function Headlines({ items }: { items: ArticleHead[] }) {
+  if (!items.length) return null;
+  return <section className="wf-edition-more" aria-labelledby="wf-edition-more">
+    <h2 id="wf-edition-more">Also this week</h2>
+    <ul className="wf-edition-cards">{items.map(s => <li key={s.url} data-kind={s.type}>
+      <span className="wf-edition-kind">{sections[s.type]} · <time dateTime={s.date}>{publicationDate.format(new Date(s.date))}</time></span>
+      <a href={forumLink(s.url)} target="_blank" rel="noopener noreferrer" onClick={opened}>
+        {s.title} <Icon name="external" size={13} />
+      </a>
+    </li>)}</ul>
+  </section>;
+}
+
+/** Identifiers copied from the cited articles, grouped by what they are. */
+function Facts({ facts }: { facts: BriefingFact[] }) {
+  if (!facts.length) return null;
+  return <dl className="wf-edition-facts" aria-label="Key facts">
+    {[...new Set(facts.map(f => f.kind))].map(kind => <div key={kind}>
+      <dt>{kinds[kind]}</dt>
+      <dd>{facts.filter(f => f.kind === kind).map(f => <span key={f.value}>
+        {kind === 'product' ? f.value : <code>{f.value}</code>}
+        {f.release && <span>released <time dateTime={f.release}>{publicationDate.format(new Date(f.release))}</time></span>}
+        {f.url && <a href={forumLink(f.url)} target="_blank" rel="noopener noreferrer" aria-label={'Build details for ' + f.value}>Build details</a>}
+        {f.source && <a href={f.source} target="_blank" rel="noopener noreferrer" aria-label={'Microsoft article for ' + f.value}>
+          Microsoft <Icon name="external" size={12} /></a>}
+      </span>)}</dd>
+    </div>)}
+  </dl>;
+}
+
+type OnTune = (story: number, operation: BriefingTune) => void;
+
+/** Why this story was chosen, and the choices that change the next briefing. */
+function Tuning({ story, index, onTune }: { story: BriefingStory; index: number; onTune?: OnTune }) {
+  if (!story.why) return null;
+  const topic = story.topic?.label;
+  if (!onTune || (!topic && !story.issue)) return <p className="wf-edition-why">{reason(story)}</p>;
+  return <details className="wf-edition-tune">
+    <summary><span>{reason(story)}</span><span><Icon name="sliders" size={13} />Tune</span></summary>
+    <div role="group" aria-label={'Tune ' + (topic ?? shown(story.issue!))}>
+      {topic && <>
+        <button type="button" onClick={() => onTune(index, 'more')}>More about {topic}</button>
+        <button type="button" onClick={() => onTune(index, 'less')}>Less about {topic}</button>
+        <button type="button" onClick={() => onTune(index, 'mute')}>Mute {topic}</button>
+      </>}
+      {story.issue && <button type="button" onClick={() => onTune(index, 'follow')}>Follow {shown(story.issue)}</button>}
+      <small>Applies from your next briefing.</small>
+    </div>
+  </details>;
+}
+
+interface ReaderProps {
+  edition: WrittenBriefing;
+  onStale: () => void;
+  /** Absent while the page is busy or the edition is no longer current. */
+  onTune?: OnTune;
+  frozen?: boolean;
+}
+
+export function EditionReader({ edition, onStale, onTune, frozen }: ReaderProps) {
   const headline = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     const target = headline.current;
@@ -98,7 +164,7 @@ export function EditionReader({ edition, onStale }: { edition: WrittenBriefing; 
       timer = window.setTimeout(() => {
         if (document.hidden || !target.isConnected) return;
         shown = true;
-        void ChatAPI.memberForum('markBriefingViewed', { version: 3, revision: edition.revision }, ctl.signal).catch(() => {});
+        void ChatAPI.memberForum('markBriefingViewed', { version: 4, revision: edition.revision }, ctl.signal).catch(() => {});
       }, 900);
     }, { threshold: [.5] });
     observer.observe(target);
@@ -107,19 +173,14 @@ export function EditionReader({ edition, onStale }: { edition: WrittenBriefing; 
   const day = new Date(edition.asOf * 1000);
   const minutes = Math.max(1, Math.round(spoken(edition).split(/\s+/).length / 220));
   const count = edition.sources.length;
-  return <article className="wf-edition-article" aria-labelledby="wf-edition-title">
-    <div className="wf-edition-kicker">
-      <span className="wf-edition-public">{edition.community ? 'Around WindowsForum' : 'Your briefing'}</span>
-      <time dateTime={day.toISOString()}>{day.toLocaleDateString(undefined, { weekday:'long', month:'long', day:'numeric' })}</time>
-    </div>
-    <h1 id="wf-edition-title" ref={headline}>{edition.headline}</h1>
-    <div className="wf-edition-date">
-      <span>{minutes} min read</span>
-      <span>{count} {count === 1 ? 'source' : 'sources'}</span>
-      <span>Written {written.format(day)}</span>
-      {ENV.ENABLE_VOICE && edition.audio && <Listen edition={edition} onStale={onStale}/>}
-    </div>
-    {edition.paragraphs.map((paragraph,i) => <p key={i}>
+  const many = edition.stories.length > 1;
+  const jump = (i: number) => {
+    const target = document.getElementById('wf-edition-story-' + i);
+    target?.scrollIntoView?.({ block: 'start' });
+    target?.focus({ preventScroll: true });
+  };
+  const body = (story: BriefingStory, n: number) => <>
+    {story.paragraphs.map((paragraph,i) => <p key={i}>
       <Prose text={paragraph.text} />
       {count > 1 && paragraph.sources.map(index => {
         const at = edition.sources.findIndex(s => s.index === index);
@@ -128,5 +189,28 @@ export function EditionReader({ edition, onStale }: { edition: WrittenBriefing; 
           aria-label={'Source ' + (at + 1) + ', ' + source.title} title={source.title} onClick={opened}>{at + 1}</a></sup>;
       })}
     </p>)}
+    <Facts facts={story.facts} />
+    <Tuning story={story} index={n} onTune={onTune} />
+  </>;
+  return <article className="wf-edition-article" aria-labelledby="wf-edition-title">
+    <div className="wf-edition-kicker">
+      <span className="wf-edition-public">{edition.community ? 'Around WindowsForum' : 'Your briefing'}</span>
+      <time dateTime={day.toISOString()}>{day.toLocaleDateString(undefined, { weekday:'long', month:'long', day:'numeric' })}</time>
+    </div>
+    <h1 id="wf-edition-title" ref={headline}>{edition.headline}</h1>
+    <div className="wf-edition-date">
+      {many && <span>{edition.stories.length} stories</span>}
+      <span>{minutes} min read</span>
+      <span>{count} {count === 1 ? 'source' : 'sources'}</span>
+      <span className="wf-edition-written">Written {written.format(day)}</span>
+      {ENV.ENABLE_VOICE && edition.audio && !frozen && <Listen edition={edition} onStale={onStale}/>}
+    </div>
+    {many && <nav className="wf-edition-jump" aria-label="In this briefing">
+      <ol>{edition.stories.map((story,i) => <li key={i}><button type="button" onClick={() => jump(i)}>{story.title}</button></li>)}</ol>
+    </nav>}
+    {many ? edition.stories.map((story,i) => <section key={i} className="wf-edition-story" aria-labelledby={'wf-edition-story-' + i}>
+      <h2 id={'wf-edition-story-' + i} tabIndex={-1}>{story.title}</h2>
+      {body(story, i)}
+    </section>) : body(edition.stories[0], 0)}
   </article>;
 }

@@ -85,15 +85,27 @@ export interface ForumItem {
   canQuote: boolean;
 }
 export type ArticleLink = { index: number; type: 'news' | 'tutorials' | 'alerts'; date: string; title: string; url: string };
+export type ArticleHead = Omit<ArticleLink, 'index'>;
+export type BriefingFact = {
+  kind: 'product' | 'version' | 'kb' | 'build' | 'cve' | 'error'; value: string;
+  release?: string; url?: string; source?: string;
+};
+export type BriefingTune = 'more' | 'less' | 'mute' | 'follow';
+/** why, topic and issue are absent on a follow-up answer. */
+export type BriefingStory = {
+  title: string; paragraphs: { text: string; sources: number[] }[]; facts: BriefingFact[];
+  why?: { basis: 'issue' | 'topic' | 'suggested' | 'general'; label?: string };
+  topic?: { key: string; label: string }; issue?: string;
+};
 export type BriefingInfo = {
-  version: 3; asOf: number; revision: string; community: boolean; audio: boolean;
+  version: 4; asOf: number; revision: string; community: boolean; audio: boolean; more: ArticleHead[];
 };
 export type WrittenBriefing = BriefingInfo & {
-  state: 'ready'; headline: string; paragraphs: { text: string; sources: number[] }[]; sources: ArticleLink[];
+  state: 'ready'; headline: string; stories: BriefingStory[]; sources: ArticleLink[];
 };
 export type Briefing = WrittenBriefing | BriefingInfo & { state: 'quiet' | 'caught_up' | 'off' | 'available' };
 export type BriefingWrite = {
-  version: 3; revision: string; request_id: string; question?: string; captcha_token?: string;
+  version: 4; revision: string; request_id: string; question?: string; captcha_token?: string;
 };
 export interface BriefingSettings {
   preferences: ForumPreferences;
@@ -131,11 +143,13 @@ type Changes = Pick<ForumPreferences, 'revision'> & (
 );
 type Submission = { request_id: string; draft: Publication };
 export interface ForumOperations {
-  getBriefing: [{ version: 3; rank: boolean }, Briefing];
+  getBriefing: [{ version: 4; rank: boolean }, Briefing];
+  tuneBriefing: [{ version: 4 } & ({ operation: BriefingTune; revision: string; story: number }
+    | { operation: 'undo'; of: BriefingTune; target: string }), { applied: string; target?: string; changed: boolean }];
   writeBriefing: [BriefingWrite, WrittenBriefing];
-  markBriefingViewed: [{ version: 3; revision: string }, { viewed: boolean }];
-  getBriefingSettings: [{ version: 3 }, BriefingSettings];
-  clearBriefingData: [{ version: 3; bucket: 'all' | 'saved' | 'tracked'; key?: string }, BriefingSettings];
+  markBriefingViewed: [{ version: 4; revision: string }, { viewed: boolean }];
+  getBriefingSettings: [{ version: 4 }, BriefingSettings];
+  clearBriefingData: [{ version: 4; bucket: 'all' | 'saved' | 'tracked'; key?: string }, BriefingSettings];
   saveForumPreferences: [Changes, { preferences: ForumPreferences }];
   getForumDestinations: [Record<string, never>, { forums: Destination[]; needsVerification?: boolean }];
   previewForumPost: [Submission, ForumReview];

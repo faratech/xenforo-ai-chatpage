@@ -22,9 +22,21 @@ toward AI usage. Nothing is posted automatically or added to chat history.
 
 Eligible members can choose **Briefing** below **New chat** to read a
 short AI-written update. The dedicated page at `/ai/briefing/` preserves
-unsent chat text. The headline and paragraphs explain what changed, why
-it matters and what to check next. Quiet days and unavailable sources
-have separate messages.
+unsent chat text. One briefing carries up to three separate stories. Each
+has its own heading and explains what changed and what to check next. A
+list at the top jumps to a story. Quiet days and unavailable sources have
+separate messages.
+
+Under a story, **key facts** list the update numbers, builds, versions,
+error codes and CVE ids found in its cited articles. They are copied from
+the articles, not written by AI. An update the release catalog confirms
+also shows its release date and links to the forum's build page and
+Microsoft's article. A line below says why the story was chosen. **Tune**
+offers more or less of its topic, muting the topic, or following its
+update. These choices use no AI and apply from the next briefing. The
+current text stays readable, follow-ups pause, and **Undo** or **Create
+new briefing** is offered. **Also this week** lists other recent articles
+from the same selection, including on days with nothing new to write.
 
 The cited news and tutorial articles are listed as **Sources**, beside
 the text on a wide screen and below it on a phone. Numbered markers after

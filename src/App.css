@@ -2170,7 +2170,8 @@
   }
 }
 @container wf-brief (max-width: 460px) {
-  #react-chat-container .wf-edition-date > span:nth-of-type(3) { display: none; }
+  #react-chat-container .wf-edition-date > .wf-edition-written { display: none; }
+  #react-chat-container .wf-edition-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
 
 /* Edition */
@@ -2192,7 +2193,8 @@
 #react-chat-container .wf-edition-date > span + span::before { content: '·'; margin-inline: 8px; }
 #react-chat-container .wf-edition-date > .wf-btn { margin-inline-start: auto; color: var(--wf-text); border-radius: 999px; }
 #react-chat-container .wf-edition-date > [role=status] { flex-basis: 100%; text-align: end; }
-#react-chat-container .wf-edition-article > p {
+#react-chat-container .wf-edition-article > p,
+#react-chat-container .wf-edition-story > p {
   margin: 1.05em 0 0;
   font: 400 1.09rem/1.7 var(--wf-font);
   color: var(--wf-text);
@@ -2227,7 +2229,83 @@
 }
 #react-chat-container .wf-edition-article sup a:hover { background: var(--wf-primary); color: var(--wf-on-primary); }
 
+/* Stories. One edition can carry up to three, each with its own heading. */
+#react-chat-container .wf-edition-jump { margin: -10px 0 30px; }
+#react-chat-container .wf-edition-jump ol { list-style: none; counter-reset: wf-story; display: grid; gap: 2px; margin: 0; padding: 0; }
+#react-chat-container .wf-edition-jump li { counter-increment: wf-story; }
+#react-chat-container .wf-edition-jump button {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--wf-text);
+  font: 600 15px/1.4 var(--wf-font);
+  text-align: start;
+  cursor: pointer;
+}
+#react-chat-container .wf-edition-jump button::before { content: counter(wf-story); min-width: 12px; color: var(--wf-muted); font-size: 12px; font-weight: 650; }
+#react-chat-container .wf-edition-jump button:hover { background: var(--wf-hover); }
+#react-chat-container .wf-edition-story { margin-top: 36px; padding-top: 28px; border-top: 1px solid var(--wf-border); }
+#react-chat-container .wf-edition-story:first-of-type { margin-top: 0; padding-top: 0; border-top: 0; }
+#react-chat-container .wf-edition-story h2 {
+  margin: 0;
+  color: var(--wf-text);
+  font: 680 clamp(21px, 2.2vw, 26px)/1.22 var(--wf-font);
+  letter-spacing: -.02em;
+  text-wrap: balance;
+  scroll-margin-top: 16px;
+}
+#react-chat-container .wf-edition-story h2 + p { margin-top: .7em; }
+#react-chat-container .wf-edition-story h2:focus-visible { outline: 2px solid var(--wf-primary); outline-offset: 4px; border-radius: 4px; }
+
+/* Key facts are copied identifiers, not prose. */
+#react-chat-container .wf-edition-facts {
+  display: grid;
+  gap: 8px;
+  margin: 20px 0 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--wf-alt);
+  font-size: 14px;
+  line-height: 1.5;
+}
+#react-chat-container .wf-edition-facts > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: baseline; gap: 4px 12px; }
+#react-chat-container .wf-edition-facts dt { color: var(--wf-muted); font-size: 12.5px; font-weight: 600; }
+#react-chat-container .wf-edition-facts dd { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; min-width: 0; }
+#react-chat-container .wf-edition-facts dd > span { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; }
+#react-chat-container .wf-edition-facts dd > span > span { color: var(--wf-muted); white-space: nowrap; }
+#react-chat-container .wf-edition-facts a { display: inline-flex; align-items: center; gap: 3px; color: var(--wf-primary); font-size: 13px; font-weight: 600; text-underline-offset: 3px; }
+
+/* Why this story, and the choices that shape the next briefing. */
+#react-chat-container .wf-edition-article p.wf-edition-why,
+#react-chat-container .wf-edition-tune { margin: 14px 0 0; color: var(--wf-muted); font-size: 13px; line-height: 1.4; letter-spacing: 0; }
+#react-chat-container .wf-edition-tune summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 32px; list-style: none; cursor: pointer; }
+#react-chat-container .wf-edition-tune summary::-webkit-details-marker { display: none; }
+#react-chat-container .wf-edition-tune summary > span:last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border: 1px solid var(--wf-border-strong);
+  border-radius: 999px;
+  color: var(--wf-text);
+  font-weight: 600;
+}
+#react-chat-container .wf-edition-tune summary:hover > span:last-child,
+#react-chat-container .wf-edition-tune[open] summary > span:last-child { background: var(--wf-hover); }
+#react-chat-container .wf-edition-tune > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+#react-chat-container .wf-edition-tune small { flex-basis: 100%; font-size: 12px; }
+
 /* Sources */
+#react-chat-container .wf-edition-more { min-width: 0; padding-top: 22px; border-top: 1px solid var(--wf-border); }
+#react-chat-container .wf-edition-intro .wf-edition-more { width: 100%; margin-top: 10px; }
+#react-chat-container .wf-edition-more .wf-edition-cards li { grid-template-columns: minmax(0, 1fr); }
+#react-chat-container .wf-edition-more .wf-edition-cards a { grid-column: 1; }
+#react-chat-container .wf-edition-more h2,
 #react-chat-container .wf-edition-rail h2 {
   margin: 0 0 10px;
   color: var(--wf-muted);
@@ -2296,6 +2374,9 @@
 #react-chat-container .wf-edition-skeleton i:nth-child(3n) { width: 58%; margin-bottom: 12px; }
 #react-chat-container .wf-brief-notice { margin: 0; padding: 10px 14px; border-radius: 10px; background: var(--wf-alt); font-size: 14.5px; }
 #react-chat-container .wf-brief-notice a { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+#react-chat-container .wf-brief-stale { display: grid; gap: 10px; padding-block: 14px; }
+#react-chat-container .wf-brief-stale p { margin: 0; }
+#react-chat-container .wf-brief-stale small { color: var(--wf-muted); font-size: 12.5px; }
 #react-chat-container .wf-brief-foot { margin: 0; }
 #react-chat-container .wf-brief-foot button,
 #react-chat-container .wf-topic button {
@@ -2320,6 +2401,7 @@
 #react-chat-container .wf-edition-answer > .wf-edition-wait { display: flex; align-items: center; gap: 10px; color: var(--wf-muted); font-size: 14.5px; }
 #react-chat-container .wf-edition-ask { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 22px; border-top: 1px solid var(--wf-border); }
 #react-chat-container .wf-edition-prompts { display: flex; flex-wrap: wrap; gap: 8px; }
+#react-chat-container .wf-edition-tune > div button,
 #react-chat-container .wf-edition-prompts button {
   padding: 7px 14px;
   border: 1px solid var(--wf-border-strong);
@@ -2329,6 +2411,8 @@
   font: 500 14px/1.4 var(--wf-font);
   cursor: pointer;
 }
+#react-chat-container .wf-edition-tune > div button { padding: 5px 12px; font-size: 13px; }
+#react-chat-container .wf-edition-tune > div button:hover,
 #react-chat-container .wf-edition-prompts button:hover:not(:disabled) { background: var(--wf-hover); }
 #react-chat-container .wf-edition-prompts button:disabled { opacity: .55; cursor: default; }
 #react-chat-container .wf-edition-ask .wf-composer-shell {

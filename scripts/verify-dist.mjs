@@ -181,7 +181,10 @@ const totalJsGzipBytes = [...jsGzipSizes.values()].reduce((total, size) => total
 // The split keeps them off guest editor requests. Enforce both paths.
 // The prose reader and its on-demand settings replace the story feed.
 // Keep a little room above the measured ~219 kB, without raising startup caps.
-const totalJsGzipBudget = 216 * 1024;
+// 2026-12-18: 218 KiB. Stories, key facts, tuning and the article list add
+// 1989 bytes to the lazy ForumBriefing chunk (220539 to 222528 for all routes).
+// Its own 14 KiB ceiling, the bootstrap and the ChatWindow caps are unchanged.
+const totalJsGzipBudget = 218 * 1024;
 if (process.env.CI || totalJsGzipBytes > totalJsGzipBudget) {
   console.log('JavaScript by chunk (gzip bytes)');
   for (const [file, bytes] of [...jsGzipSizes].sort((a, b) => b[1] - a[1])) {
