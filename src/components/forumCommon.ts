@@ -28,7 +28,7 @@ export function forumNotice(error: unknown): string {
   return 'Check your connection and try again.';
 }
 
-type Job = Pick<ForumAssist, 'mode' | 'ids' | 'notes' | 'question'>;
+type Job = Pick<ForumAssist, 'mode' | 'ids' | 'notes' | 'question' | 'evidence'>;
 export type BriefingCache = Map<string, ForumSuggestion | undefined>;
 
 /** Dispatch only for an explicit gesture. A Turnstile continuation keeps the original id. */
@@ -89,7 +89,9 @@ export function useForumAssistant(onGenerated: () => void) {
       // A repeated open checks current permissions first. Never resubmit an
       // interrupted or failed generation without another deliberate request.
       if (memo.cache.has(memo.key)) { setResult(memo.cache.get(memo.key)); return; }
-      memo.cache.clear();
+      // Keep the last few evidence sets in this member session. Returning
+      // from a temporary filter must not charge for the previous edition.
+      if (memo.cache.size >= 8) memo.cache.delete(memo.cache.keys().next().value!);
       memo.cache.set(memo.key, undefined);
     }
     void run({ ...job, request_id: forumId() });

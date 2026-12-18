@@ -176,7 +176,7 @@ export async function prepare(browser, {
         ...(myForum && lab.switched && { user_id: 'guest_changed', identity_id: '2'.repeat(64), member_forum: null }),
         ...(!holdCapabilities ? { capabilities } : {}),
       });
-      if (myForum && lab.memberAction && /Forum/.test(action)) return lab.memberAction(request, reply);
+      if (myForum && lab.memberAction && /Forum|Briefing/.test(action)) return lab.memberAction(request, reply);
       if (action === 'getChatCapabilities' && holdCapabilities) {
         const fail = await new Promise(resolve => { lab.releaseCapabilities = resolve; });
         if (fail) return reply({ code: 'unavailable' }, 503);

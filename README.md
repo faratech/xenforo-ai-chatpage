@@ -49,9 +49,32 @@ initial summary uses up to three discussions and six useful posts. Direct
 interactions take priority. Social sections and short reactions are omitted
 from the automatic digest. Direct reply searches are still available.
 
-News, security alerts and tutorials are optional. **Include matching articles**
-adds relevant links for this visit. Save the option in **Interests** to make
-it the default. Adding links does not request a second AI summary.
+On hosts with the new reader, **Windows News** and **Tutorials** start on.
+**Security alerts** start off. Each has its own switch in **Interests**.
+If you had a combined setting, the reader keeps your choice for all three.
+Choose **Turn on news and tutorials** to add those two sources, or **Keep off**
+to dismiss the offer. Changing sources does not spend another AI request.
+
+- The reader pairs a discussion with a relevant article or guide. Open the
+  byline or a supporting link to see the exact passage, date and original
+  post. Older tutorials appear as references. **Compare evidence** keeps
+  member reports, AI replies and published articles distinct.
+- **Compare builds** checks a Windows version, build or KB you enter against
+  the release catalog. A match cannot tell whether your device has the
+  update installed. **Ask about this** narrows the question to one story.
+  **Continue in chat** previews the public context before opening an unsent
+  draft. Nothing is sent to chat until you choose to send it.
+- The bookmark saves a link. **More story actions** includes following a
+  discussion or issue, feedback, dismissal and fewer stories on a topic.
+  **Saved** and **Following** show current public sources. The reader
+  checks for changes on your next visit and collapses repeated stories.
+  It keeps its own viewing history for up to 60 days. Saved links and
+  follows expire after a year. Choose **Clear briefing data** in either
+  view to remove them and your visit history. Topic settings stay in place.
+- **Listen** plays a short recap using your speech allowance. **Research in
+  depth** compares only the selected public passages and costs one AI
+  request when started. Both offer a stop control. Neither runs in the
+  background on a schedule.
 
 - Choosing **Briefing** in the sidebar starts the first AI briefing immediately when
   there are eligible public posts. The screen shows recent highlights while
@@ -72,7 +95,7 @@ it the default. Adding links does not request a second AI summary.
   typed follow-ups get a direct answer. When a headline is missing, the page
   can lead with the original question.
 - **My interests** uses watches, members you follow and your chosen topics.
-  Choose **Interests** to mute topics or include news. If you have the full
+  Choose **Interests** to mute topics or select sources. If you have the full
   unfiltered selection, **Remember this catch-up** moves a separate marker.
 - **Write a support post** starts with the draft editor. Choose a public discussion
   forum and prefix, or start a reply from a visible post. Review the exact
@@ -246,12 +269,16 @@ Successful responses are JSON objects whose exact shapes are typed in
 | `getUsage` | Returns `UsageData` (login state, tier, used/limit/remaining, reset). |
 | `draftForumPost` | Separate JSON request with `notes`, `request_id`, current identity and CSRF fields, and optional `captcha_token`. Returns `{success: true, post: {title, body}}`. On `captcha_required` only, continue the pending request after verification with the same ID. |
 | `getForumActivity` | Bounded member-only page with visible sources, read markers, optional cursor, partial-results indication and preference revision. |
-| `saveForumPreferences` | Revision-checked interests, muted topics and news opt-in, or an explicit catch-up timestamp. |
+| `saveForumPreferences` | Revision-checked interests, muted topics and independent source choices, or an explicit catch-up timestamp. |
+| `verifyBriefing` | Recheck access, revisions and selected passages before reading aloud or opening a new chat draft. |
+| `getBriefingLibrary` | Retrieve current public sources for saved stories or followed issues. |
+| `updateBriefing` | Mark a viewed story, save, follow, dismiss, reduce a topic, remove a choice or clear the reader’s data. |
+| `checkBriefingBuild` | Check a user-supplied version, build or KB against an update in a visible source. |
 | `getForumDestinations` | Available public discussion forums with usable prefixes. |
 | `previewForumPost` | Server-prepared review and short-lived confirmation for a specific publication request. |
 | `publishForumPost` | One explicit confirmed submission of the reviewed draft, with a separate posting challenge where required. |
 | `getForumPostStatus` | Check a submission ID after uncertain delivery. Never retry a publication automatically. |
-| `assistForumPosts` | A metered answer to a question about selected posts, or a reply using only one thread. Every finding must cite one or more selected sources. |
+| `assistForumPosts` | A metered answer or deeper comparison of selected passages, or a reply using only one thread. Every finding must cite one or more selected sources. |
 | `getChatCapabilities` | Returns capability flags, modes, and attachment limits; older backends leave new features disabled (`normalizeCapabilities`). |
 | `verifyCaptcha` | Body `{ action, token, expected_identity_id }`; returns `{ success }`. |
 | `clientTelemetry` | Fire-and-forget client events (also sent by `src/bootstrap.ts` on load failure). |

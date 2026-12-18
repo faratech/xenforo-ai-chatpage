@@ -1943,10 +1943,14 @@ const ChatSession = ({
     setIsListening(false);
   }, []);
 
-  const createAndSelectConversation = useCallback((recoveredDraft?: string) => {
+  const createAndSelectConversation = useCallback((recoveredDraft?: string, briefingDraft?: string) => {
     cloudInitialSelectionResolvedRef.current = true;
     const id = generateConversationId();
     const conversation = createNewConversation(id, welcomeMessage);
+    if (briefingDraft) {
+      conversation.draft = briefingDraft;
+      conversation.draftUpdatedAt = Date.now();
+    }
     if (recoveredDraft) {
       conversation.draft = recoveredDraft;
       conversation.draftUpdatedAt = Date.now();
@@ -1964,7 +1968,7 @@ const ChatSession = ({
     });
     currentConversationIdRef.current = id;
     setCurrentConversationId(id);
-    inputRef.current = recoveredDraft ?? '';
+    inputRef.current = recoveredDraft ?? briefingDraft ?? '';
     setInput(inputRef.current);
     setErrorMessage(recoveredDraft === undefined ? ''
       : 'Another tab removed this chat from device history. A new chat is open. Check your draft and reattach any files before sending.');
@@ -4706,6 +4710,14 @@ const ChatSession = ({
       {onBriefingPage && memberForum && (
         <React.Suspense fallback={<div className="wf-app-center"><Spinner size={28} aria-label="Loading briefing" /></div>}>
           <ForumBriefing features={memberForum} initial={briefing} userName={userName} cache={briefingCache}
+            onChat={draft => {
+              stopListening();
+              abortActiveTurn(true);
+              cancelPendingCaptcha();
+              flushPendingDraftsToState();
+              setBriefing(undefined);
+              createAndSelectConversation(undefined, draft);
+            }}
             onOpenNavigation={openDrawer} onGenerated={refreshDraftUsage} onClose={() => handleSelectConversation(currentConversationId)} />
         </React.Suspense>
       )}

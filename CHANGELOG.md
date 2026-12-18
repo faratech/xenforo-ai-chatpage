@@ -12,6 +12,16 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## 2026-12-18 — Connected stories in Briefing
+
+- Connect discussions to relevant news and dated tutorial passages. Keep
+  previous choices and give news, tutorials and alerts separate switches.
+- Surface changes since a story was viewed. Compare sources, check update
+  applicability or ask about one story without losing a draft.
+- Save stories, follow issues and tune recommendations. Preview context
+  before carrying it to chat. Start in-depth research or listen on demand.
+- Load the reader and its advanced tools separately from ordinary chat.
+
 ## 2026-12-18 — Forum briefing
 
 - Estimate technical interests from public activity and recent reads. Show why

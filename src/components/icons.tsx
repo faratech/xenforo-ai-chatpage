@@ -6,6 +6,8 @@ const ring = (x: number, y: number, r: number) => `M${x - r} ${y}a${r} ${r} 0 1 
 /** One outline icon set: 24px grid, 1.75px round strokes, always currentColor. */
 const PATHS = {
   briefing: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1M8 8h8M8 12h8M8 16h4',
+  bookmark: 'M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4-6 4z',
+  compare: 'M12 4v16M4 7h5M4 11h5M4 15h3M15 7h5M15 11h3M15 15h5',
   archive: 'M4 5h16v4H4zM6 9v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9M10 13h4',
   arrowUp: 'M12 19V5M6 11l6-6 6 6',
   ban: ring(12, 12, 8.5) + 'M6 6l12 12',

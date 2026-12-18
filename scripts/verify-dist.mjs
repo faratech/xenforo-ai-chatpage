@@ -179,7 +179,9 @@ const totalJsGzipBytes = [...jsGzipSizes.values()].reduce((total, size) => total
 // forum UI. Keep the 4 KiB bootstrap and 50 KiB ChatWindow caps unchanged.
 // 2026-12-18: interests and local selection explanations add ~2.7 kB.
 // The split keeps them off guest editor requests. Enforce both paths.
-const totalJsGzipBudget = 215 * 1024;
+// Source connections, the library and the optional comparison/research panel
+// bring all routes to ~228 kB. Keep the rest of the application under 208 KiB.
+const totalJsGzipBudget = 224 * 1024;
 if (process.env.CI || totalJsGzipBytes > totalJsGzipBudget) {
   console.log('JavaScript by chunk (gzip bytes)');
   for (const [file, bytes] of [...jsGzipSizes].sort((a, b) => b[1] - a[1])) {
@@ -206,8 +208,13 @@ if (briefingChunks.length !== 1 || html.includes(briefingChunks[0])) {
   throw new Error('Keep Briefing in its own lazy chunk outside both startup preload lists.');
 }
 const briefingBytes = jsGzipSizes.get(briefingChunks[0]);
-if (briefingBytes > 8.5 * 1024 || totalJsGzipBytes - briefingBytes > 208 * 1024) {
-  throw new Error('The 8.5 KiB Briefing or 208 KiB non-Briefing JavaScript budget was exceeded.');
+const toolChunks = chunkFiles.filter(file => file.startsWith('StoryTools-'));
+if (toolChunks.length !== 1 || html.includes(toolChunks[0])) {
+  throw new Error('Story tools must stay in a separate on-demand chunk.');
+}
+const toolBytes = jsGzipSizes.get(toolChunks[0]);
+if (briefingBytes > 14 * 1024 || toolBytes > 4 * 1024 || totalJsGzipBytes - briefingBytes - toolBytes > 208 * 1024) {
+  throw new Error('The 14 KiB reader, 4 KiB story tools or 208 KiB non-Briefing JavaScript budget was exceeded.');
 }
 if (mainGzipBytes > 4 * 1024) {
   throw new Error(`Stable bootstrap main.js is too large: ${mainGzipBytes} bytes gzip > 4096.`);
