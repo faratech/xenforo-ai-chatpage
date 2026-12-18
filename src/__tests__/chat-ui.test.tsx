@@ -2381,7 +2381,13 @@ describe('authenticated history, feedback, and sharing', () => {
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
 
     expect(await screen.findByText('Cloud answer 11')).toBeInTheDocument();
+    // The newest chat is published before background reads finish.
+    // Wait for the final merge before counting the complete request set.
+    await screen.findByLabelText('History status: Synced');
     expect(apiMocks.getSavedConversation).toHaveBeenCalledTimes(12);
+    expect(new Set(apiMocks.getSavedConversation.mock.calls.map(([id]) => id)))
+      .toEqual(new Set(remotes.map(remote => remote.id)));
+    expect(activeReads).toBe(0);
     expect(maximumActiveReads).toBeGreaterThan(1);
     expect(maximumActiveReads).toBeLessThanOrEqual(5);
   });
