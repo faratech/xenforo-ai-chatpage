@@ -114,7 +114,7 @@ export const findingLabels = {
   follow_up: 'Your next reply', change: 'What changed', agreement: 'Where reports agree',
   conflict: 'Where reports differ', open: 'Still unclear', accepted: 'Accepted answer',
 };
-export type ForumFinding = { kind: keyof typeof findingLabels; ids: number[]; text: string };
+export type ForumFinding = { kind: keyof typeof findingLabels; ids: number[]; text: string; headline?: string };
 export type ForumSuggestion = { body: string } | { findings: ForumFinding[] };
 type Changes = Pick<ForumPreferences, 'revision'> & (
   Pick<ForumPreferences, 'topics' | 'muted' | 'news'> | { catchUp: true; caughtUp: number }

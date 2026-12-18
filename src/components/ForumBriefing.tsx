@@ -51,7 +51,6 @@ function TopicEditor({ value, busy, onSave, onCancel }: {
   const terms = (text: string) => text.split(',').map(t => t.trim()).filter(Boolean);
   return (
     <div className="wf-forum-settings">
-      <h3>Your interests</h3>
       <p>Separate up to 12 topics with commas. We also use your forum watches.</p>
       <NativeTextField label="Topics to follow" placeholder="Windows 11, Wi-Fi, KB5034441" value={topics}
         maxLength={600} disabled={busy} onChange={e => setTopics(e.target.value)} />
@@ -72,7 +71,8 @@ function TopicEditor({ value, busy, onSave, onCancel }: {
 
 const fmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const prompts = {
-  catchup: 'What changed, where do reports differ, and what needs my answer?',
+  catchup: 'Catch me up. What matters most to me, and is anyone asking me something?',
+  community: 'Give me a community roundup. Which discussions are worth my time this week, and why?',
   replies: 'What are people asking me, and what should I include in a reply?',
   waiting: 'Which details are missing from my unanswered questions?',
 };
@@ -204,7 +204,7 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
     // Direct URLs and browser history can restore a prior answer, but a
     // reload, link preview or cross-site navigation must never trigger billing.
     if (initial.manual && !cache?.has(key)) return;
-    const prompt = page.community ? 'What stands out in recent public discussions?' : prompts.catchup;
+    const prompt = page.community ? prompts.community : prompts.catchup;
     start({ mode: 'summary', ids: sources.map(s => s.id), question: prompt }, cache && { cache, key });
   }, [cache, features.assist, initial.manual, page, period, query, sources, start, view]);
   const showStart = () => {
@@ -214,12 +214,12 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
   };
   const ask = (items: ForumItem[]) => {
     showStart();
-    const prompt = question.trim() || prompts[view];
+    const prompt = question.trim() || prompts[page?.community ? 'community' : view];
     if (redactPost(prompt) !== prompt) {
       setNotice('Remove private details from your question first.');
       return;
     }
-    setAsked(prompt);
+    setAsked(question.trim());
     setQuestion('');
     setPickThread(false);
     setNotice('');
@@ -240,6 +240,14 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
     setUnread(false);
     setView(mode);
   };
+
+  const byline = (item: ForumItem) => (
+    <div className="wf-brief-byline">
+      <span className="wf-forum-avatar" aria-hidden="true">{Array.from(item.author)[0]?.toUpperCase()}</span>
+      <span>{item.author} {item.kind === 'community' ? 'in ' + item.forum : why(item)}</span>
+      <time dateTime={new Date(item.time * 1000).toISOString()}>{fmt.format(item.time * 1000)}</time>
+    </div>
+  );
 
   const row = (item: ForumItem) => (
     <div className="wf-forum-row" key={item.id} data-kind={item.kind}>
@@ -263,6 +271,9 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
     </div>
   );
 
+  const now = new Date();
+  const hour = now.getHours();
+  const greeting = hour < 5 ? 'Hi' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const working = summary.busy || !!summary.challenge;
   const topic = query ? ' about “' + query + '”' : '';
   const canAsk = features.assist && sources.length > 0;
@@ -281,11 +292,11 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
       <div className="wf-brief-scroll" ref={scroll}>
         <div className="wf-brief-column">
           <div className="wf-brief-date">
-            <span>{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</span>
-            <span><Icon name="lock" size={14} /> Private to {userName}</span>
+            <span><Icon name={hour >= 18 || hour < 5 ? 'moon' : 'sun'} size={18} />{now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</span>
+            <span><Icon name="lock" size={14} /> Private briefing</span>
           </div>
           <div className="wf-brief-title">
-            <h1 tabIndex={-1} ref={heading}>Your briefing</h1>
+            <h1 tabIndex={-1} ref={heading}>{settings ? 'Your interests' : <>{greeting}, <bdi>{userName}</bdi></>}</h1>
             {!settings && (
               <div className="wf-forum-options">
                 <select aria-label="Briefing focus" value={view} disabled={working || saving} onChange={e => changeView(e.target.value as ForumView)}>
@@ -303,7 +314,7 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
           {settings && page ? <TopicEditor value={page.preferences} busy={saving} onSave={prefs => void save(prefs)}
             onCancel={() => setSettings(false)} /> : <>
             {notice && <p className="wf-forum-status" role="status">{notice}</p>}
-            {page?.community && !!groups.length && <p className="wf-forum-secondary">No personal updates this week. Here’s what the community is discussing.</p>}
+            {page?.community && !!groups.length && <p className="wf-forum-secondary">No personal updates this week. Here’s what’s happening around WindowsForum.</p>}
             {page && canAsk && <>
               {summary.challenge && <ForumPostVerification onToken={summary.verify} />}
               {summary.error && <p role="status">{summary.error}</p>}
@@ -320,26 +331,47 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
                     const refs = finding.ids.map(id => all.find(p => p.id === id)).filter((p): p is ForumItem => !!p);
                     if (refs.length !== finding.ids.length) return null;
                     const target = refs[0];
-                    return <div key={i} className="wf-finding" data-kind={finding.kind}>
-                      <h2>{findingLabels[finding.kind]}</h2>
-                      <p>{finding.text}</p>
+                    const originalQuestion = !finding.headline && finding.kind === 'follow_up'
+                      && target.excerpt.match(/^[^?!.\n]{6,89}\?/u)?.[0];
+                    // Keep each person's own words next to their source when comparing
+                    // experiences. A custom question still gets a direct answer.
+                    const compare = !asked && (finding.kind === 'agreement' || finding.kind === 'conflict');
+                    const context = !asked && originalQuestion && refs.length > 1;
+                    const voices = compare ? refs.slice(0, 2) : context ? refs.slice(1, 3) : [];
+                    const cite = (source: ForumItem) => (
+                      <a key={source.id} href={forumLink(source.url)} onClick={openCitation}
+                        title={source.title} target="_blank" rel="noopener noreferrer">
+                        <span aria-hidden="true">{citations.indexOf(source.id) + 1}</span>
+                        {context && source === target ? source.title : <>{source.author} <span className="wf-sr-only">· {source.title}</span></>}
+                        <Icon name="external" size={12} />
+                      </a>
+                    );
+                    return <article key={i} className="wf-finding" data-kind={finding.kind}>
+                      {byline(target)}
+                      <h2>{finding.headline || originalQuestion || findingLabels[finding.kind]}</h2>
+                      {context && <div className="wf-forum-links">{cite(target)}</div>}
+                      {voices.length ? voices.map(source => (
+                        <div key={source.id} className="wf-brief-voice">
+                          {cite(source)}<q>{source.excerpt}</q>
+                        </div>
+                      )) : <p>{finding.text}</p>}
                       <div className="wf-forum-links">
-                        {refs.map(source => <a key={source.id} href={forumLink(source.url)} onClick={openCitation}
-                          title={source.title} target="_blank" rel="noopener noreferrer"><span aria-hidden="true">{citations.indexOf(source.id) + 1}</span>{source.author} <span className="wf-sr-only">· {source.title}</span><Icon name="external" size={12} /></a>)}
+                        {refs.slice(context ? 3 : voices.length).map(cite)}
+                        {finding.kind === 'follow_up' && target.canReply && features.replies &&
+                          <button type="button" className="wf-btn wf-btn-contained"
+                            onClick={() => startReply(target, true)}><Icon name="compose" size={16} />Draft a reply to {target.author} with AI</button>}
                       </div>
-                      {finding.kind === 'follow_up' && target.canReply && features.replies &&
-                        <button type="button" className="wf-btn wf-btn-outlined"
-                          onClick={() => startReply(target, true)}>Draft a reply to {target.author} with AI</button>}
-                    </div>;
+                    </article>;
                   })}
                 </section>
               ) : view === 'catchup' || working ? (
                 <div className="wf-brief-digest" role="status">
                   {summary.busy && <strong>Preparing your briefing…</strong>}
-                  {byThread.slice(0, 3).map(s => <div key={s.id}>
-                    <a href={forumLink(s.url)} target="_blank" rel="noopener noreferrer">{s.title}</a>
-                    <p>{s.author} {why(s)}</p>
-                  </div>)}
+                  {byThread.slice(0, 3).map((s, i) => <article className="wf-finding" key={s.id}>
+                    {byline(s)}
+                    <h2><a href={forumLink(s.url)} onClick={openPost} target="_blank" rel="noopener noreferrer">{s.title}</a></h2>
+                    {i === 0 && <p>{s.excerpt}</p>}
+                  </article>)}
                 </div>
               ) : null}
             </>}

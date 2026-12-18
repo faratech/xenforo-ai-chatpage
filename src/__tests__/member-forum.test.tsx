@@ -135,6 +135,41 @@ describe('private activity and interests', () => {
     view.unmount();
     expect(document.title).toBe(originalTitle);
   });
+  it('leads with a personal, source-linked question when a generated heading is missing', async () => {
+    const follow = { ...item, excerpt: 'Which cable are you using? Does a direct connection work?' };
+    const reply = { ...item, id: 57, kind: 'own', author: 'Robin', excerpt: 'My short cable worked.', url: '/posts/57/' };
+    transport(({ action }) => action === 'getForumActivity' ? ok({ ...page, items: [follow, reply] })
+      : ok({ findings: [{ kind: 'follow_up', ids: [42, 57], text: 'Discuss the cable.' }] }));
+    render(openBriefing(new Map()));
+    await screen.findByRole('heading', { name: 'Which cable are you using?' });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/, Jamie$/);
+    expect(screen.getByText('Example member quoted you')).toBeVisible();
+    expect(screen.getByText(reply.excerpt, { selector: 'q' })).toBeVisible();
+    expect([...document.querySelectorAll('.wf-forum-brief a')].map(a => a.getAttribute('href')))
+      .toEqual(['https://windowsforum.com/posts/42/', 'https://windowsforum.com/posts/57/']);
+    expect(screen.getByRole('article')).toHaveTextContent('Example member quoted you');
+    expect(JSON.stringify(calls)).not.toMatch(/Jamie|Robin|Which cable/);
+  });
+  it('keeps community perspectives distinct and answers a typed follow-up directly', async () => {
+    const posts = [
+      { ...item, kind: 'community', excerpt: 'I moved the receiver to an extension cable.' },
+      { ...item, kind: 'community', id: 55, author: 'Pat', excerpt: 'I moved mine closer.', url: '/posts/55/' },
+    ];
+    let count = 0;
+    transport(({ action }) => action === 'getForumActivity' ? ok({ ...page, community: true, items: posts })
+      : ok({ findings: [{ kind: 'agreement', headline: 'Moving the receiver helped', ids: [42, 55],
+        text: ++count === 1 ? 'Both used extension cables.' : 'Only one mentioned an extension cable.' }] }));
+    render(openBriefing(new Map()));
+    await screen.findByRole('heading', { name: 'Moving the receiver helped' });
+    expect(screen.getByText(/No personal updates/)).toBeVisible();
+    expect(screen.queryByText('Both used extension cables.')).toBeNull();
+    for (const post of posts) expect(screen.getByText(post.excerpt, { selector: 'q' })).toBeVisible();
+    expect(calls[1].question).toMatch(/community roundup/);
+    fireEvent.change(screen.getByLabelText('Ask about these discussions'), { target: { value: 'Did both use an extension cable?' } });
+    fireEvent.click(button('Ask AI'));
+    expect(await screen.findByText('Only one mentioned an extension cable.')).toBeVisible();
+    expect(calls.filter(c => c.action === 'assistForumPosts')).toHaveLength(2);
+  });
   it('gives the same post a stable citation number across findings', async () => {
     transport(({ action }) => action === 'getForumActivity'
       ? ok({ ...page, items: [item, { ...item, id: 43, url: '/posts/43/', author: 'Second' }] })
@@ -243,18 +278,18 @@ describe('private activity and interests', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Create briefing' }));
     await screen.findByText(/AI writing is unavailable/);
     expect(screen.queryByText('Unsupported claim')).toBeNull();
-    expect(screen.getByText(item.excerpt)).toBeInTheDocument();
+    expect(screen.getByText(item.excerpt, { selector: '.wf-forum-row p' })).toBeInTheDocument();
   });
   it('saves topic preferences only on request and never invokes the model when filtering', async () => {
     transport(({ action }) => action === 'getForumActivity' ? ok(page) : ok({ preferences: { ...prefs, revision: 2 } }));
     render(panel);
-    await screen.findByText(item.excerpt);
+    await screen.findByText(item.excerpt, { selector: '.wf-forum-row p' });
     fireEvent.click(button('Interests'));
     fireEvent.change(screen.getByLabelText('Topics to follow'), { target: { value: 'USB, Windows 11' } });
     fireEvent.change(screen.getByLabelText('Muted topics'), { target: { value: 'tablets' } });
     expect(calls).toHaveLength(1);
     fireEvent.click(button('Save interests'));
-    await screen.findByText(item.excerpt);
+    await screen.findByText(item.excerpt, { selector: '.wf-forum-row p' });
     expect(calls[1]).toMatchObject({ action: 'saveForumPreferences', topics: ['USB', 'Windows 11'], muted: ['tablets'], news: false, revision: 1 });
     expect(calls.map(c => c.action)).toEqual(['getForumActivity', 'saveForumPreferences', 'getForumActivity']);
   });

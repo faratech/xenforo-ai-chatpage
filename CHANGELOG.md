@@ -14,6 +14,8 @@ the markup.
 
 ## 2026-12-18 — Forum briefing
 
+- Lead with a personal update, a short headline and a direct link to the
+  discussion. Keep contrasting experiences in each member’s own words.
 - Open **Briefing** below **New chat** in the sidebar. Read highlights right
   away while the AI compares recent posts. Bookmarks and browser history
   work without automatically spending more AI usage.

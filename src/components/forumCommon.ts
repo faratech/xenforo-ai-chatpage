@@ -62,6 +62,7 @@ export function useForumAssistant(onGenerated: () => void) {
       if (job.mode === 'reply' ? !('body' in value && typeof value.body === 'string' && value.body.trim())
         : !('findings' in value && Array.isArray(value.findings) && value.findings.length && value.findings.length <= 4
           && value.findings.every(f => Object.prototype.hasOwnProperty.call(findingLabels, f.kind)
+            && (f.headline === undefined || (typeof f.headline === 'string' && f.headline.length <= 180))
             && Array.isArray(f.ids) && f.ids.length && f.ids.every((id: number) => job.ids.includes(id))
             && typeof f.text === 'string' && f.text.trim()))) {
         throw new APIError('Incomplete suggestion', { code: 'draft_incomplete' });

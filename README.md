@@ -45,6 +45,11 @@ conversation sharing, exports and persistent browser storage.
 - **Sources** groups posts and distinguishes quotes, mentions and other
   activity. Change the focus to **Replies to me** or **Unanswered** or select
   one discussion. Checking sources works without AI and leaves alerts unread.
+- The lead shows how the discussion relates to you. The browser adds the
+  greeting, author names and timestamps. Each headline belongs to its cited
+  posts. Comparisons can show excerpts side by side with their authors, and
+  typed follow-ups get a direct answer. When a headline is missing, the page
+  can lead with the original question.
 - **My interests** uses watches, members you follow and your chosen topics.
   Choose **Interests** to mute topics or include news. If you have the full
   unfiltered selection, **Remember this catch-up** moves a separate marker.

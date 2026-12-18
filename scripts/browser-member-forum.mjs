@@ -21,7 +21,7 @@ function memberActions() {
         return data.mode === 'reply' ? ok({ body: 'My reply draft' }) : ok({ findings: [
           { kind: 'change', ids: [23], text: 'Someone quoted your post about the monitor disconnecting after the computer wakes from sleep. They want to know which dock connects the external screen to your computer.' },
           { kind: 'open', ids: [23], text: 'The report does not say whether a direct connection works or which cable you tried. Check the display with the dock disconnected before ruling it out.' },
-          { kind: 'follow_up', ids: [23], text: 'Dock model requested.' },
+          { kind: 'follow_up', headline: 'Which dock is connected?', ids: [23], text: 'Dock model requested.' },
         ] });
       case 'previewForumPost':
         return ok({ request_id: data.request_id, confirmation: 'a'.repeat(64), validFor: 120, siteKey: 'test-site',
@@ -96,7 +96,9 @@ export async function checkMemberForum(browser, origin, fixturePage) {
       assert.match(await page.title(), /Briefing/);
       assert.equal(new URL(page.url()).pathname, '/ai/briefing/');
       assert(!await input.isVisible());
-      assert(await section.getByRole('heading', { name: 'Your briefing' }).isVisible());
+      assert(await section.getByRole('heading', { name: /^(Hi|Good morning|Good afternoon|Good evening), Fixture$/ }).isVisible());
+      assert(await section.getByRole('heading', { name: 'Which dock is connected?' }).isVisible());
+      assert(await section.locator('article').first().getByText('ExampleAuthor quoted you').isVisible());
       assert(await section.locator('.wf-brief-scroll').evaluate(e => e.scrollWidth <= e.clientWidth && e.clientHeight > 120));
       assert(!await section.locator('.wf-brief-evidence').evaluate(el => el.open), 'Lead with the briefing');
       await section.locator('.wf-brief-evidence').evaluate(el => el.scrollIntoView({ block: 'start' }));
