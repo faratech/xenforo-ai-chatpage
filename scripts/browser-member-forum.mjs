@@ -11,11 +11,16 @@ function memberActions() {
     switch (data.action) {
       case 'getForumActivity':
         return ok({
-          preferences: { revision: 1, topics: [], muted: [], news: false, caughtUp: 0 },
+          preferences: { revision: 1, topics: [], muted: [], news: false, automatic: true, caughtUp: 0 },
+          inferred: [{ topic: 'Displays and graphics', basis: 'read' }],
+          articles: data.articles,
           partial: false, cursor: null, snapshot: 1730120000,
           items: [{ id: 23, thread: 13, title: 'Monitor disconnects', forum: 'Hardware', author: 'ExampleAuthor',
             kind: 'quote', public: true, unread: true, excerpt: 'Which dock is in use?', url: '/posts/23/', revision: 'fresh',
-            time: 1730110000, canReply: true, canQuote: true }],
+            time: 1730110000, canReply: true, canQuote: true },
+            ...(data.articles ? [{ id: 65, thread: 42, title: 'Monitor firmware update', forum: 'News', author: 'Fixture editor',
+              article: true, match: { topic: 'Displays and graphics', basis: 'read' }, kind: 'topic', topic: 'Displays and graphics',
+              public: true, unread: true, excerpt: 'A new display firmware arrived.', url: '/posts/65/', revision: 'news', time: 1730112100 }] : [])],
         });
       case 'assistForumPosts':
         return data.mode === 'reply' ? ok({ body: 'My reply draft' }) : ok({ findings: [
@@ -118,6 +123,23 @@ export async function checkMemberForum(browser, origin, fixturePage) {
     assert.equal(await input.inputValue(), 'Unsent chat text');
     await openPage();
     assert.equal(await summaryCount(), 2, 'No repeat charge for the same evidence');
+    const question = section.getByLabel('Ask about these discussions');
+    await question.fill('What are you showing me exactly?');
+    await question.press('Enter');
+    await section.getByRole('heading', { name: 'How these posts were picked' }).waitFor();
+    assert.equal(await summaryCount(), 2, 'Explain the selected posts without another generation');
+    await button('Why these posts?').click();
+    await button('Include matching articles').click();
+    await section.getByRole('heading', { name: 'Monitor firmware update' }).waitFor();
+    assert.equal(await summaryCount(), 2, 'Preview articles without spending AI usage');
+    await button('Hide articles').click();
+    await button('Include matching articles').waitFor();
+    await button('Interests').click();
+    await button('Mute Displays and graphics').click();
+    assert.equal(await section.getByLabel('Muted topics').inputValue(), 'Displays and graphics');
+    await button('Cancel').click();
+    assert(!await page.evaluate(() => globalThis.chatLab.forumCalls.some(r => r.action === 'saveForumPreferences')));
+    assert(!await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }).includes('Displays and graphics')));
     await page.evaluate(() => {
       globalThis.chatLab.switched = true;
       globalThis.dispatchEvent(new Event('wf-chat-identity-changed'));
@@ -146,6 +168,7 @@ export async function checkMemberForum(browser, origin, fixturePage) {
       assert.equal(await page.getByRole('dialog').count(), 0);
       assert.equal(page.url(), path);
       assert.deepEqual(await page.evaluate(() => globalThis.chatLab.forumCalls.map(r => r.action)), ['getForumActivity']);
+      assert.equal(await page.evaluate(() => globalThis.chatLab.forumCalls[0].rank), false);
     }
     await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.locator(composer).waitFor();

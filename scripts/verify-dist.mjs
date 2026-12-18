@@ -177,7 +177,9 @@ const totalJsGzipBytes = [...jsGzipSizes.values()].reduce((total, size) => total
 // 2026-12-18: the dedicated briefing page brings the all-routes build to
 // ~216 kB. Reserve 2 KiB more for it, with a separate ceiling on the lazy
 // forum UI. Keep the 4 KiB bootstrap and 50 KiB ChatWindow caps unchanged.
-const totalJsGzipBudget = 212 * 1024;
+// 2026-12-18: interests and local selection explanations add ~2.7 kB.
+// The split keeps them off guest editor requests. Enforce both paths.
+const totalJsGzipBudget = 215 * 1024;
 if (process.env.CI || totalJsGzipBytes > totalJsGzipBudget) {
   console.log('JavaScript by chunk (gzip bytes)');
   for (const [file, bytes] of [...jsGzipSizes].sort((a, b) => b[1] - a[1])) {
@@ -194,10 +196,18 @@ if (totalJsGzipBytes > totalJsGzipBudget) {
 const mainGzipBytes = jsGzipSizes.get('main.js') ?? Number.POSITIVE_INFINITY;
 const forumChunks = chunkFiles.filter(file => file.startsWith('ForumPostDialog-'));
 if (forumChunks.length !== 1 || html.includes(forumChunks[0])) {
-  throw new Error('Keep the forum editor and briefing in one lazy chunk outside both startup preload lists.');
+  throw new Error('Keep the forum editor in one lazy chunk outside both startup preload lists.');
 }
-if (jsGzipSizes.get(forumChunks[0]) > 14 * 1024) {
-  throw new Error('The optional forum UI exceeds 14 KiB gzip.');
+if (jsGzipSizes.get(forumChunks[0]) > 9 * 1024) {
+  throw new Error('The optional forum UI exceeds 9 KiB gzip.');
+}
+const briefingChunks = chunkFiles.filter(file => file.startsWith('ForumBriefing-'));
+if (briefingChunks.length !== 1 || html.includes(briefingChunks[0])) {
+  throw new Error('Keep Briefing in its own lazy chunk outside both startup preload lists.');
+}
+const briefingBytes = jsGzipSizes.get(briefingChunks[0]);
+if (briefingBytes > 8.5 * 1024 || totalJsGzipBytes - briefingBytes > 208 * 1024) {
+  throw new Error('The 8.5 KiB Briefing or 208 KiB non-Briefing JavaScript budget was exceeded.');
 }
 if (mainGzipBytes > 4 * 1024) {
   throw new Error(`Stable bootstrap main.js is too large: ${mainGzipBytes} bytes gzip > 4096.`);

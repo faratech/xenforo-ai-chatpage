@@ -2333,6 +2333,45 @@
 #react-chat-container .wf-brief-digest a:hover { text-decoration: underline; }
 #react-chat-container .wf-brief-digest .wf-finding p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 #react-chat-container .wf-brief-page .wf-forum-settings { gap: 16px; font-size: .9375rem; }
+#react-chat-container .wf-brief-reasons,
+#react-chat-container .wf-interest-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: space-between;
+}
+#react-chat-container .wf-brief-reasons { margin: -13px -8px -8px; }
+#react-chat-container .wf-brief-reasons .wf-btn { font-weight: 550; }
+#react-chat-container .wf-brief-reasons .wf-btn:first-child { color: var(--wf-muted); }
+#react-chat-container .wf-brief-reasons [aria-expanded=true] svg { transform: rotate(180deg); }
+#react-chat-container .wf-brief-context {
+  background: var(--wf-alt);
+  border-radius: 14px;
+  padding: 16px 18px;
+  font: .9rem/1.5 var(--wf-font);
+  display: grid;
+  gap: 10px;
+}
+#react-chat-container .wf-brief-context h2 { margin: 0; font: 600 1rem/1.4 var(--wf-font); }
+#react-chat-container .wf-brief-context div p,
+#react-chat-container .wf-interest-row small { display: block; color: var(--wf-muted); font-size: 13px; }
+#react-chat-container .wf-interest-row span { margin-inline-end: auto; }
+#react-chat-container .wf-interest-row { padding-bottom: 10px; border-bottom: 1px solid var(--wf-border); }
+#react-chat-container .wf-matched-news h3 { font-size: .9375rem; }
+#react-chat-container .wf-matched-news h3 a { text-decoration: none; }
+#react-chat-container .wf-matched-news h3 a:hover { text-decoration: underline; }
+@media (max-width: 480px) {
+  #react-chat-container .wf-brief-reasons .wf-btn { padding-inline: 6px; }
+  #react-chat-container .wf-brief-reasons .wf-btn span:first-of-type { display: none; }
+  #react-chat-container .wf-brief-reasons .wf-btn span:nth-of-type(2)::first-letter { text-transform: uppercase; }
+  #react-chat-container .wf-brief-reasons { margin: -8px -6px; }
+}
+@media (max-width: 365px) {
+  #react-chat-container .wf-brief-reasons .wf-btn { gap: 2px; font-size: 12px; }
+  #react-chat-container .wf-brief-reasons .wf-btn span:nth-of-type(2) { display: none; }
+  #react-chat-container .wf-brief-reasons .wf-btn span:last-child::first-letter { text-transform: uppercase; }
+}
 #react-chat-container .wf-brief-composer {
   position: relative;
   width: calc(100% - 2 * var(--brief-gutter));

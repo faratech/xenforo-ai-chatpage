@@ -32,6 +32,27 @@ miss this week?” open the appropriate view locally, without adding an
 assistant turn. Results and public posting approvals stay out of transcripts,
 conversation sharing, exports and persistent browser storage.
 
+Choose **Why these posts?** or ask “What are you showing me exactly?” inside
+Briefing for a local explanation of the selection. In chat, “What are my
+forum interests?” opens that explanation. Neither question uses a chat turn.
+
+The forum suggests technical topics from public discussions you watch, posts
+from the last 60 days and discussions marked read in the last 14 days. One read
+alone is insufficient. In **Interests**, follow or mute a suggestion, or switch
+automatic suggestions off. Save to apply the changes. Suggestions are
+recomputed without saving an inferred profile.
+
+TypeSafe Jev can classify a shared sample of recent public topics. Member
+identities, personal selections and reading records stay out of the ranking
+request. Local ranking remains available when the scorer is offline. The
+initial summary uses up to three discussions and six useful posts. Direct
+interactions take priority. Social sections and short reactions are omitted
+from the automatic digest. Direct reply searches are still available.
+
+News, security alerts and tutorials are optional. **Include matching articles**
+adds relevant links for this visit. Save the option in **Interests** to make
+it the default. Adding links does not request a second AI summary.
+
 - Choosing **Briefing** in the sidebar starts the first AI briefing immediately when
   there are eligible public posts. The screen shows recent highlights while
   it loads. With no personal updates it labels a selection from public

@@ -6,7 +6,7 @@ import { ChatAPI } from '../services/api';
 import { forumFeatures, forumIntent, type ForumItem } from '../services/memberForum';
 import { forumLink } from '../components/forumCommon';
 import { ForumPublisher, suggestedForum } from '../components/ForumPublisher';
-import { ForumBriefing, groupForumItems } from '../components/ForumBriefing';
+import { ForumBriefing, briefingSources, groupForumItems } from '../components/ForumBriefing';
 
 const features = { activity: true, threads: true, replies: true, assist: true };
 const item: ForumItem = {
@@ -114,10 +114,74 @@ describe('member entry', () => {
 });
 
 describe('private activity and interests', () => {
+  it('uses the dedicated page to explain inferred interests requested in chat', () => {
+    for (const query of ['What are my interests?', 'Show my forum interests', 'What do you think I’m interested in?']) {
+      expect(forumIntent(query)).toMatchObject({ view: 'catchup', manual: true, explain: true });
+    }
+    expect(forumIntent('What interests are tax deductible?')).toBeUndefined();
+  });
+  it('keeps direct replies ahead of topic scores and does not pad a briefing with emoji', () => {
+    const noise = { ...item, excerpt: '👏👏', id: 9, thread: 9 };
+    const group = (id: number, quality: number): ForumItem => ({ ...item, id, thread: id, kind: 'topic', quality });
+    const posts = [noise, item, { ...item, id: 34, kind: 'own' as const }, group(20, .67), group(21, .99),
+      { ...group(22, 1), useful: false }, { ...group(23, .92), article: true }, { ...group(24, 1), public: false }];
+    const groups = groupForumItems(posts);
+    expect(briefingSources(groups, false).map(p => p.id)).toEqual([42, 21, 20, 34]);
+    expect(briefingSources(groups, true).map(p => p.id)).toEqual([42, 21, 23, 34]);
+  });
   const openBriefing = (cache: Map<string, undefined>, assist = true) => (
     <StrictMode><ForumBriefing userName="Jamie" initial={{ view: 'catchup', briefing: true }} cache={cache}
       features={{ ...features, assist }} onClose={vi.fn()} onGenerated={vi.fn()} /></StrictMode>
   );
+  it('answers the selection question locally and only requests ranking on deliberate opens', async () => {
+    const inferred = [{ topic: 'Audio', basis: 'read' }];
+    transport(({ action }) => action === 'getForumActivity'
+      ? ok({ ...page, inferred, items: [{ ...item, match: inferred[0] }] })
+      : ok({ findings: [{ kind: 'change', ids: [42], text: 'New information.' }] }));
+    render(openBriefing(new Map()));
+    await screen.findByText('New information.');
+    expect(calls[0].rank).toBe(true);
+    fireEvent.change(screen.getByLabelText('Ask about these discussions'), { target: { value: 'What are you showing me exactly?' } });
+    fireEvent.click(button('Ask AI'));
+    expect(screen.getByText('How these posts were picked')).toBeVisible();
+    expect(screen.getByText(/Audio · Recent reading/)).toBeVisible();
+    expect(calls.map(c => c.action)).toEqual(['getForumActivity','assistForumPosts']);
+    expect(JSON.stringify(calls[1])).not.toMatch(/Audio|Recent reading/);
+    fireEvent.click(button('Refresh'));
+    await waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls[2].rank).toBe(false);
+  });
+  it('adds only matching articles for this visit without saving or billing a second summary', async () => {
+    transport(({action,articles}) => action === 'getForumActivity' ? ok(articles ? { ...page, articles,
+      items: [item, { ...item, title: 'Audio update', id: 94, revision: 'r2', thread: 15, article: true, kind: 'topic' }] } : page)
+      : ok({ findings: [{ kind: 'change', ids: [42], text: 'New information.' }] }));
+    render(openBriefing(new Map()));
+    await screen.findByText('New information.');
+    fireEvent.click(button('Include matching articles'));
+    await screen.findByRole('heading', { name: 'Audio update' });
+    expect(screen.getByText('New information.')).toBeVisible();
+    expect(calls[2]).toMatchObject({ rank: true, articles: true, action: 'getForumActivity' });
+    fireEvent.click(button('Hide articles'));
+    await screen.findByRole('button', { name: 'Include matching articles' });
+    expect(screen.getByText('New information.')).toBeVisible();
+    expect(calls[3]).toMatchObject({ rank: false, articles: false });
+    expect(calls.map(c => c.action)).toEqual(['getForumActivity','assistForumPosts','getForumActivity','getForumActivity']);
+  });
+  it('supports muting an estimate and disabling future estimation using existing preferences', async () => {
+    transport(({action}) => action === 'getForumActivity' ? ok({ ...page, preferences: { ...prefs, muted: ['tablets'] }, inferred: [{topic:'Audio',basis:'read'}] })
+      : ok({ preferences: { ...prefs, revision: 2, automatic: false, muted: ['tablets','Audio'] }}));
+    render(<ForumBriefing initial={{ view:'catchup',manual:true,briefing:true }} features={features}
+      userName="Jamie" onClose={vi.fn()} onGenerated={vi.fn()} />);
+    await screen.findByRole('button', { name: 'Create briefing' });
+    fireEvent.click(button('Interests'));
+    fireEvent.click(button('Mute Audio'));
+    expect(screen.getByLabelText('Muted topics')).toHaveValue('tablets, Audio');
+    fireEvent.click(screen.getByLabelText('Suggest interests from my forum activity'));
+    expect(calls).toHaveLength(1);
+    fireEvent.click(button('Save interests'));
+    await waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls[1]).toMatchObject({ action:'saveForumPreferences', automatic:false, muted:['tablets','Audio'] });
+  });
   it('shows a dedicated page with highlights on a direct visit and waits for a gesture before billing', async () => {
     const originalTitle = document.title;
     transport(({ action }) => action === 'getForumActivity' ? ok(page)

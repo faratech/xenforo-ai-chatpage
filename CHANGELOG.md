@@ -14,6 +14,9 @@ the markup.
 
 ## 2026-12-18 — Forum briefing
 
+- Estimate technical interests from public activity and recent reads. Show why
+  each discussion was selected and let members follow or mute a suggested
+  topic. Keep articles optional and skip social filler in the automatic digest.
 - Lead with a personal update, a short headline and a direct link to the
   discussion. Keep contrasting experiences in each member’s own words.
 - Open **Briefing** below **New chat** in the sidebar. Read highlights right

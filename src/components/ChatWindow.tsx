@@ -3531,7 +3531,7 @@ const ChatSession = ({
     const conversationId = currentConversationIdRef.current;
     const intent = !isGuest && memberForum ? forumIntent(content) : undefined;
     if (intent && (intent.view === 'write' || memberForum?.activity)) {
-      if (intent.view !== 'write') openMemberForum(intent);
+      if (intent.view !== 'write') openMemberForum({ ...intent, briefing: intent.view === 'catchup', manual: true, fromChat: true });
       else setForumDraft({ id: conversationId, revision: conversationsRef.current[conversationId]?.clearRevision, draft: '', intent });
       return;
     }

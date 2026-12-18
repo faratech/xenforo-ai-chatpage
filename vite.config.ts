@@ -201,7 +201,7 @@ export default defineConfig(({ command, mode }) => {
               // shared chunks so these optional routes stay off the startup path.
               {
                 name: 'ForumPostDialog',
-                test: /\/src\/(?:components\/(?:ForumPostDialog|ForumPostVerification|ForumPublisher|ForumBriefing)\.tsx|components\/forumCommon\.ts|services\/forumDraft\.ts)$/,
+                test: /\/src\/(?:components\/(?:ForumPostDialog|ForumPostVerification|ForumPublisher)\.tsx|components\/forumCommon\.ts|services\/forumDraft\.ts)$/,
                 includeDependenciesRecursively: false,
               },
               {

@@ -3,7 +3,7 @@ import { ChatAPI } from '../services/api';
 import { reportClientEvent } from '../services/telemetry';
 import { findingLabels } from '../services/memberForum';
 import { redactPost } from '../services/forumDraft';
-import type { ForumFeatures, ForumIntent, ForumItem, ForumPage, ForumPeriod, ForumPreferences, ForumView } from '../services/memberForum';
+import type { ForumFeatures, ForumIntent, ForumInterest, ForumItem, ForumPage, ForumPeriod, ForumPreferences, ForumView } from '../services/memberForum';
 import { NativeTextField } from './NativeDialog';
 import { Icon } from './icons';
 import { ForumPostVerification } from './ForumPostVerification';
@@ -23,6 +23,8 @@ interface Props {
 const priority = { quote: 0, mention: 0, own: 1, waiting: 1, joined: 2, thread: 2, forum: 3, following: 3, topic: 4, search: 4, news: 5, community: 6 };
 const openPost = () => reportClientEvent('source_opened', { outcome: 'my_forum_post' });
 const openCitation = () => reportClientEvent('source_opened', { outcome: 'my_forum_citation' });
+const basis = { read: 'Recent reading', post: 'Your posts', watch: 'Watched discussions', saved: 'Saved topic' };
+const explains = /^(?:what (?:exactly )?(?:are you showing me|am i (?:looking at|seeing)|is this(?: briefing)?)|why (?:these (?:posts|discussions|topics)|am i seeing (?:this|these(?: posts)?)|did you (?:choose|pick|show) these(?: posts)?)|how (?:were these (?:posts )?(?:picked|selected)|did you (?:pick|select|choose) these(?: posts)?)|what are my (?:forum )?interests)(?: exactly)?[.?!]*$/i;
 const why = (item: ForumItem) => ({
   quote: 'quoted you', mention: 'mentioned you', own: 'replied in your thread', search: 'matches your topic',
   joined: 'posted in a discussion you joined', waiting: 'started this thread', thread: 'posted in a thread you watch',
@@ -36,30 +38,65 @@ export function groupForumItems(items: ForumItem[]) {
     if (group) group.push(item);
     else groups.set(item.thread, [item]);
   }
+  const level = (p: ForumItem) => p.match?.basis === 'saved' ? Math.min(2, priority[p.kind]) : priority[p.kind];
   const rank = (a: ForumItem, b: ForumItem) =>
-    priority[a.kind] - priority[b.kind] || Number(b.unread) - Number(a.unread) || b.time - a.time || b.id - a.id;
+    level(a) - level(b) || Number(b.accepted) - Number(a.accepted) || Number(b.unread) - Number(a.unread)
+    || (b.quality ?? 0) - (a.quality ?? 0) || b.time - a.time || b.id - a.id;
   return [...groups.values()].map(group => group.sort(rank)).sort(([a], [b]) => rank(a, b));
 }
 
-function TopicEditor({ value, busy, onSave, onCancel }: {
-  value: ForumPreferences; busy: boolean;
+const eligible = (item: ForumItem) => item.public && item.useful !== false && /[\p{L}\p{N}]/u.test(item.excerpt);
+
+/** Lead with up to three discussions. Give each a second voice before filling spare slots. */
+export function briefingSources(groups: ForumItem[][], articles: boolean) {
+  const candidates = groups.map(group => group.filter(eligible)).filter(group => group.length);
+  const chosen = candidates.filter(([p]) => !p.article).slice(0, 3);
+  if (articles) {
+    const matches = candidates.filter(([p]) => p.article);
+    if (matches.length && chosen.length === 3 && priority[chosen[2][0].kind] > 1) chosen.pop();
+    chosen.push(...matches.slice(0, 3 - chosen.length));
+  }
+  return [...chosen.map(group => group[0]), ...chosen.flatMap(group => group.slice(1, 2)),
+    ...chosen.flatMap(group => group.slice(2))].slice(0, 6);
+}
+
+function TopicEditor({ value, inferred, busy, onSave, onCancel }: {
+  value: ForumPreferences; inferred: ForumInterest[]; busy: boolean;
   onSave: (value: ForumPreferences) => void; onCancel: () => void;
 }) {
   const [topics, setTopics] = useState(value.topics.join(', '));
   const [muted, setMuted] = useState(value.muted.join(', '));
   const [news, setNews] = useState(value.news);
+  const [automatic, setAutomatic] = useState(value.automatic !== false);
   const terms = (text: string) => text.split(',').map(t => t.trim()).filter(Boolean);
   return (
     <div className="wf-forum-settings">
+      <label><input type="checkbox" checked={automatic} disabled={busy} onChange={e => setAutomatic(e.target.checked)} /> Suggest interests from my forum activity</label>
+      <p className="wf-forum-secondary">Uses watched discussions, posts from the last 60 days and discussions marked read in the last 14 days. Jev classifies public topics. Your history stays on WindowsForum.</p>
+      {automatic && inferred.map(({ topic, basis: reason }) => (
+        <div key={topic} className="wf-interest-row">
+          <span><strong>{topic}</strong><small>{basis[reason]}</small></span>
+          <button type="button" className="wf-btn wf-btn-sm" aria-label={'Follow ' + topic}
+            disabled={busy || terms(topics).includes(topic)} onClick={() => {
+              setTopics([...terms(topics), topic].join(', '));
+              setMuted(terms(muted).filter(t => t !== topic).join(', '));
+            }}>Follow</button>
+          <button type="button" className="wf-btn wf-btn-sm" aria-label={'Mute ' + topic}
+            disabled={busy || terms(muted).includes(topic)} onClick={() => {
+              setMuted([...terms(muted), topic].join(', '));
+              setTopics(terms(topics).filter(t => t !== topic).join(', '));
+            }}>Mute</button>
+        </div>
+      ))}
       <p>Separate up to 12 topics with commas. We also use your forum watches.</p>
       <NativeTextField label="Topics to follow" placeholder="Windows 11, Wi-Fi, KB5034441" value={topics}
         maxLength={600} disabled={busy} onChange={e => setTopics(e.target.value)} />
       <NativeTextField label="Muted topics" placeholder="Topics to leave out" value={muted}
         maxLength={600} disabled={busy} onChange={e => setMuted(e.target.value)} />
-      <label><input type="checkbox" checked={news} disabled={busy} onChange={e => setNews(e.target.checked)} /> Include news and tutorials</label>
+      <label><input type="checkbox" checked={news} disabled={busy} onChange={e => setNews(e.target.checked)} /> Include matching news, alerts and tutorials by default</label>
       <div className="wf-forum-links">
         <button type="button" className="wf-btn wf-btn-contained" disabled={busy}
-          onClick={() => onSave({ ...value, topics: terms(topics), muted: terms(muted), news })}>Save interests</button>
+          onClick={() => onSave({ ...value, topics: terms(topics), muted: terms(muted), news, automatic })}>Save interests</button>
         <button type="button" className="wf-btn" disabled={busy} onClick={onCancel}>Cancel</button>
         <button type="button" className="wf-btn" disabled={busy} onClick={() => {
           setTopics(''); setMuted(''); setNews(false);
@@ -71,7 +108,7 @@ function TopicEditor({ value, busy, onSave, onCancel }: {
 
 const fmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const prompts = {
-  catchup: 'Catch me up. What matters most to me, and is anyone asking me something?',
+  catchup: 'Catch me up on the most useful changes in these separate discussions. Highlight a question only if I can answer it.',
   community: 'Give me a community roundup. Which discussions are worth my time this week, and why?',
   replies: 'What are people asking me, and what should I include in a reply?',
   waiting: 'Which details are missing from my unanswered questions?',
@@ -95,12 +132,16 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
   const [settings, setSettings] = useState(false);
+  const [explaining, setExplaining] = useState(!!initial.explain);
+  const [articles, setArticles] = useState(false);
+  const rankNext = useRef(!!initial.briefing && (!initial.manual || !!initial.fromChat) && !initial.explain);
   const [pickThread, setPickThread] = useState(!!initial.pickThread);
   const [reply, setReply] = useState<{ item: ForumItem; assisted: boolean; body: string; ids: number[] }>();
   const [question, setQuestion] = useState('');
   const [asked, setAsked] = useState('');
   const active = useRef<AbortController | null>(null);
   const evidence = useRef('');
+  const retain = useRef<ForumItem[]>([]);
   const summary = useForumAssistant(onGenerated);
   const stop = summary.stop;
   const [saving, setSaving] = useState(false);
@@ -114,8 +155,12 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
     setLoading(true);
     setNotice('');
     try {
-      const next = await ChatAPI.memberForum('getForumActivity', { scope: view, period,
-        unread: view !== 'waiting' && unread, query, briefing: initial.briefing, ...(cursor && { cursor }) }, ctl.signal);
+      const rank = rankNext.current;
+      rankNext.current = false;
+      const cited = retain.current;
+      retain.current = [];
+      const next = await ChatAPI.memberForum('getForumActivity', { scope: view, period, rank, articles,
+        unread: view !== 'waiting' && unread, query, briefing: view === 'catchup', ...(cursor && { cursor }) }, ctl.signal);
       if (ctl.signal.aborted) return;
       if (!Array.isArray(next.items) || !next.preferences || next.items.some(item =>
         !Number.isSafeInteger(item.id) || !Number.isSafeInteger(item.thread) || !forumLink(item.url)
@@ -125,8 +170,10 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
       }
       // Following a citation can change read flags without changing the evidence.
       // Never issue a second model request on focus or after inspecting a reply.
-      const stamp = next.items.map(p => p.revision).join();
-      if (cursor || stamp !== evidence.current) stop();
+      const stamp = next.items.map(p => p.id + ':' + p.revision + ':' + eligible(p)).join();
+      const sameCitations = cited.length && cited.every(old => old.revision && next.items.some(p =>
+        p.id === old.id && p.revision === old.revision && eligible(p)));
+      if (cursor || (stamp !== evidence.current && !sameCitations)) stop();
       evidence.current = cursor ? '' : stamp;
       setPage(old => {
         if (!cursor || !old) return next;
@@ -138,7 +185,7 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
     } finally {
       if (active.current === ctl) { active.current = null; setLoading(false); }
     }
-  }, [initial.briefing, period, query, stop, unread, view]);
+  }, [articles, period, query, stop, unread, view]);
 
   useEffect(() => {
     if (reply || settings) return;
@@ -174,12 +221,13 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
     setNotice('');
     try {
       const revision = page.preferences.revision;
-      const prefs = changes ? { revision, topics: changes.topics, muted: changes.muted, news: changes.news }
+      const prefs = changes ? { revision, topics: changes.topics, muted: changes.muted, news: changes.news, automatic: changes.automatic }
         : { revision, catchUp: true as const, caughtUp: page.snapshot };
       const result = await ChatAPI.memberForum('saveForumPreferences', prefs, ctl.signal);
       if (ctl.signal.aborted) return;
       setPage({ ...page, preferences: result.preferences });
       if (!changes) setPeriod('since');
+      else setArticles(false);
       setSettings(false);
     } catch (error) {
       if (!ctl.signal.aborted) setNotice(forumNotice(error));
@@ -189,12 +237,14 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
   };
 
   const groups = groupForumItems(page?.items ?? []);
-  const eligible = (item: ForumItem) => item.public && !!item.excerpt;
   const all = groups.flat().filter(eligible);
   const byThread = groups.flatMap(group => group.filter(eligible).slice(0, 1));
-  const sources = [...new Set([...byThread, ...all])].slice(0, 6);
+  const sources = briefingSources(groups, view !== 'catchup' || !!page?.articles);
   const findings = summary.result && 'findings' in summary.result ? summary.result.findings : [];
   const citations = [...new Set(findings.flatMap(f => f.ids))];
+  const visible = citations.length ? all.filter(item => citations.includes(item.id)) : sources;
+  const shown = visible.filter((item, i) => visible.findIndex(p => item.thread === p.thread) === i);
+  const additions = byThread.filter(p => p.article && !shown.some(row => row.thread === p.thread)).slice(0, 3);
   const { start } = summary;
   useEffect(() => {
     if (!page || !opened.current) return;
@@ -214,12 +264,19 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
   };
   const ask = (items: ForumItem[]) => {
     showStart();
+    if (explains.test(question.trim())) {
+      setExplaining(true);
+      setQuestion('');
+      setPickThread(false);
+      return;
+    }
     const prompt = question.trim() || prompts[page?.community ? 'community' : view];
     if (redactPost(prompt) !== prompt) {
       setNotice('Remove private details from your question first.');
       return;
     }
     setAsked(question.trim());
+    setExplaining(false);
     setQuestion('');
     setPickThread(false);
     setNotice('');
@@ -232,6 +289,7 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
   };
   const changeView = (mode: ForumView) => {
     stop();
+    setExplaining(false);
     setSettings(false);
     setAsked('');
     setPickThread(false);
@@ -311,10 +369,49 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
               </div>
             )}
           </div>
-          {settings && page ? <TopicEditor value={page.preferences} busy={saving} onSave={prefs => void save(prefs)}
+          {settings && page ? <TopicEditor value={page.preferences} inferred={page.inferred ?? []} busy={saving} onSave={prefs => void save(prefs)}
             onCancel={() => setSettings(false)} /> : <>
             {notice && <p className="wf-forum-status" role="status">{notice}</p>}
-            {page?.community && !!groups.length && <p className="wf-forum-secondary">No personal updates this week. Here’s what’s happening around WindowsForum.</p>}
+            {page && <>
+              <div className="wf-brief-reasons">
+                <button type="button" className="wf-btn wf-btn-sm" aria-expanded={explaining}
+                  onClick={() => setExplaining(!explaining)}>Why these posts? <Icon name="chevronDown" size={16} /></button>
+                {view === 'catchup' && !query && !unread && !page.preferences.news &&
+                  <button type="button" className="wf-btn wf-btn-sm" disabled={working || saving}
+                    aria-label={articles ? 'Hide articles' : 'Include matching articles'}
+                    aria-pressed={articles} onClick={() => {
+                      retain.current = citations.length ? visible : [];
+                      rankNext.current = !articles;
+                      setArticles(!articles);
+                    }}>
+                    <Icon name={articles ? 'check' : 'plus'} size={15} />{articles ? 'Hide articles' : <><span>Include </span><span>matching </span><span>articles</span></>}
+                  </button>}
+              </div>
+              {explaining && <section className="wf-brief-context" aria-label="How your briefing was selected" aria-live="polite">
+                <h2>How these posts were picked</h2>
+                <p>{page.community ? 'No personal updates matched. These are recent public discussions from the wider forum.'
+                  : view === 'replies' ? 'These posts mention you, quote you or come from discussions you took part in.'
+                  : view === 'waiting' ? 'These are questions you started that have no replies yet.'
+                  : 'Replies to you come first, followed by discussions you watch or topics that match your interests.'}</p>
+                {shown.length > 0 && <p>{visible.length} public {visible.length === 1 ? 'post' : 'posts'} from {shown.length === 1 ? 'one discussion.' : shown.length + ' separate discussions. They may cover different issues.'}</p>}
+                {shown.map(p => <div key={p.thread}>
+                  <a href={forumLink(p.url)} target="_blank" rel="noopener noreferrer">{p.title}</a>
+                  <p>{p.match ? <>{priority[p.kind] < 3 && p.author + ' ' + why(p) + '. '}{p.match.topic} · {basis[p.match.basis]}</> : p.author + ' ' + why(p)}</p>
+                </div>)}
+                {page.inferred?.length ? <p>Suggested interests include {page.inferred.map(i => i.topic).join(', ')}. Open Interests to follow or mute them.</p> : null}
+                <p>Short reactions are left out. This explanation doesn’t use your AI allowance.</p>
+              </section>}
+              {page.community && !!groups.length && !explaining && <p className="wf-forum-secondary">No personal updates this week. Here’s what’s happening around WindowsForum.</p>}
+              {page.articles && !query && !unread && view === 'catchup' && !all.some(p => p.article) &&
+                <p className="wf-forum-secondary">No articles matched. Choose a topic in Interests to narrow the search.</p>}
+              {page.articles && view === 'catchup' && !!additions.length && <section className="wf-brief-context wf-matched-news" aria-label="Matching articles">
+                <h2>Matching articles</h2>
+                {additions.map(p => <div key={p.thread}>
+                  <h3><a href={forumLink(p.url)} target="_blank" rel="noopener noreferrer" onClick={openPost}>{p.title}</a></h3>
+                  <p>{p.forum}{p.match && ' · ' + p.match.topic}</p>
+                </div>)}
+              </section>}
+            </>}
             {page && canAsk && <>
               {summary.challenge && <ForumPostVerification onToken={summary.verify} />}
               {summary.error && <p role="status">{summary.error}</p>}
@@ -367,7 +464,7 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
               ) : view === 'catchup' || working ? (
                 <div className="wf-brief-digest" role="status">
                   {summary.busy && <strong>Preparing your briefing…</strong>}
-                  {byThread.slice(0, 3).map((s, i) => <article className="wf-finding" key={s.id}>
+                  {shown.map((s, i) => <article className="wf-finding" key={s.id}>
                     {byline(s)}
                     <h2><a href={forumLink(s.url)} onClick={openPost} target="_blank" rel="noopener noreferrer">{s.title}</a></h2>
                     {i === 0 && <p>{s.excerpt}</p>}
@@ -437,7 +534,7 @@ export function ForumBriefing({ features, userName, initial, cache, onClose, onO
                   </button>}
             </div>
           </form>
-          <p className="wf-composer-caption">AI reads up to 6 public posts. Each request counts toward usage.</p>
+            <p className="wf-composer-caption">Each AI summary uses up to 6 public posts and counts toward usage.</p>
         </div>
       )}
       {reply && features.replies && (

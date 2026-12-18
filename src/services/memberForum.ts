@@ -9,7 +9,7 @@ export interface ForumFeatures {
 
 export type ForumView = 'replies' | 'catchup' | 'waiting';
 export type ForumPeriod = 'day' | 'week' | 'since';
-export interface ForumIntent { view: ForumView | 'write'; query?: string; period?: ForumPeriod; manual?: boolean; pickThread?: boolean; briefing?: boolean }
+export interface ForumIntent { view: ForumView | 'write'; query?: string; period?: ForumPeriod; manual?: boolean; pickThread?: boolean; briefing?: boolean; explain?: boolean; fromChat?: boolean }
 
 export function forumFeatures(input: unknown): ForumFeatures | undefined {
   const f = input as Partial<ForumFeatures> | null;
@@ -33,6 +33,9 @@ export function forumIntent(text: string): ForumIntent | undefined {
   if (/^(?:write|draft|prepare) (?:me )?a (?:support|forum) post$/i.test(line)) return { view: 'write' };
   const period = /\b(?:today|yesterday|24 hours)\b/i.test(line) ? 'day'
     : /\bsince (?:my )?last (?:visit|catch[- ]?up)\b/i.test(line) ? 'since' : 'week';
+  if (/^(?:what are my (?:forum )?interests|what (?:do you think )?am i interested in|what do you think i['’]m interested in|show (?:me )?my (?:forum )?interests|why (?:these posts|this briefing)|how (?:did you|do you) (?:choose|pick) (?:my |these )?(?:forum )?(?:posts|topics|discussions))$/i.test(line)) {
+    return { view: 'catchup', manual: true, briefing: true, explain: true };
+  }
   if (/^summari[sz]e (?:this|that|my) (?:discussion|thread)$/i.test(line)) return { view: 'catchup', pickThread: true };
   if (/^(?:give me |show me )?(?:a |my )?(?:run ?down|recap|forum digest|forum briefing)\b/i.test(line)) return { view: 'catchup', period };
   const topic = line.match(/\b(?:about|regarding|related to|on the topic of)\s+(.+)/i)?.[1]
@@ -54,8 +57,10 @@ export interface ForumPreferences {
   topics: string[];
   muted: string[];
   news: boolean;
+  automatic?: boolean;
   caughtUp: number;
 }
+export type ForumInterest = { topic: string; basis: 'read' | 'post' | 'watch' | 'saved' };
 export interface ForumItem {
   revision: string;
   id: number;
@@ -70,6 +75,10 @@ export interface ForumItem {
   latest?: string;
   original?: string | null;
   topic?: string | null;
+  match?: ForumInterest | null;
+  article?: boolean;
+  useful?: boolean;
+  quality?: number;
   unread: boolean;
   accepted: boolean;
   public: boolean;
@@ -77,6 +86,8 @@ export interface ForumItem {
   canQuote: boolean;
 }
 export interface ForumPage {
+  inferred?: ForumInterest[];
+  articles?: boolean;
   community?: boolean;
   needsVerification?: boolean;
   items: ForumItem[];
@@ -117,11 +128,11 @@ export const findingLabels = {
 export type ForumFinding = { kind: keyof typeof findingLabels; ids: number[]; text: string; headline?: string };
 export type ForumSuggestion = { body: string } | { findings: ForumFinding[] };
 type Changes = Pick<ForumPreferences, 'revision'> & (
-  Pick<ForumPreferences, 'topics' | 'muted' | 'news'> | { catchUp: true; caughtUp: number }
+  Pick<ForumPreferences, 'topics' | 'muted' | 'news' | 'automatic'> | { catchUp: true; caughtUp: number }
 );
 type Submission = { request_id: string; draft: Publication };
 export interface ForumOperations {
-  getForumActivity: [{ scope: ForumView; period: ForumPeriod; unread: boolean; query: string; cursor?: string; briefing?: boolean }, ForumPage];
+  getForumActivity: [{ scope: ForumView; period: ForumPeriod; unread: boolean; query: string; cursor?: string; briefing?: boolean; rank?: boolean; articles?: boolean }, ForumPage];
   saveForumPreferences: [Changes, { preferences: ForumPreferences }];
   getForumDestinations: [Record<string, never>, { forums: Destination[]; needsVerification?: boolean }];
   previewForumPost: [Submission, ForumReview];

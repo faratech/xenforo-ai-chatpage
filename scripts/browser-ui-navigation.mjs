@@ -40,6 +40,7 @@ async function draftAndOutcome(browser, origin, fixturePage) {
     const dialog = page.getByRole('dialog', { name: 'Forum post draft' });
     await dialog.waitFor();
     assert(await page.evaluate(draftLoaded));
+    assert(!await page.evaluate(() => performance.getEntriesByType('resource').some(e => e.name.includes('/ForumBriefing-'))));
     await dialog.getByText(/AI draft ready/).waitFor();
     assert.equal(await dialog.getByLabel('Post title').inputValue(), 'KB5034441 fails with 0x80070005');
     const requestsForDraft = await page.evaluate(() => globalThis.chatLab.drafts);
