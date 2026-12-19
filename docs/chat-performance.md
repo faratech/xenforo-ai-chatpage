@@ -195,8 +195,7 @@ measurement. A missing frame is unknown.
 
 The per-chat history label is stored locally with the final answer. A
 replacement, clear or deletion removes it. Reporting an outcome never
-submits a new question. Neither model inference nor opening a forum draft
-is required to calculate the report.
+submits a new question. The report uses existing events and makes no model request.
 
 Use a read-only MariaDB connection to the chat database and the original
 deduplicated event table. Set `BUILD` to one generated release ID of the

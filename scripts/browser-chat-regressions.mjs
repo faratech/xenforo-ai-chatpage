@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { composer, fixtureId, histories, launch, prepare, savedHistories, serve } from './browser-chat-fixture.mjs';
 import { checkChatNavigation } from './browser-ui-navigation.mjs';
-import { checkMemberForum } from './browser-member-forum.mjs';
-import { checkEdition } from './browser-edition.mjs';
 
 const server = await serve('dist', { preload: true });
 // Headless WebKit can report the system network as offline on loopback.
@@ -1153,8 +1151,6 @@ try {
       await challenge(browser);
       await securityCheckRecovery(browser);
       await checkChatNavigation(browser, server.origin, fixturePage);
-      await checkMemberForum(browser, server.origin, fixturePage);
-      await checkEdition(browser, server.origin, fixturePage);
       await restoreHistory(browser);
       console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus and history restore passed');
     } finally {

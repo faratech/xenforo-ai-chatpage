@@ -290,9 +290,9 @@ export class AudioService {
     window.addEventListener('pagehide', () => this.stop());
   }
 
-  static async playTTS(markdown: string, preferences?: Partial<TTSPreferences>, explicit = false): Promise<void> {
+  static async playTTS(markdown: string, preferences?: Partial<TTSPreferences>): Promise<void> {
     this.stop();
-    if (this.muted && !explicit) return;
+    if (this.muted) return;
     this.registerPagehide();
 
     const text = markdownToSpeechText(markdown);
@@ -308,8 +308,8 @@ export class AudioService {
     reportClientEvent('tts_started', { value: chunks.length });
     try {
       for (const chunk of chunks) {
-        if (generation !== this.generation || (this.muted && !explicit)) return;
-        const finished = await this.playChunk(chunk, generation, playbackPreferences, explicit);
+        if (generation !== this.generation || this.muted) return;
+        const finished = await this.playChunk(chunk, generation, playbackPreferences);
         if (!finished) return;
       }
       reportClientEvent('tts_completed', {
@@ -334,7 +334,6 @@ export class AudioService {
     text: string,
     generation: number,
     preferences: TTSPreferences,
-    explicit: boolean,
   ): Promise<boolean> {
     const controller = new AbortController();
     this.currentRequest = controller;
@@ -346,10 +345,10 @@ export class AudioService {
         voice: preferences.voice,
         speed: preferences.speed,
       });
-      if (controller.signal.aborted || (this.muted && !explicit) || generation !== this.generation) return false;
+      if (controller.signal.aborted || this.muted || generation !== this.generation) return false;
 
       const audioUrl = URL.createObjectURL(audioBlob);
-      if (controller.signal.aborted || (this.muted && !explicit) || generation !== this.generation) {
+      if (controller.signal.aborted || this.muted || generation !== this.generation) {
         URL.revokeObjectURL(audioUrl);
         return false;
       }
@@ -382,7 +381,7 @@ export class AudioService {
       });
 
       cleanup();
-      return finished && generation === this.generation && (!this.muted || explicit);
+      return finished && generation === this.generation && !this.muted;
     } catch (error) {
       releaseAudio?.();
       if (

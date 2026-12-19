@@ -38,7 +38,7 @@ export async function serve(dist, { compress = true, preload = false, workerTest
       res.end('self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));');
       return;
     }
-    const embedded = path === '/pages/ai/' || path === '/ai/briefing/';
+    const embedded = path === '/pages/ai/';
     const file = embedded ? 'index.html' : path.slice('/chatpage/'.length) || 'index.html';
     const target = resolve(root, file);
     const ext = extname(target);
@@ -122,7 +122,7 @@ export function savedHistories(conversations = histories(3, 9)) {
 
 export async function prepare(browser, {
   conversations, mobile = false, member = false, streaming = false, holdCapabilities = false, saved = [],
-  holdIdentity = false, detailDelays = {}, forumReplay = false, allowWorker = false, myForum = false,
+  holdIdentity = false, detailDelays = {}, forumReplay = false, allowWorker = false,
   viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
 } = {}) {
   const context = await browser.newContext({
@@ -131,7 +131,7 @@ export async function prepare(browser, {
   });
   const errors = [];
   context.on('page', page => page.on('pageerror', e => errors.push(e.message)));
-  await context.addInitScript(({ conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay, myForum }) => {
+  await context.addInitScript(({ conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay }) => {
     if (globalThis.top !== globalThis || globalThis.location.hostname !== (forumReplay ? 'windowsforum.com' : '127.0.0.1')) return;
     const user = member ? '42' : 'guest_lab';
     const key = 'chat_store:v5:' + user;
@@ -172,11 +172,8 @@ export async function prepare(browser, {
       }
       if (action === 'getUserData') return reply({
         user_id: user, identity_id: '1'.repeat(64), name: 'Fixture', avatar: '/chatpage/bot-avatar.webp', csrf_token: 'synthetic',
-        ...(myForum && member && { member_forum: { activity: true, threads: true, replies: true, assist: true } }),
-        ...(myForum && lab.switched && { user_id: 'guest_changed', identity_id: '2'.repeat(64), member_forum: null }),
         ...(!holdCapabilities ? { capabilities } : {}),
       });
-      if (myForum && lab.memberAction && /Forum|Briefing/.test(action)) return lab.memberAction(request, reply);
       if (action === 'getChatCapabilities' && holdCapabilities) {
         const fail = await new Promise(resolve => { lab.releaseCapabilities = resolve; });
         if (fail) return reply({ code: 'unavailable' }, 503);
@@ -184,18 +181,6 @@ export async function prepare(browser, {
       if (action === 'getChatCapabilities') return reply(capabilities);
       if (action === 'getUsage') return lab.failUsage ? reply({ code: 'unavailable' }, 503)
         : reply({ logged_in: member, limit: 10, used: 0 });
-      if (action === 'draftForumPost') {
-        if (request._xfToken !== 'synthetic' || request.expected_identity_id !== '1'.repeat(64)) {
-          return reply({ code: 'identity_changed' }, 409);
-        }
-        (lab.drafts ??= []).push(request);
-        if (lab.draftCheck && !request.captcha_token) return reply({ code: 'captcha_required' }, 403);
-        if (lab.holdPost) await new Promise(resolve => { lab.finishPost = resolve; });
-        return reply({ success: true, post: {
-          title: 'KB5034441 fails with 0x80070005',
-          body: 'I restarted, but KB5034441 still fails with error 0x80070005. What should I check?',
-        } });
-      }
       if (action === 'listSavedConversations') return reply({
         success: true, conversations: saved.map(({ messages, ...row }) => ({ ...row, message_count: messages.length })),
         next_cursor: null,
@@ -286,6 +271,6 @@ export async function prepare(browser, {
         },
       }), { headers });
     };
-  }, { conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay, myForum });
+  }, { conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay });
   return { context, errors };
 }

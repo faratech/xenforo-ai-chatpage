@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Tooltip } from './Tooltip';
 import { latestAnswer } from '../services/localMessages';
-import { BRIEFING_PATH } from '../services/memberForum';
 import { useCompactLayout } from './StartupPrimitives';
 import { BrandMark, Icon } from './icons';
 import type { Conversation, ConversationSidebarProps } from '../types';
@@ -197,7 +196,6 @@ function sameSidebar(previous: ConversationSidebarProps, next: ConversationSideb
  */
 export const ConversationSidebar = memo<ConversationSidebarProps>(({
   open,
-  onBriefing, briefingActive,
   historyLoading = false,
   onOpen,
   onClose,
@@ -730,20 +728,6 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
             <Icon name="compose" />
             New chat
           </button>
-        )}
-        {onBriefing && (
-          <a href={BRIEFING_PATH} aria-label="Briefing" aria-current={briefingActive ? 'page' : undefined}
-            data-wf-tip="Briefing · New AI summaries count toward usage" data-wf-tip-side="right"
-            className={'wf-sidebar-action wf-brief-link' + (collapsed ? ' is-collapsed' : '')}
-            onClick={event => {
-              if (event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.button) return;
-              event.preventDefault();
-              if (!briefingActive) onBriefing();
-              if (mobile) onClose();
-            }}>
-            <Icon name="briefing" />
-            {!collapsed && <span>Briefing</span>}
-          </a>
         )}
       </div>
 

@@ -12,6 +12,13 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## 2026-12-19 — Chat-only client
+
+- Removed the separate Briefing page, post drafting, and publishing tools.
+  Typed requests stay in chat. Forum search and citations remain available.
+- Trimmed startup JavaScript and CSS and removed three on-demand bundles.
+  The build now checks both initial and total compressed script size.
+
 ## 2026-12-18 — Briefing with several stories
 
 Needs the matching `WindowsForum/ChatForum` backend (contract version 4).

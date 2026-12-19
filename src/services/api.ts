@@ -4,7 +4,6 @@
  */
 
 import { ENV } from '../config/env';
-import type { ForumOperations } from './memberForum';
 import type {
   UserData,
   UsageData,
@@ -590,52 +589,6 @@ export class ChatAPI {
       method: 'POST', signal, body: JSON.stringify({ action: 'getChatCapabilities' }),
     });
     return normalizeCapabilities(result);
-  }
-
-  /** One private request per gesture. Publication retries are always status reads. */
-  static async memberForum<K extends keyof ForumOperations>(
-    action: K, input: ForumOperations[K][0], signal?: AbortSignal,
-  ): Promise<ForumOperations[K][1]> {
-    const identity = this.expectedIdentityId;
-    if (!identity) throw new APIError('Recheck your session.', { code: 'identity_required' });
-    const data = await fetchAPI<{ success?: boolean; result?: ForumOperations[K][1] }>(
-      ENV.ENDPOINTS.CHAT, {
-        method: 'POST', cache: 'no-store', redirect: 'error', signal,
-        body: JSON.stringify(this.protectedPayload({ ...input, action })),
-      }, action === 'assistForumPosts' || action === 'writeBriefing' ? 48_000 : action === 'publishForumPost' ? 35_000 : JSON_REQUEST_TIMEOUT_MS,
-    );
-    if (identity !== this.expectedIdentityId) throw new APIError('Session changed.', { code: 'identity_changed' });
-    if (!data?.success || !data.result || typeof data.result !== 'object') {
-      throw new APIError('Unexpected forum response.', { code: 'forum_response' });
-    }
-    return data.result;
-  }
-
-  /** A standalone, user-initiated edit. Never append to or retry a chat turn. */
-  static async draftForumPost(
-    notes: readonly string[],
-    requestId: string,
-    options: { signal?: AbortSignal; captchaToken?: string } = {},
-  ): Promise<{ title: string; body: string }> {
-    if (!this.expectedIdentityId) throw new APIError('Recheck your session.', { code: 'identity_required' });
-    const response = await fetchAPI<{ success: boolean; post?: { title: string; body: string } }>(
-      ENV.ENDPOINTS.CHAT,
-      {
-        method: 'POST', signal: options.signal,
-        body: JSON.stringify(this.protectedPayload({
-          action: 'draftForumPost', request_id: requestId, notes,
-          ...(options.captchaToken ? { captcha_token: options.captchaToken } : {}),
-        })),
-      },
-      48_000,
-    );
-    const post = response?.post;
-    if (response?.success !== true || typeof post?.title !== 'string' || !post.title.trim()
-      || /[\r\n]/.test(post.title) || post.title.length > 150 || typeof post.body !== 'string'
-      || !post.body.trim() || post.body.length > 6000) {
-      throw new APIError('No usable draft was returned.', { code: 'draft_incomplete' });
-    }
-    return { title: post.title.trim(), body: post.body.trim() };
   }
 
   static async forkConversation(options: {

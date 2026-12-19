@@ -21,6 +21,8 @@ async function draftAndOutcome(browser, origin, fixturePage) {
     }
     await actions.click();
     await page.getByRole('menuitem', { name: 'Chat settings' }).waitFor();
+    assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Usage', 'Chat settings']);
+    assert.equal(await page.getByRole('menu').getByRole('separator').count(), 0);
     assert.equal(await page.getByRole('menuitem', { name: /Clear|Delete|Print|Export|Branch/ }).count(), 0);
     await page.keyboard.press('Escape');
     const initial = 'The update KB5034441 stopped with 0x80070005. I already restarted.';
@@ -34,25 +36,8 @@ async function draftAndOutcome(browser, origin, fixturePage) {
     await page.reload();
     await input.waitFor();
     assert.equal(await input.inputValue(), initial);
-    const draftLoaded = () => performance.getEntriesByType('resource').some(e => e.name.includes('/ForumPostDialog-'));
-    assert(!await page.evaluate(draftLoaded));
-    await page.getByRole('button', { name: 'Write a support post' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Forum post draft' });
-    await dialog.waitFor();
-    assert(await page.evaluate(draftLoaded));
-    assert(!await page.evaluate(() => performance.getEntriesByType('resource').some(e => e.name.includes('/ForumBriefing-'))));
-    await dialog.getByText(/AI draft ready/).waitFor();
-    assert.equal(await dialog.getByLabel('Post title').inputValue(), 'KB5034441 fails with 0x80070005');
-    const requestsForDraft = await page.evaluate(() => globalThis.chatLab.drafts);
-    assert.equal(requestsForDraft.length, 1);
-    assert.deepEqual(requestsForDraft[0].notes, [initial]);
-    assert(!Object.hasOwn(requestsForDraft[0], 'client_conversation_id'));
-    assert((await dialog.getByLabel('Post preview').inputValue()).includes('0x80070005'));
-    await dialog.getByLabel('Post preview').fill('Different text for a public post.');
-    await page.keyboard.press('Escape');
-    await dialog.waitFor({ state: 'hidden' });
-    assert.equal(await input.inputValue(), initial);
     assert.equal(await page.evaluate(() => globalThis.chatLab.tokens.length), 0);
+    assert.equal(await page.getByRole('group', { name: 'Suggestions' }).getByRole('button').count(), 3);
     await input.press('Enter');
     await page.waitForFunction(() => globalThis.chatLab.events.some(e => e.event === 'chat_first_frame'));
     const answer = page.locator('[role=log] article').last();
@@ -84,87 +69,19 @@ async function draftAndOutcome(browser, origin, fixturePage) {
   } finally { await context.close(); }
 }
 
-async function guestNeedsTopic(browser, origin, fixturePage) {
-  const { context, errors } = await prepare(browser, { mobile: true });
-  try {
-    const page = await fixturePage(context);
-    await page.goto(origin + '/pages/ai/');
-    const input = page.locator(composer);
-    await input.fill('Test 1 2 3');
-    await input.press('Enter');
-    await page.waitForFunction(() => globalThis.chatLab.events.some(e => e.event === 'chat_completed'));
-    await input.fill('Test');
-    await page.getByRole('button', { name: 'Chat actions' }).click();
-    await page.getByRole('menuitem', { name: 'Write a support post' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Forum post draft' });
-    await dialog.getByText(/What should the post be about/).waitFor();
-    assert.equal(await page.evaluate(() => globalThis.chatLab.drafts?.length ?? 0), 0);
-    assert.equal(await dialog.getByLabel('Post preview').inputValue(), '');
-    assert(!await dialog.getByText(/AI writing is unavailable/).count());
-    const note = 'KB5034441 fails with 0x80070005.';
-    await dialog.getByLabel('Post preview').fill(note);
-    await dialog.getByRole('button', { name: 'Write with AI' }).click();
-    await dialog.getByText(/AI draft ready/).waitFor();
-    assert.deepEqual(await page.evaluate(() => globalThis.chatLab.drafts.map(r => r.notes)), [[note]]);
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-    assert.equal(await input.inputValue(), 'Test');
-    assert.deepEqual(errors, []);
-  } finally { await context.close(); }
-}
-
-async function verifiedPost(browser, origin, fixturePage) {
-  const { context, errors } = await prepare(browser, { member: true, mobile: true, viewport: { width: 320, height: 640 } });
-  try {
-    const page = await fixturePage(context);
-    await page.goto(origin + '/pages/ai/');
-    const input = page.locator(composer);
-    await input.waitFor();
-    await page.evaluate(() => Object.assign(globalThis.chatLab, { draftCheck: true, holdPost: true }));
-    await page.getByRole('button', { name: 'Chat actions' }).click();
-    await page.getByRole('menuitem', { name: 'Write a support post' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Forum post draft' });
-    await dialog.waitFor();
-    assert.equal(await page.evaluate(() => globalThis.chatLab.drafts?.length ?? 0), 0);
-    const preview = dialog.getByLabel('Post preview');
-    await preview.fill('KB5034441 fails with 0x80070005.');
-    await dialog.getByRole('button', { name: 'Write with AI' }).click();
-    await page.waitForFunction(() => !!globalThis.chatLab.challenge);
-    assert((await dialog.getByRole('group', { name: 'Security check' }).boundingBox()).width >= 300);
-    await page.evaluate(() => {
-      const old = globalThis.chatLab.challenge;
-      old.callback('check-once');
-      old.callback('stale');
-    });
-    await page.waitForFunction(() => !!globalThis.chatLab.finishPost);
-    await preview.fill('My own revised text');
-    await page.evaluate(() => globalThis.chatLab.finishPost());
-    await dialog.getByText('Compare AI version').click();
-    assert.equal(await preview.inputValue(), 'My own revised text');
-    await dialog.getByRole('button', { name: 'Use AI version' }).click();
-    assert((await preview.inputValue()).includes('0x80070005'));
-    await dialog.getByRole('button', { name: 'Restore previous text' }).click();
-    assert.equal(await preview.inputValue(), 'My own revised text');
-    const { drafts, tokens } = await page.evaluate(() => globalThis.chatLab);
-    assert.equal(drafts.length, 2);
-    assert.equal(drafts[0].request_id, drafts[1].request_id);
-    assert.equal(drafts[1].captcha_token, 'check-once');
-    assert.equal(tokens.length, 0);
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-    assert.equal(await input.inputValue(), '');
-    assert.deepEqual(errors, []);
-  } finally { await context.close(); }
-}
-
 async function memberOutcome(browser, origin, fixturePage) {
   const { context, errors } = await prepare(browser, { member: true });
   try {
     const page = await fixturePage(context);
     await page.goto(origin + '/chatpage/');
     const input = page.locator(composer);
-    await input.fill('An ordinary Windows question');
+    const question = 'What did I miss this week?';
+    await input.fill(question);
     await input.press('Enter');
     await page.waitForFunction(() => globalThis.chatLab.saved.length === 1
       && globalThis.chatLab.events.some(e => e.event === 'chat_first_frame'));
+    assert.equal(new URL(page.url()).pathname, '/chatpage/');
+    assert.deepEqual(await page.evaluate(() => globalThis.chatLab.tokens.map(t => t.message)), [question]);
     const initial = await page.evaluate(() => ({
       writes: globalThis.chatLab.requests.filter(action => action === 'upsertSavedConversation').length,
       time: globalThis.chatLab.saved[0].updated_at,
@@ -274,8 +191,6 @@ async function returnToAnswer(browser, origin, fixturePage) {
 
 export async function checkChatNavigation(browser, origin, fixturePage) {
   await draftAndOutcome(browser, origin, fixturePage);
-  await guestNeedsTopic(browser, origin, fixturePage);
-  await verifiedPost(browser, origin, fixturePage);
   await memberOutcome(browser, origin, fixturePage);
   await returnToAnswer(browser, origin, fixturePage);
 }

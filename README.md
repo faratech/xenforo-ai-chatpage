@@ -3,83 +3,10 @@
 A React 19 and TypeScript chat interface for XenForo-based sites. It provides
 a streaming AI chat page that runs standalone at `/chatpage/` and embedded in a
 XenForo page, with conversation history, attachments, sharing, feedback,
-text-to-speech and an editable AI forum-post writer.
+and text-to-speech.
 
-Starters leave the composer intact. Windows error codes and KB numbers can
-trigger optional hints in the browser. **Write a support post** opens an
-editor and starts an AI request when there are usable notes. It draws from
-the current draft and short messages you wrote in this chat, including the
-opening issue and recent corrections. It excludes files, assistant replies
-and long logs. Known sensitive patterns are masked locally. Check for private
-details before choosing the action and before copying the result.
-
-With an empty chat, describe the issue in the editor first. You can stop
-generation, edit locally if the service is unavailable, compare a late
-suggestion with your edits, or request a rewrite. Each generation counts
-toward AI usage. Nothing is posted automatically or added to chat history.
-
-## Forum briefing
-
-Eligible members can choose **Briefing** below **New chat** to read a
-short AI-written update. The dedicated page at `/ai/briefing/` preserves
-unsent chat text. One briefing carries up to three separate stories. Each
-has its own heading and explains what changed and what to check next. A
-list at the top jumps to a story. Quiet days and unavailable sources have
-separate messages.
-
-Under a story, **key facts** list the update numbers, builds, versions,
-error codes and CVE ids found in its cited articles. They are copied from
-the articles, not written by AI. An update the release catalog confirms
-also shows its release date and links to the forum's build page and
-Microsoft's article. A line below says why the story was chosen. **Tune**
-offers more or less of its topic, muting the topic, or following its
-update. These choices use no AI and apply from the next briefing. The
-current text stays readable, follow-ups pause, and **Undo** or **Create
-new briefing** is offered. **Also this week** lists other recent articles
-from the same selection, including on days with nothing new to write.
-
-The cited news and tutorial articles are listed as **Sources**, beside
-the text on a wide screen and below it on a phone. Numbered markers after
-each paragraph link to the article behind it. Ask a follow-up below the
-text, start from a suggested question, or choose **Listen** to hear the
-finished edition. Earlier answers stay on the page for the visit.
-**Check for a newer briefing** rechecks the edition without using AI. A new edition
-and each AI follow-up use the normal AI allowance. Listen uses the existing
-speech allowance. A deliberate sidebar open can start the first edition.
-Reloading, returning to a tab or opening a bookmark only checks the current
-edition. If one is available to write, choose **Create briefing**.
-
-The server uses public editorial articles for the writer. It rechecks
-access, dates and article revisions before reusing an edition. It keeps
-one encrypted edition per account for up to 24 hours. It does not cache
-follow-up questions. Briefing content stays out of conversation history,
-sharing and exports. Requests for replies and watched discussions point
-to the native XenForo pages. The reader never loads an activity feed.
-
-Use **Settings** to add or remove topics as chips, mute suggestions or
-disable interest estimates. The forum can use public watches, saved links and recent public
-activity locally. Optional shared classification uses public editorial
-material. Member interests and reading records stay on the forum. Windows
-News and Tutorials begin enabled unless a previous setting says otherwise.
-Security alerts are opt-in. **Manage briefing data** allows individual
-removal of earlier saves and follows and a separate clear of the edition,
-saved items, feedback and viewing history. Topic settings are preserved.
-
-**Write a support post** opens a separate editor. Choose a destination
-and review the exact text and account before selecting **Post thread**.
-A successful security check never submits a post. The forum may hold a
-submission for moderation.
-
-Guests can still copy drafts. When offered, **Sign in to post** opens the
-forum login separately. Return to the original tab within five minutes and
-choose whether to continue the text under the displayed account. Guest
-history is never attached. Posting uses a separate server receipt so a
-connection problem can be checked without submitting the same text again.
-Removing a chat does not remove a published post or reset forum preferences.
-
-An older host can omit `member_forum` entirely. The private UI requires a
-verified account and explicit boolean capabilities. The host must validate
-every action against the current session and current forum permissions.
+Starters preserve the composer and unsent text. Windows error codes and KB
+numbers can trigger optional hints in the browser.
 
 Search results can open the matching message. Use **Previous** and **Next**
 for other matching messages. The latest completed reply also has optional
@@ -234,18 +161,6 @@ Successful responses are JSON objects whose exact shapes are typed in
 | --- | --- |
 | `getUserData` | Verifies identity and returns the CSRF token and optional capabilities. Older responses use a separate capabilities request. |
 | `getUsage` | Returns `UsageData` (login state, tier, used/limit/remaining, reset). |
-| `draftForumPost` | Separate JSON request with `notes`, `request_id`, current identity and CSRF fields, and optional `captcha_token`. Returns `{success: true, post: {title, body}}`. On `captcha_required` only, continue the pending request after verification with the same ID. |
-| `getBriefing` | Read version 3 state and a revalidated edition, if available. No generation. |
-| `writeBriefing` | Request one editorial update or follow-up using the current opaque revision and a unique request ID. |
-| `markBriefingViewed` | Record the visible edition without changing XenForo read markers. |
-| `getBriefingSettings` | Return preferences, topic suggestions and opaque removal keys. |
-| `saveForumPreferences` | Save the current preference revision, topics and independent source choices. |
-| `clearBriefingData` | Remove an earlier save or follow, or clear briefing data while retaining settings. |
-| `getForumDestinations` | Available public discussion forums with usable prefixes. |
-| `previewForumPost` | Server-prepared review and short-lived confirmation for a specific publication request. |
-| `publishForumPost` | One explicit confirmed submission of the reviewed draft, with a separate posting challenge where required. |
-| `getForumPostStatus` | Check a submission ID after uncertain delivery. Never retry a publication automatically. |
-| `assistForumPosts` | Separate reviewed reply drafting for one thread on compatible hosts. |
 | `getChatCapabilities` | Returns capability flags, modes, and attachment limits; older backends leave new features disabled (`normalizeCapabilities`). |
 | `verifyCaptcha` | Body `{ action, token, expected_identity_id }`; returns `{ success }`. |
 | `clientTelemetry` | Fire-and-forget client events (also sent by `src/bootstrap.ts` on load failure). |

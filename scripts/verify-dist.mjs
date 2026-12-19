@@ -158,40 +158,20 @@ for (const file of jsFiles.filter(name => name.endsWith('.js'))) {
   jsGzipSizes.set(file, gzipSync(source, { level: 9 }).byteLength);
 }
 const totalJsGzipBytes = [...jsGzipSizes.values()].reduce((total, size) => total + size, 0);
-// This aggregate deliberately counts every optional route chunk, including
-// member-only support/share/account/export dialogs that are never fetched on
-// the core path. Raised 2026-08-22 from 265 KiB for storage data-loss guards,
-// and 2026-09-28 to 282 KiB for React 19.3, MUI 9.4, and Marked 18 updates.
-// 2026-10-22: 292 KiB includes optional guided support and diagnostic review.
-// Same-dependency baseline measured 284865 gzip bytes; the new functionality
-// adds approximately 13 KiB across all routes. Optional evidence UI stays lazy.
-// 2026-11-02: 293 KiB accommodates reviewed diagnostic paste and contextual
-// approach navigation. The same-dependency clean build measured 298305 bytes;
-// the new build measured 299517 bytes. Startup and chat-window caps below are
-// unchanged. Syntax highlighting was evaluated separately and not included.
-// 2026-11-03: 294 KiB covers the marked patch update and guest ad-slot timing
-// fix. With the same dependencies the clean build was 300031 gzip bytes and
-// the fix measured 300257 bytes. Per-entry limits remain unchanged.
-// 2026-12-16: 210 KiB, down from 294, after guided support was removed; that
-// build measured 195054 gzip bytes.
-// 2026-12-18: the dedicated briefing page brings the all-routes build to
-// ~216 kB. Reserve 2 KiB more for it, with a separate ceiling on the lazy
-// forum UI. Keep the 4 KiB bootstrap and 50 KiB ChatWindow caps unchanged.
-// 2026-12-18: interests and local selection explanations add ~2.7 kB.
-// The split keeps them off guest editor requests. Enforce both paths.
-// The prose reader and its on-demand settings replace the story feed.
-// Keep a little room above the measured ~219 kB, without raising startup caps.
-// 2026-12-18: 218 KiB. Stories, key facts, tuning and the article list add
-// 1989 bytes to the lazy ForumBriefing chunk (220539 to 222528 for all routes).
-// Its own 14 KiB ceiling, the bootstrap and the ChatWindow caps are unchanged.
-const totalJsGzipBudget = 218 * 1024;
+// Keep all routes, the HTML entry graph and the stylesheet independently bounded.
+const totalJsGzipBudget = 200 * 1024;
+const startupJsGzipBudget = 132 * 1024;
+const initialJsGzipBytes = [...jsGzipSizes].reduce((sum, [file, size]) =>
+  sum + (referencedFiles.has('static/js/' + file) ? size : 0), 0);
 if (process.env.CI || totalJsGzipBytes > totalJsGzipBudget) {
   console.log('JavaScript by chunk (gzip bytes)');
   for (const [file, bytes] of [...jsGzipSizes].sort((a, b) => b[1] - a[1])) {
     console.log(String(bytes).padStart(7), file);
   }
-  const initial = [...jsGzipSizes].filter(([file]) => referencedFiles.has('static/js/' + file));
-  console.log('Standalone entry and preloaded scripts (gzip bytes)', initial.reduce((total, [, bytes]) => total + bytes, 0));
+  console.log('Entry and preloaded scripts (gzip bytes)', initialJsGzipBytes);
+}
+if (initialJsGzipBytes > startupJsGzipBudget) {
+  throw new Error('Startup JavaScript budget exceeded: ' + initialJsGzipBytes + ' gzip bytes.');
 }
 if (totalJsGzipBytes > totalJsGzipBudget) {
   throw new Error(
@@ -199,26 +179,6 @@ if (totalJsGzipBytes > totalJsGzipBudget) {
   );
 }
 const mainGzipBytes = jsGzipSizes.get('main.js') ?? Number.POSITIVE_INFINITY;
-const forumChunks = chunkFiles.filter(file => file.startsWith('ForumPostDialog-'));
-if (forumChunks.length !== 1 || html.includes(forumChunks[0])) {
-  throw new Error('Keep the forum editor in one lazy chunk outside both startup preload lists.');
-}
-if (jsGzipSizes.get(forumChunks[0]) > 9 * 1024) {
-  throw new Error('The optional forum UI exceeds 9 KiB gzip.');
-}
-const briefingChunks = chunkFiles.filter(file => file.startsWith('ForumBriefing-'));
-if (briefingChunks.length !== 1 || html.includes(briefingChunks[0])) {
-  throw new Error('Keep Briefing in its own lazy chunk outside both startup preload lists.');
-}
-const briefingBytes = jsGzipSizes.get(briefingChunks[0]);
-const toolChunks = chunkFiles.filter(file => file.startsWith('StoryTools-'));
-if (toolChunks.length !== 1 || html.includes(toolChunks[0])) {
-  throw new Error('Story tools must stay in a separate on-demand chunk.');
-}
-const toolBytes = jsGzipSizes.get(toolChunks[0]);
-if (briefingBytes > 14 * 1024 || toolBytes > 4 * 1024 || totalJsGzipBytes - briefingBytes - toolBytes > 208 * 1024) {
-  throw new Error('The 14 KiB reader, 4 KiB story tools or 208 KiB non-Briefing JavaScript budget was exceeded.');
-}
 if (mainGzipBytes > 4 * 1024) {
   throw new Error(`Stable bootstrap main.js is too large: ${mainGzipBytes} bytes gzip > 4096.`);
 }
@@ -258,6 +218,7 @@ try {
 const importPatterns = [
   /\bfrom\s*(["'])([^"']+)\1/g, // import { x } from "./a.chunk.js"
   /\bimport\s*\(\s*(["'])([^"']+)\1\s*\)/g, // import("./a.chunk.js")
+  /\bimport\s*\(\s*(`)([^`$]+)\1\s*\)/g, // Vite also emits literal template strings
   /(?:^|[^.\w$])import\s*(["'])([^"']+)\1/g, // import"./a.chunk.js"
 ];
 
@@ -276,12 +237,15 @@ const resolveSpecifier = (specifier, importerDir) => {
 
 let importSpecifierCount = 0;
 const jsDir = path.join(dist, 'static/js');
+const graph = new Map();
 for (const file of jsFiles.filter(name => name.endsWith('.js'))) {
   const filePath = path.join(jsDir, file);
   const source = await readFile(filePath, 'utf8');
   if (source.includes('static/css/main.css')) {
     throw new Error(`static/js/${file} dynamically references stable main.css; HTML must load it exactly once.`);
   }
+  const edges = new Set();
+  graph.set(filePath, edges);
   const seen = new Set();
   for (const pattern of importPatterns) {
     for (const match of source.matchAll(pattern)) {
@@ -293,6 +257,7 @@ for (const file of jsFiles.filter(name => name.endsWith('.js'))) {
     if (resolved === null) {
       continue;
     }
+    edges.add(resolved);
     importSpecifierCount += 1;
     if (file !== 'main.js' && path.resolve(resolved) === path.join(jsDir, 'main.js')) {
       throw new Error(`static/js/${file} imports stable main.js; shared application code must remain content hashed.`);
@@ -305,6 +270,16 @@ for (const file of jsFiles.filter(name => name.endsWith('.js'))) {
       );
     }
   }
+}
+
+// Count dynamic imports as well as static ones. A chunk unreferenced by
+// the application should not be published, even if its size fits the budget.
+const reachable = new Set([path.join(jsDir, 'main.js')]);
+for (const file of reachable) {
+  for (const edge of graph.get(file) ?? []) reachable.add(edge);
+}
+for (const file of chunkFiles) {
+  if (!reachable.has(path.join(jsDir, file))) throw new Error('Unreachable JavaScript chunk: ' + file);
 }
 
 // ---------------------------------------------------------------------------
@@ -507,6 +482,9 @@ const validateCssNodes = (nodes, context) => {
 };
 
 const cssText = await readFile(path.join(dist, 'static/css/main.css'), 'utf8');
+if (gzipSync(cssText, { level: 9 }).byteLength > 10 * 1024) {
+  throw new Error('Stylesheet budget exceeded: main.css must fit in 10 KiB gzip.');
+}
 validateCssNodes(parseCssBlock(cssText), '');
 
 console.log(

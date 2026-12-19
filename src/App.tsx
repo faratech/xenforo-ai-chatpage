@@ -7,13 +7,9 @@ import { installCompletionAttentionListeners } from './services/completionNotifi
 import { pwaUpdatePrompt } from './services/pwa';
 import { ENV } from './config/env';
 import type { UserData } from './types';
-import { forumFeatures, type ForumFeatures } from './services/memberForum';
-import type { ForumPost } from './services/forumDraft';
 import './App.css';
 
 interface ChatIdentity {
-  memberForum?: ForumFeatures;
-  forumSignIn?: boolean;
   userAvatar: string;
   userName: string;
   userId: string;
@@ -54,13 +50,6 @@ const App: React.FC<AppProps> = ({
 }) => {
   const domain = ENV.getCurrentDomain();
   const [identity, setIdentity] = useState<ChatIdentity | null>(null);
-  // Explicit guest handoff only. Never bridge chat history or put draft text in a URL.
-  const [handoff, setHandoff] = useState<{ post: ForumPost; from: string; to?: string; expires: number }>();
-  useEffect(() => {
-    if (!handoff) return;
-    const timeout = window.setTimeout(() => setHandoff(undefined), Math.max(0, handoff.expires - Date.now()));
-    return () => window.clearTimeout(timeout);
-  }, [handoff]);
   const [identityError, setIdentityError] = useState('');
   const [revalidating, setRevalidating] = useState(false);
   const [revalidationNotice, setRevalidationNotice] = useState('');
@@ -106,8 +95,6 @@ const App: React.FC<AppProps> = ({
           });
         }
         const nextIdentity: ChatIdentity = {
-          memberForum: resolvedId.startsWith('guest_') ? undefined : forumFeatures(data.member_forum),
-          forumSignIn: data.forum_sign_in === true,
           userAvatar: data.avatar || `${domain}/images/default-avatar.webp`,
           userName: data.name || 'Guest',
           userId: resolvedId,
@@ -115,12 +102,6 @@ const App: React.FC<AppProps> = ({
           ...(data.capabilities !== undefined ? { initialCapabilities: data.capabilities } : {}),
         };
         ChatAPI.setExpectedIdentityId(identityId);
-        setHandoff(current => {
-          if (!current || current.expires <= Date.now()) return;
-          if (current.to) return current.to === identityId ? current : undefined;
-          if (identityId === current.from) return current;
-          return nextIdentity.memberForum?.threads ? { ...current, to: identityId } : undefined;
-        });
         identityRef.current = nextIdentity;
         lastIdentityVerifiedAtRef.current = Date.now();
         setIdentity(nextIdentity);
@@ -361,12 +342,6 @@ const App: React.FC<AppProps> = ({
             userId={identity.userId}
             identityVerificationGeneration={identityVerificationGeneration}
             initialCapabilities={identity.initialCapabilities}
-            memberForum={identity.memberForum}
-            incomingDraft={handoff?.to === identity.identityId ? handoff.post : undefined}
-            discardIncomingDraft={() => setHandoff(undefined)}
-            onCarryDraft={identity.forumSignIn && identity.userId.startsWith('guest_') ? post =>
-              setHandoff(post ? { post, from: identity.identityId, expires: Date.now() + 300_000 } : undefined)
-              : undefined}
           />
         </Suspense>
       </div>

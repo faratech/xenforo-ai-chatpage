@@ -200,11 +200,6 @@ export default defineConfig(({ command, mode }) => {
               // Compress related dialogs together. Keep their dependencies in
               // shared chunks so these optional routes stay off the startup path.
               {
-                name: 'ForumPostDialog',
-                test: /\/src\/(?:components\/(?:ForumPostDialog|ForumPostVerification|ForumPublisher)\.tsx|components\/forumCommon\.ts|services\/forumDraft\.ts)$/,
-                includeDependenciesRecursively: false,
-              },
-              {
                 name: 'PreferencesDialog',
                 test: /\/src\/components\/(AccountDataDialog|ShareLinksDialog|PreferencesDialog)\.tsx$/,
                 includeDependenciesRecursively: false,

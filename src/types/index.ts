@@ -223,8 +223,6 @@ export interface SSEEvent {
 }
 
 export interface UserData {
-  member_forum?: unknown;
-  forum_sign_in?: boolean;
   avatar?: string;
   name?: string;
   user_id?: string | number;
@@ -271,8 +269,6 @@ export interface MessageProps {
 }
 
 export interface ConversationSidebarProps {
-  onBriefing?: () => void;
-  briefingActive?: boolean;
   open: boolean;
   /** True while the verified member's account inventory is incomplete. */
   historyLoading?: boolean;
@@ -334,10 +330,6 @@ export interface InputAreaProps {
 }
 
 export interface ChatWindowProps {
-  memberForum?: import('../services/memberForum').ForumFeatures;
-  onCarryDraft?: (draft: import('../services/forumDraft').ForumPost | null) => void;
-  incomingDraft?: import('../services/forumDraft').ForumPost;
-  discardIncomingDraft?: () => void;
   userAvatar: string;
   userName: string;
   userId: string;

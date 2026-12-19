@@ -22,7 +22,6 @@ const apiMocks = vi.hoisted(() => ({
   setSavedConversationState: vi.fn(),
   deleteSavedConversation: vi.fn(),
   submitChatFeedback: vi.fn(),
-  draftForumPost: vi.fn(),
   createConversationShare: vi.fn(),
   getConversationShare: vi.fn(),
   listConversationShares: vi.fn(),
@@ -59,7 +58,6 @@ vi.mock('../services/api', async importOriginal => {
       setSavedConversationState: apiMocks.setSavedConversationState,
       deleteSavedConversation: apiMocks.deleteSavedConversation,
       submitChatFeedback: apiMocks.submitChatFeedback,
-      draftForumPost: apiMocks.draftForumPost,
       createConversationShare: apiMocks.createConversationShare,
       getConversationShare: apiMocks.getConversationShare,
       listConversationShares: apiMocks.listConversationShares,
@@ -179,7 +177,6 @@ beforeEach(() => {
   apiMocks.setSavedConversationState.mockReset();
   apiMocks.deleteSavedConversation.mockReset().mockResolvedValue({ success: true });
   apiMocks.submitChatFeedback.mockReset().mockResolvedValue({ success: true, feedback: {} });
-  apiMocks.draftForumPost.mockReset().mockRejectedValue(new APIError('Unavailable', { status: 503 }));
   apiMocks.createConversationShare.mockReset().mockResolvedValue({
     success: true,
     share: { id: 'share_1', token: 'share_token_12345678901234567890', expires_at: Date.now() + 86_400_000 },
@@ -855,117 +852,19 @@ describe('ChatWindow state ownership', () => {
     },
   );
 
-  it('asks a guest with only test messages for a topic and makes one paid request after editing', async () => {
-    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Hello, how can I help?', annotations: [] });
-    renderThemed(<ChatWindow userAvatar="" userName="Guest" userId="guest_post_test" />);
-    const input = await screen.findByLabelText('Type your message');
-    fireEvent.change(input, { target: { value: 'Test 1 2 3' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-    await screen.findByText('Hello, how can I help?');
-    fireEvent.change(input, { target: { value: 'Test' } });
-    fireEvent.click(screen.getByLabelText('Chat actions'));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Write a support post' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Forum post draft' }));
-    expect(dialog.getByText(/What should the post be about/)).toBeInTheDocument();
-    expect(apiMocks.draftForumPost).not.toHaveBeenCalled();
-    const body = dialog.getByLabelText('Post preview');
-    expect(body).toHaveValue('');
-    fireEvent.change(body, { target: { value: 'Test' } });
-    fireEvent.click(dialog.getByRole('button', { name: 'Write with AI' }));
-    expect(apiMocks.draftForumPost).not.toHaveBeenCalled();
-    apiMocks.draftForumPost.mockResolvedValueOnce({ title: 'Wi-Fi unavailable', body: 'How can I get my Wi-Fi back?' });
-    fireEvent.change(body, { target: { value: 'Wi-Fi is missing' } });
-    fireEvent.click(dialog.getByRole('button', { name: 'Write with AI' }));
-    await dialog.findByDisplayValue('Wi-Fi unavailable');
-    expect(apiMocks.draftForumPost).toHaveBeenCalledOnce();
-    expect(apiMocks.draftForumPost.mock.calls[0][0]).toEqual(['Wi-Fi is missing']);
-    expect(input).toHaveValue('Test');
-  });
-
-  it('writes a post immediately from redacted notes, keeping the chat and composer intact', async () => {
-    apiMocks.draftForumPost.mockResolvedValueOnce({ title: 'Monitor disappears', body: 'My display failed. What can I check?' });
-    renderThemed(<ChatWindow userAvatar="" userName="Guest" userId="guest_post" />);
-    const input = await screen.findByLabelText('Type your message');
-    fireEvent.change(input, { target: { value: 'Monitor failed. Me@example.org' } });
-    expect(apiMocks.draftForumPost).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Write a support post' }));
-    expect(await screen.findByDisplayValue('Monitor disappears')).toBeInTheDocument();
-    expect(apiMocks.draftForumPost).toHaveBeenCalledOnce();
-    expect(apiMocks.draftForumPost.mock.calls[0][0]).toEqual(['Monitor failed. [REDACTED EMAIL]']);
-    expect(apiMocks.draftForumPost.mock.calls[0][1]).toMatch(/^[a-f0-9]{32}$/);
-    expect(input).toHaveValue('Monitor failed. Me@example.org');
-    expect(apiMocks.sendMessage).not.toHaveBeenCalled();
-    expect(apiMocks.upsertSavedConversation).not.toHaveBeenCalled();
-    expect(clipboardWriteMock).not.toHaveBeenCalled();
-    expect(JSON.stringify(telemetryMocks.reportClientEvent.mock.calls)).not.toContain('Monitor');
-  });
-
-  it('rewrites the edited fallback after a failed request without resending removed text', async () => {
-    renderThemed(<ChatWindow userAvatar="" userName="Guest" userId="guest_retry_post" />);
-    const input = await screen.findByLabelText('Type your message');
-    fireEvent.change(input, { target: { value: 'Teams camera failed. I restarted twice.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Write a support post' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Forum post draft' }));
-    await dialog.findByText(/AI writing is unavailable/);
-    const preview = dialog.getByLabelText<HTMLTextAreaElement>('Post preview');
-    fireEvent.change(preview, { target: { value: preview.value.replace('twice', 'once') } });
-    apiMocks.draftForumPost.mockResolvedValueOnce({ title: 'Camera failed', body: 'I restarted once. What can I check?' });
-    fireEvent.click(dialog.getByRole('button', { name: 'Rewrite with AI' }));
-    await dialog.findByText(/AI draft ready/);
-    expect(apiMocks.draftForumPost).toHaveBeenCalledTimes(2);
-    const [original, rewrite] = apiMocks.draftForumPost.mock.calls;
-    expect(rewrite[1]).not.toBe(original[1]);
-    expect(rewrite[0]).toEqual(['Teams camera failed', 'Teams camera failed.', 'I restarted once.']);
-    expect(input).toHaveValue('Teams camera failed. I restarted twice.');
-  });
-
-  it.each(['Stop', 'Close'])('dispatches just once under Strict Mode and ignores a late result after %s', async action => {
-    let finish!: (post: { title: string; body: string }) => void;
-    apiMocks.draftForumPost.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
-    renderThemed(<StrictMode><ChatWindow userAvatar="" userName="Guest" userId="guest_end_post" /></StrictMode>);
-    const composer = await screen.findByLabelText('Type your message');
-    fireEvent.change(composer, { target: { value: 'My microphone is missing.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Write a support post' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Forum post draft' }));
-    await waitFor(() => expect(apiMocks.draftForumPost).toHaveBeenCalledOnce());
-    const preview = dialog.getByLabelText('Post preview');
-    fireEvent.change(preview, { target: { value: 'Manual edit' } });
-    fireEvent.click(dialog.getByRole('button', { name: action }));
-    expect(apiMocks.draftForumPost.mock.calls[0][2].signal.aborted).toBe(true);
-    await act(async () => { finish({ title: 'Expired result', body: 'Never apply this.' }); });
-    if (action === 'Stop') expect(preview).toHaveValue('Manual edit');
-    else expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.queryByText('Compare AI version')).toBeNull();
-    expect(apiMocks.draftForumPost).toHaveBeenCalledOnce();
-    expect(composer).toHaveValue('My microphone is missing.');
-  });
-
-  it('opens a separate forum post without overwriting or sending an unfinished reply', async () => {
-    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'A private answer', annotations: [] });
-    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_forum_draft" />);
-    const input = await screen.findByLabelText('Type your message');
-    fireEvent.change(input, { target: { value: 'My second screen is missing on Windows 11.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-    await screen.findByText('A private answer');
-    const text = 'Only the laptop screen appeared. name@example.com';
-    fireEvent.change(input, { target: { value: text } });
-    fireEvent.click(screen.getByLabelText('Chat actions'));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Write a support post' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Forum post draft' }));
-    expect(await dialog.findByText(/AI writing is unavailable/)).toBeInTheDocument();
-    expect(apiMocks.draftForumPost.mock.calls[0][0]).toEqual([
-      'My second screen is missing on Windows 11.', 'Only the laptop screen appeared. [REDACTED EMAIL]',
-    ]);
-    expect(dialog.getByLabelText<HTMLTextAreaElement>('Post preview').value).not.toContain('A private answer');
-    expect(dialog.getByLabelText<HTMLTextAreaElement>('Post preview').value).not.toContain('name@example.com');
-    fireEvent.click(dialog.getByRole('button', { name: 'Copy draft' }));
-    await waitFor(() => expect(clipboardWriteMock).toHaveBeenCalledOnce());
-    expect(clipboardWriteMock.mock.calls[0][0]).toContain('Only the laptop screen appeared');
-    expect(clipboardWriteMock.mock.calls[0][0]).not.toMatch(/name@example|private answer/);
-    fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
-    expect(input).toHaveValue(text);
-    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
-  });
+  it.each(['Who replied to me?', 'Give me a rundown', 'Post this', 'Write a support post'])(
+    'keeps the member request "%s" in the current chat', async prompt => {
+      apiMocks.sendMessage.mockResolvedValueOnce({ text: 'A regular chat reply', annotations: [] });
+      renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+      await screen.findByLabelText('History status: Synced');
+      fireEvent.change(screen.getByLabelText('Type your message'), { target: { value: prompt } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+      await screen.findByText('A regular chat reply');
+      expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+      expect(apiMocks.sendMessage.mock.calls[0][0]).toBe(prompt);
+      expect(screen.queryByRole('dialog')).toBeNull();
+    },
+  );
 
   it('uses capability-led starters and records only the selected action id', async () => {
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_starters" />);
