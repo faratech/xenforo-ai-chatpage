@@ -202,12 +202,13 @@ const retainShareTokenInHistory = (token: string): void => {
   history.replaceState({ ...state, wfShareToken: token }, '', url);
 };
 
-const writeConversationUrl = (conversationId: string, mode: 'push' | 'replace'): void => {
+const writeConversationUrl = (conversationId: string | null, mode: 'push' | 'replace'): void => {
   const url = new URL(window.location.href);
   url.searchParams.delete('share');
   url.searchParams.delete('message');
   url.hash = '';
-  url.searchParams.set('conversation', conversationId);
+  if (conversationId) url.searchParams.set('conversation', conversationId);
+  else url.searchParams.delete('conversation');
   const previousState = history.state && typeof history.state === 'object' ? history.state as Record<string, unknown> : {};
   const { wfShareToken: _shareToken, ...rest } = previousState;
   const state = { ...rest, conversationId };
@@ -409,6 +410,28 @@ const createNewConversation = (id: string, welcomeMessage: string): Conversation
     draft: '',
   };
 };
+
+// Reserve an ID for the next turn without creating a row in history. An explicit
+// New chat, a draft, a staged attachment or a message starts a real conversation.
+const emptyComposer = (id: string, welcome: string): Conversation => ({
+  ...createNewConversation(id, welcome), composerOnly: true,
+});
+
+const withoutComposer = (chats: ConversationMap, id: string): ConversationMap => {
+  if (!chats[id]?.composerOnly) return chats;
+  const next = { ...chats };
+  delete next[id];
+  return next;
+};
+
+function newestActive(chats: ConversationMap, exclude?: (id: string) => boolean) {
+  let newest: Conversation | undefined;
+  for (const chat of Object.values(chats)) {
+    if (chat.archivedAt || chat.composerOnly || exclude?.(chat.id)) continue;
+    if (!newest || chat.updatedAt > newest.updatedAt) newest = chat;
+  }
+  return newest;
+}
 
 const assistantCompletionAnnouncement = (content: string): string => {
   const normalized = content.replace(/\s+/g, ' ').trim();
@@ -613,7 +636,7 @@ function useInitialChat(userId: string, welcomeMessage: string) {
       : generateConversationId();
     const conversations = loaded.store.conversations[id]
       ? loaded.store.conversations
-      : { ...loaded.store.conversations, [id]: createNewConversation(id, welcomeMessage) };
+      : { ...loaded.store.conversations, [id]: emptyComposer(id, welcomeMessage) };
     return {
       conversations,
       currentId: id,
@@ -842,7 +865,10 @@ function needsHistoryRenderer(userId: string): boolean {
     // row measurements. Keep real transcripts and permalink recovery gated.
     const raw = localStorage.getItem(keys.store);
     if (!raw || raw.length > 8192) return true;
-    const rows = Object.values(parseStore(raw)?.conversations ?? {});
+    const stored = parseStore(raw);
+    if (!stored) return true;
+    const rows = Object.values(stored.conversations);
+    if (!rows.length) return false;
     const [only] = rows;
     const greeting = only?.messages[0];
     return rows.length !== 1 || only.messages.length !== 1 || !!only.lineage || !!only.cloudRevision
@@ -1203,7 +1229,7 @@ const ChatSession = ({
     lastPersistedConversationsRef.current = merged;
     const result = saveStore(userId, {
       version: 5,
-      conversations: merged,
+      conversations: withoutComposer(merged, currentConversationIdRef.current),
       tombstones: tombstonesRef.current,
       explicitDeletions: explicitDeletionsRef.current,
       pendingServerDeletions: pendingDeletionsRef.current,
@@ -1305,7 +1331,7 @@ const ChatSession = ({
     } else if (!hadPendingPersist && lastPersistedConversationsRef.current === conversations) {
       // Switching conversations without mutating the store only needs the
       // active conversation pointer updated, skipping a full 50-chat write.
-      if (!storageLoadUnavailableRef.current) {
+      if (!storageLoadUnavailableRef.current && !conversations[currentConversationId]?.composerOnly) {
         saveCurrentConversationId(userId, currentConversationId);
       }
     } else {
@@ -1411,6 +1437,18 @@ const ChatSession = ({
     });
   }, [enforceCapWithLocalTrim]);
 
+  const startComposer = useCallback((id: string) => {
+    if (!conversationsRef.current[id]?.composerOnly || currentConversationIdRef.current !== id) return;
+    cloudInitialSelectionResolvedRef.current = true;
+    setConversations(previous => {
+      if (!previous[id]?.composerOnly) return previous;
+      const next = enforceCapWithLocalTrim({ ...previous, [id]: { ...previous[id], composerOnly: undefined } }, id);
+      conversationsRef.current = next;
+      return next;
+    });
+    writeConversationUrl(id, 'replace');
+  }, [enforceCapWithLocalTrim]);
+
   /** Draft edits persist without changing updatedAt, so typing does not reorder history. */
   const setConversationDraft = useCallback((conversationId: string, value: string) => {
     delete pendingDraftsRef.current[conversationId];
@@ -1442,6 +1480,7 @@ const ChatSession = ({
     const conversationId = currentConversationIdRef.current;
     const existing = conversationsRef.current[conversationId];
     if (!existing) return;
+    if (value) startComposer(conversationId);
     const currentDraft = pendingDraftsRef.current[conversationId]?.draft ?? existing.draft;
     if (currentDraft === value) return;
     pendingDraftsRef.current[conversationId] = {
@@ -1453,7 +1492,7 @@ const ChatSession = ({
       persistTimerRef.current = null;
       flushPendingDraftsToState();
     }, PERSIST_DEBOUNCE_MS);
-  }, [flushPendingDraftsToState, messageModule, requestFormatting, setInput]);
+  }, [flushPendingDraftsToState, messageModule, requestFormatting, setInput, startComposer]);
 
   const setComposerAttachmentsForConversation = useCallback((
     conversationId: string,
@@ -1463,6 +1502,7 @@ const ChatSession = ({
     // The synchronous tombstone prevents that response restoring deleted state.
     if (tombstonesRef.current[conversationId] !== undefined) return;
     cloudInitialSelectionResolvedRef.current = true;
+    if (attachments.length) startComposer(conversationId);
     setComposerAttachments(previous => {
       if (tombstonesRef.current[conversationId] !== undefined) return previous;
       const next = { ...previous };
@@ -1471,7 +1511,7 @@ const ChatSession = ({
       composerAttachmentsRef.current = next;
       return next;
     });
-  }, []);
+  }, [startComposer]);
 
   /** Removes only the handles sent by this turn; later additions must survive. */
   const clearSentAttachments = useCallback((conversationId: string, sent: readonly MessageAttachment[]) => {
@@ -1684,10 +1724,8 @@ const ChatSession = ({
     delete next[conversationId];
     let selectedId = currentConversationIdRef.current;
     if (!next[selectedId]) {
-      selectedId = Object.values(next)
-        .filter(conversation => !conversation.archivedAt)
-        .sort((left, right) => right.updatedAt - left.updatedAt)[0]?.id ?? generateConversationId();
-      if (!next[selectedId]) next[selectedId] = createNewConversation(selectedId, welcomeMessage);
+      selectedId = newestActive(next)?.id ?? generateConversationId();
+      if (!next[selectedId]) next[selectedId] = emptyComposer(selectedId, welcomeMessage);
       currentConversationIdRef.current = selectedId;
       requestedConversationIdRef.current = selectedId;
       const selectedDraft = pendingDraftsRef.current[selectedId]?.draft ?? next[selectedId]?.draft ?? '';
@@ -1695,7 +1733,7 @@ const ChatSession = ({
       setCurrentConversationId(selectedId);
       setInput(selectedDraft);
       setShowExamples((next[selectedId]?.messages.length ?? 0) <= 1);
-      writeConversationUrl(selectedId, 'replace');
+      writeConversationUrl(next[selectedId].composerOnly ? null : selectedId, 'replace');
     }
 
     conversationsRef.current = next;
@@ -1914,10 +1952,13 @@ const ChatSession = ({
     setIsListening(false);
   }, []);
 
-  const createAndSelectConversation = useCallback((recoveredDraft?: string) => {
+  const createAndSelectConversation = useCallback((options: { recoveredDraft?: string; empty?: boolean } = {}) => {
+    const { recoveredDraft, empty } = options;
     cloudInitialSelectionResolvedRef.current = true;
+    const previousId = currentConversationIdRef.current;
+    const replace = empty || recoveredDraft !== undefined || conversationsRef.current[previousId]?.composerOnly;
     const id = generateConversationId();
-    const conversation = createNewConversation(id, welcomeMessage);
+    const conversation = empty ? emptyComposer(id, welcomeMessage) : createNewConversation(id, welcomeMessage);
     if (recoveredDraft) {
       conversation.draft = recoveredDraft;
       conversation.draftUpdatedAt = Date.now();
@@ -1929,7 +1970,7 @@ const ChatSession = ({
     }
     setConversations(previous => {
       const cap = recoveredDraft === undefined ? enforceCapWithLocalTrim : enforceConversationCap;
-      const next = cap({ ...previous, [id]: conversation }, id);
+      const next = cap({ ...withoutComposer(previous, previousId), [id]: conversation }, id);
       conversationsRef.current = next;
       return next;
     });
@@ -1942,7 +1983,7 @@ const ChatSession = ({
     setSpeakingMessageId(null);
     setShowExamples(true);
     setAutoFollow(true);
-    writeConversationUrl(id, recoveredDraft === undefined ? 'push' : 'replace');
+    writeConversationUrl(empty ? null : id, replace ? 'replace' : 'push');
   }, [enforceCapWithLocalTrim, setInput, welcomeMessage]);
 
   const handleNewConversation = useCallback(() => {
@@ -1967,6 +2008,10 @@ const ChatSession = ({
     flushPendingDraftsToState();
     stopAudioIfLoaded();
     setSpeakingMessageId(null);
+    const previousId = currentConversationIdRef.current;
+    if (conversationsRef.current[previousId]?.composerOnly) {
+      setConversations(previous => withoutComposer(previous, previousId));
+    }
     currentConversationIdRef.current = conversationId;
     setHydratedConversationId(
       scrollPositionsRef.current[conversationId] !== undefined || pendingMessageTargetRef.current
@@ -1989,6 +2034,20 @@ const ChatSession = ({
       value: selected?.messages.length,
     });
   }, [abortActiveTurn, cancelPendingCaptcha, flushPendingDraftsToState, setInput, stopListening]);
+
+  const selectAfterDeletion = useCallback((survivor?: Conversation) => {
+    pendingMessageTargetRef.current = null;
+    if (survivor) {
+      handleSelectConversation(survivor.id, false, survivor);
+      writeConversationUrl(survivor.id, 'replace');
+    } else {
+      stopListening();
+      stopAudioIfLoaded();
+      setSearchTarget(undefined);
+      setDrawerOpen(false);
+      createAndSelectConversation({ empty: true });
+    }
+  }, [createAndSelectConversation, handleSelectConversation, stopListening]);
 
   const openSearchMatches = useCallback((conversationId: string, ids: string[], index = 0) => {
     const messageId = ids[index];
@@ -2074,14 +2133,9 @@ const ChatSession = ({
     applyConversationMetadata(conversationId, changes);
 
     if (changes.archived && conversationId === currentConversationIdRef.current) {
-      const nextActive = Object.values(conversationsRef.current)
-        .filter(conversation => conversation.id !== conversationId && !conversation.archivedAt)
-        .sort((left, right) => right.updatedAt - left.updatedAt)[0];
+      const nextActive = newestActive(conversationsRef.current, id => id === conversationId);
       if (nextActive) handleSelectConversation(nextActive.id);
-      else if (Object.keys(conversationsRef.current).length < maxConversations()) createAndSelectConversation();
-      // At the cap, keep the newly archived chat selected. Creating a fresh
-      // replacement here would silently evict and queue deletion of a real
-      // archived chat merely because the user organized their history.
+      else createAndSelectConversation({ empty: true });
     }
 
     if (isGuest || before.cloudRevision === undefined) {
@@ -2317,8 +2371,20 @@ const ChatSession = ({
       }
       console.error('Failed to delete server conversation; will retry:', error);
     });
-    if (conversationId === currentConversationIdRef.current) createAndSelectConversation();
-  }, [abortActiveTurn, cancelPendingCaptcha, createAndSelectConversation, deleteCloudConversation, persistScrollPositions, persistStore]);
+  }, [abortActiveTurn, cancelPendingCaptcha, deleteCloudConversation, persistScrollPositions, persistStore]);
+
+  const deleteConversations = useCallback((ids: readonly string[]) => {
+    // Pick once for the whole batch. React may defer the row removals until
+    // after the handler returns, so exclude every confirmed ID explicitly.
+    const removed = new Set(ids);
+    const active = removed.has(currentConversationIdRef.current);
+    const survivor = active ? newestActive(conversationsRef.current, id => removed.has(id)) : undefined;
+    for (const id of removed) {
+      delete pendingDraftsRef.current[id];
+      handleDeleteConversation(id);
+    }
+    if (active) selectAfterDeletion(survivor);
+  }, [handleDeleteConversation, selectAfterDeletion]);
 
   const requestRenameConversation = useCallback((conversationId: string) => {
     const conversation = conversationsRef.current[conversationId];
@@ -2352,21 +2418,22 @@ const ChatSession = ({
 
   const confirmDeleteConversation = useCallback(() => {
     if (!deleteConversationId) return;
-    handleDeleteConversation(deleteConversationId);
     setDeleteConversationId(null);
+    if (!conversationsRef.current[deleteConversationId]) return;
+    deleteConversations([deleteConversationId]);
     setAnnouncement('Conversation deleted.');
     reportClientEvent('conversation_deleted', { outcome: 'single' });
-  }, [deleteConversationId, handleDeleteConversation]);
+  }, [deleteConversationId, deleteConversations]);
 
   const confirmBulkDelete = useCallback(() => {
     const ids = bulkDeleteConversationIds.filter(id => conversationsRef.current[id]);
-    ids.forEach(handleDeleteConversation);
+    deleteConversations(ids);
     setBulkDeleteConversationIds([]);
     if (ids.length) {
       setAnnouncement(`${ids.length} ${ids.length === 1 ? 'conversation' : 'conversations'} deleted.`);
       reportClientEvent('conversation_deleted', { outcome: 'bulk', value: ids.length });
     }
-  }, [bulkDeleteConversationIds, handleDeleteConversation]);
+  }, [bulkDeleteConversationIds, deleteConversations]);
 
   const quiesceCloudSync = useCallback(() => {
     forkControllerRef.current?.abort();
@@ -2403,9 +2470,9 @@ const ChatSession = ({
 
   /**
    * The account-data dialog invokes this only after the server has atomically
-   * deleted the member-owned chat product records. Replace the browser store
-   * with one empty conversation and tombstone every prior id so another open
-   * tab cannot merge deleted history back into this one.
+   * deleted the member-owned chat product records. Empty the browser history
+   * and tombstone every prior id so another open tab cannot merge deleted
+   * history back into this one.
    */
   const handleDeleteAllSavedDataSucceeded = useCallback(async () => {
     stopListening();
@@ -2444,7 +2511,7 @@ const ChatSession = ({
     }
 
     const conversationId = generateConversationId();
-    const freshConversation = createNewConversation(conversationId, welcomeMessage);
+    const freshConversation = emptyComposer(conversationId, welcomeMessage);
     const nextConversations: ConversationMap = { [conversationId]: freshConversation };
 
     tombstonesRef.current = tombstones;
@@ -2484,13 +2551,13 @@ const ChatSession = ({
     setAutoFollow(true);
     setCloudError('');
     setCloudErrorAction(null);
-    writeConversationUrl(conversationId, 'replace');
+    writeConversationUrl(null, 'replace');
 
-    // Persist the tombstoned empty replacement synchronously. This both clears
+    // Persist the deletion markers synchronously. This both clears
     // the current browser and broadcasts the deletion to other open tabs.
     const result = saveStore(userId, {
       version: 5,
-      conversations: nextConversations,
+      conversations: {},
       tombstones,
       explicitDeletions: explicitDeletionsRef.current,
       pendingServerDeletions: {},
@@ -2513,7 +2580,7 @@ const ChatSession = ({
       throw new Error('Browser storage could not be cleared.');
     }
 
-    setAnnouncement('Saved AI chat data was deleted. A new empty chat is ready.');
+    setAnnouncement('Saved AI chat data was deleted. History is empty.');
   }, [abortActiveTurn, cancelPendingCaptcha, quiesceCloudSync, setActivities, setInput, setStreamingState, stopListening, userId, welcomeMessage]);
 
   /**
@@ -2649,6 +2716,7 @@ const ChatSession = ({
               ? selectedBeforeRefresh
               : Object.keys(merged)[0];
           if (!selectedId) throw new Error('Cloud history returned no selectable conversation');
+          if (selectedId !== selectedBeforeRefresh) merged = withoutComposer(merged, selectedBeforeRefresh);
           merged = enforceCapWithLocalTrim(merged, selectedId);
           conversationsRef.current = merged;
           setConversations(merged);
@@ -2659,7 +2727,7 @@ const ChatSession = ({
             inputRef.current = selectedDraft;
             setInput(selectedDraft);
             setShowExamples((merged[selectedId]?.messages.length ?? 0) <= 1);
-            writeConversationUrl(selectedId, 'replace');
+            writeConversationUrl(merged[selectedId]?.composerOnly ? null : selectedId, 'replace');
           }
           if (applyInitialSelection) cloudInitialSelectionResolvedRef.current = true;
           return merged;
@@ -2814,7 +2882,8 @@ const ChatSession = ({
   }, []);
 
   useEffect(() => {
-    if (isGuest) writeConversationUrl(currentConversationIdRef.current, 'replace');
+    const current = currentConversationIdRef.current;
+    if (isGuest) writeConversationUrl(conversationsRef.current[current]?.composerOnly ? null : current, 'replace');
     const handlePopState = () => {
       const conversationId = safeConversationQuery();
       pendingMessageTargetRef.current = safeMessageQuery();
@@ -2897,10 +2966,16 @@ const ChatSession = ({
           composerAttachmentsRef.current = next;
           setComposerAttachments(next);
         }
+        if (deleted(current)) {
+          delete pendingDraftsRef.current[current];
+          const available = { ...conversationsRef.current, ...remote.conversations };
+          selectAfterDeletion(newestActive(available, id => deleted(id) || trimmed(id)));
+          return;
+        }
         // At capacity a replacement can evict the other tab's selection,
         // causing the two tabs to create new chats indefinitely. With no
         // unsaved text, select an existing surviving chat instead.
-        const survivor = !deleted(current) && !inputRef.current && Object.values(remote.conversations)
+        const survivor = !inputRef.current && Object.values(remote.conversations)
           .filter(chat => !deleted(chat.id) && !trimmed(chat.id))
           .sort((a, b) => Number(Boolean(a.archivedAt)) - Number(Boolean(b.archivedAt))
             || b.updatedAt - a.updatedAt)[0];
@@ -2909,13 +2984,13 @@ const ChatSession = ({
           writeConversationUrl(survivor.id, 'replace');
           setErrorMessage('Another tab removed the previous chat from device history. The most recent chat is open.');
         } else {
-          createAndSelectConversation(deleted(current) ? undefined : inputRef.current);
+          createAndSelectConversation({ recoveredDraft: inputRef.current });
         }
       }
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, [abortActiveTurn, cancelPendingCaptcha, createAndSelectConversation, enforceCapWithLocalTrim, handleSelectConversation, stopListening, userId]);
+  }, [abortActiveTurn, cancelPendingCaptcha, createAndSelectConversation, enforceCapWithLocalTrim, handleSelectConversation, selectAfterDeletion, stopListening, userId]);
 
   useEffect(() => {
     // Only the optional header read follows the breakpoint. Explicit /usage
@@ -3119,6 +3194,7 @@ const ChatSession = ({
     }
     dismissUsage();
 
+    startComposer(conversationId);
     const userMessage: Message = {
       id: messageId('_user'),
       role: 'user',
@@ -3478,6 +3554,7 @@ const ChatSession = ({
     setConversationDraft,
     setInput,
     setTurnElapsedMs,
+    startComposer,
     stopListening,
     streamingStore,
     updateConversationById,
@@ -4435,7 +4512,7 @@ const ChatSession = ({
   }, [cleanupTurnstileWidget, persistScrollPositions, userId]);
 
   const sortedConversations = useMemo(
-    () => Object.values(conversations).sort((a, b) => b.updatedAt - a.updatedAt),
+    () => Object.values(conversations).filter(chat => !chat.composerOnly).sort((a, b) => b.updatedAt - a.updatedAt),
     [conversations]
   );
   const relatedApproachesByMessage = useMemo(() => {
@@ -4667,7 +4744,7 @@ const ChatSession = ({
           </button>
           <div className="wf-header-title-wrap">
             <HeadingTag className="wf-header-title">
-              {currentConversation.title}
+              {currentConversation.composerOnly ? 'WindowsForum AI' : currentConversation.title}
             </HeadingTag>
           </div>
           {usageVisible && (

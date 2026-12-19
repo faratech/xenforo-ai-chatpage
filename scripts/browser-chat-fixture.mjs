@@ -217,6 +217,13 @@ export async function prepare(browser, {
         if (!existing) saved.push(row);
         return reply({ success: true, conversation: row });
       }
+      if (action === 'deleteConversation') {
+        if (request.expected_identity_id !== '1'.repeat(64) || request.delete_intent !== 'user_confirmed_v1') {
+          throw new Error('Missing confirmed deletion or identity');
+        }
+        (lab.deleted ??= []).push(request.client_conversation_id);
+        return reply({ success: true });
+      }
       if (action === 'clientTelemetry') { lab.events.push(request); return reply({ success: true }); }
       if (!message) throw new Error('Unexpected chat action ' + action);
       if (lab.restoreProvider) {

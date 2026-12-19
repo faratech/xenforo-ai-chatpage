@@ -415,7 +415,8 @@ export const enforceConversationCap = (
   conversations: ConversationMap,
   keepConversationId: string,
 ): ConversationMap => {
-  const max = maxConversations();
+  // An unlisted composer must not crowd out an archived chat at the cap.
+  const max = maxConversations() + Number(Boolean(conversations[keepConversationId]?.composerOnly));
   const entries = Object.entries(conversations).sort(([idA, a], [idB, b]) => {
     const currentDifference = Number(idB === keepConversationId) - Number(idA === keepConversationId);
     if (currentDifference !== 0) return currentDifference;
@@ -781,8 +782,13 @@ export const saveStore = (
         rawLegacyV4: currentRawLegacyV4,
         parsed: prepared,
       });
-      if (localStorage.getItem(keys.current) !== currentId) {
-        localStorage.setItem(keys.current, currentId);
+      // An idle tab must neither publish its temporary composer nor clear a
+      // valid selection that another tab has just saved.
+      const selected = localStorage.getItem(keys.current);
+      if (prepared.conversations[currentId]) {
+        if (selected !== currentId) localStorage.setItem(keys.current, currentId);
+      } else if (selected && !prepared.conversations[selected]) {
+        localStorage.removeItem(keys.current);
       }
       return { persisted: true, evictedIds, trimmedIds, store: prepared };
     } catch (error) {

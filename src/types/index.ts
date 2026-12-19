@@ -65,6 +65,8 @@ export type Annotation =
 
 export interface Conversation {
   id: string;
+  /** Empty composer. Never saved or listed until the user starts a chat. */
+  composerOnly?: true;
   title: string;
   messages: Message[];
   createdAt: number;

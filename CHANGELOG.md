@@ -12,6 +12,13 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## 2026-12-19 — Deleting the active chat
+
+- Return to the most recent unarchived chat and its draft after deletion.
+  Deleting the last chat leaves history empty across tabs and reloads.
+- Avoid a second reload in Firefox when navigating during the first draft’s
+  formatting download.
+
 ## 2026-12-19 — Chat-only client
 
 - Removed the separate Briefing page, post drafting, and publishing tools.

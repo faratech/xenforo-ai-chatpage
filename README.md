@@ -239,6 +239,11 @@ details. A missing or incomplete record still needs a detail read. A valid
 cache hit preserves any pending server-context reset. If the server has lost
 context it can request history with `history_required` on the same turn.
 
+Deleting the active chat opens the most recent remaining unarchived chat
+and restores its draft. If there are none, the composer stays ready without
+adding an empty row to history. Choosing **New chat**, starting a draft,
+staging an attachment or sending a message creates a history entry.
+
 Clear messages keeps the chat title, pin, archive status and unsent drafts.
 It revokes the chat's share links and removes saved messages and response
 details. Uploaded files retain their own expiry and other branches keep their

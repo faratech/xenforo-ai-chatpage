@@ -39,6 +39,21 @@ describe('lazy release import recovery', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])('distinguishes an in-flight reload from a cancelled navigation (cancelled=%s)', async cancelled => {
+    const { runtime, reload, storedValue } = createRuntime();
+    const prepare = vi.fn((leaving: boolean) => !leaving);
+    const navigation = new Event('beforeunload', { cancelable: true });
+    if (cancelled) navigation.preventDefault();
+    void loadLazyModule(async () => {
+      window.dispatchEvent(navigation);
+      throw new TypeError('error loading dynamically imported module');
+    }, { ...runtime, prepare });
+
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledWith(!cancelled));
+    expect(reload).toHaveBeenCalledTimes(cancelled ? 1 : 0);
+    expect(storedValue()).toBe(cancelled ? '10000' : null);
+  });
+
   it('does not reload while offline', async () => {
     const { runtime, reload } = createRuntime({ online: false });
     const failure = new TypeError('Failed to fetch dynamically imported module');

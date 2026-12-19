@@ -1753,7 +1753,7 @@ describe('authenticated history, feedback, and sharing', () => {
     expect(await screen.findByText(/Welcome to WindowsForum\.com/)).toBeInTheDocument();
     await waitFor(() => {
       const stored = JSON.parse(window.localStorage.getItem('chat_store:v5:42') ?? '{}');
-      expect(stored.conversations.conv_deleted_elsewhere).toBeUndefined();
+      expect(stored.conversations).toEqual({});
       expect(stored.tombstones.conv_deleted_elsewhere).toEqual(expect.any(Number));
     });
     expect(apiMocks.upsertSavedConversation).not.toHaveBeenCalledWith(
@@ -3124,10 +3124,10 @@ describe('authenticated history, feedback, and sharing', () => {
         pendingServerDeletions: Record<string, number>;
       };
       expect(store.conversations.conv_old).toBeUndefined();
-      expect(Object.keys(store.conversations)).toHaveLength(1);
+      expect(store.conversations).toEqual({});
       expect(store.tombstones.conv_old).toEqual(expect.any(Number));
       expect(store.pendingServerDeletions).toEqual({});
-      expect(window.localStorage.getItem('current_conversation_id:v5:42')).not.toBe('conv_old');
+      expect(window.localStorage.getItem('current_conversation_id:v5:42')).toBeNull();
       expect(window.localStorage.getItem('chat_cloud_bootstrap:v1:42')).toBeNull();
       expect(window.localStorage.getItem('chat_scroll_positions:v1:42')).toBeNull();
       expect(window.localStorage.getItem('chat_store_corrupt:v1:42')).toBeNull();
@@ -3344,6 +3344,27 @@ describe('authenticated history, feedback, and sharing', () => {
     expect(window.history.state).toMatchObject({ wfShareToken: tokenB });
   });
 
+  it('deletes a member’s unsent New Chat without deleting the saved chat it returns to', async () => {
+    mockCloudList();
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    await screen.findByText('Cloud answer');
+    fireEvent.click(screen.getAllByRole('button', { name: 'New chat' })[0]);
+    const blank = new URL(location.href).searchParams.get('conversation');
+    expect(blank).toMatch(/^conv_/);
+    expect(blank).not.toBe('conv_cloud');
+    fireEvent.change(screen.getByLabelText('Type your message'), { target: { value: 'Discard this draft' } });
+    fireEvent.click(await screen.findByLabelText('Actions for New Chat'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    await screen.findByText('Cloud answer');
+    expect(screen.getByLabelText('Type your message')).toHaveValue('');
+    expect(localStorage.getItem('current_conversation_id:v5:42')).toBe('conv_cloud');
+    expect(Object.keys(JSON.parse(localStorage.getItem('chat_store:v5:42')!).conversations)).toEqual(['conv_cloud']);
+    expect(apiMocks.deleteConversation.mock.calls).toEqual([[blank]]);
+    expect(apiMocks.deleteSavedConversation).not.toHaveBeenCalled();
+    expect(apiMocks.upsertSavedConversation).not.toHaveBeenCalled();
+  });
+
   it('deletes the synced cloud record after local confirmation', async () => {
     mockCloudList();
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
@@ -3358,6 +3379,8 @@ describe('authenticated history, feedback, and sharing', () => {
       3,
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ));
+    expect(await screen.findByText('No chats yet.')).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('chat_store:v5:42')!).conversations).toEqual({});
   });
 
   it('restores sidebar search focus after Delete is cancelled or confirmed', async () => {

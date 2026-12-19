@@ -890,6 +890,59 @@ async function controlHints(browser) {
   }
 }
 
+async function deleteActiveChat(browser) {
+  const conversations = histories(3);
+  const id = fixtureId(0);
+  conversations[id].draft = 'Keep this unsent draft';
+  const { context, errors } = await prepare(browser, { conversations });
+  try {
+    const first = await open(context, id);
+    const remove = async title => {
+      await first.getByRole('button', { name: 'Actions for ' + title }).click();
+      await first.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+      const dialog = first.getByRole('dialog', { name: 'Delete chat?' });
+      await dialog.getByRole('button', { name: 'Delete' }).click();
+      await dialog.waitFor({ state: 'detached' });
+    };
+    const rows = page => page.evaluate(() =>
+      Object.keys(JSON.parse(globalThis.localStorage.getItem(globalThis.chatLab.key)).conversations));
+    await first.getByRole('button', { name: 'New chat', exact: true }).first().click();
+    const blank = new URL(first.url()).searchParams.get('conversation');
+    assert(blank && blank !== id);
+    const other = await open(context, blank);
+    await first.bringToFront();
+    await remove('New Chat');
+    for (const page of [first, other]) {
+      await page.waitForURL(url => url.searchParams.get('conversation') === id);
+      assert.equal(await page.locator(composer).inputValue(), conversations[id].draft);
+      assert.deepEqual(await rows(page), [id]);
+    }
+    await remove('Chat history 0');
+    for (const page of [first, other]) {
+      await page.getByText('No chats yet.', { exact: true }).waitFor();
+      assert(!new URL(page.url()).searchParams.has('conversation'));
+      assert.deepEqual(await rows(page), []);
+      assert.equal(await page.locator(composer).inputValue(), '');
+    }
+    assert.deepEqual(await first.evaluate(() => globalThis.chatLab.deleted), [blank, id]);
+    assert.deepEqual(await other.evaluate(() => globalThis.chatLab.deleted ?? []), []);
+    await first.reload({ waitUntil: 'domcontentloaded' });
+    await first.getByText('No chats yet.', { exact: true }).waitFor();
+    await first.locator(composer).fill('Start again');
+    await first.waitForURL(url => url.searchParams.has('conversation'));
+    await first.reload({ waitUntil: 'domcontentloaded' });
+    await first.locator(composer).waitFor();
+    assert.equal(await first.locator(composer).inputValue(), 'Start again');
+    assert.equal(await first.evaluate(() => globalThis.sessionStorage.getItem('wf_chat_lazy_reload:v1')), null);
+    const fresh = new URL(first.url()).searchParams.get('conversation');
+    assert(fresh && fresh !== blank && fresh !== id);
+    assert.deepEqual(await rows(first), [fresh]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
 async function trim(browser, count) {
   const { context, errors } = await prepare(browser, { conversations: histories(5, count) });
   try {
@@ -1143,6 +1196,7 @@ try {
       await composerLayout(browser);
       await composerLayout(browser, true);
       await controlHints(browser);
+      await deleteActiveChat(browser);
       await trim(browser, 49);
       await trim(browser, 50);
       await pinnedOverflow(browser);

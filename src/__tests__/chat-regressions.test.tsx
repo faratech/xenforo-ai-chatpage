@@ -635,6 +635,115 @@ describe('composer work', () => {
   });
 });
 
+describe('active chat deletion', () => {
+  const user = 'guest_delete';
+  const currentKey = 'current_conversation_id:v5:' + user;
+  const mount = () => renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId={user} />);
+  const seed = (ids: string[], current: string) => {
+    const conversations = Object.fromEntries(ids.map((id, i) => [id, {
+      id, title: id === 'conv_new' ? 'New Chat' : id, createdAt: 100 + i, updatedAt: 100 + i,
+      messages: [{ id: id + '_welcome', role: 'ai', rawContent: 'Welcome', timestamp: 100 + i }],
+      ...(id === 'conv_archive' && { archivedAt: 200 }),
+      ...(id === 'conv_keep' && { draft: 'Unsent work', draftUpdatedAt: 1234 }),
+    }]));
+    localStorage.setItem('chat_store:v5:' + user, JSON.stringify({
+      version: 5, conversations, tombstones: {}, pendingServerDeletions: {}, trimmed: {},
+    }));
+    localStorage.setItem(currentKey, current);
+    window.history.replaceState(null, '', '/pages/ai/?conversation=' + current + '&keep=1');
+  };
+  const deleteNew = async () => {
+    fireEvent.click(await screen.findByLabelText('Actions for New Chat'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete chat?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  };
+
+  it('restores the newest unarchived chat and its draft without adding a history or Back entry', async () => {
+    seed(['conv_old', 'conv_keep', 'conv_archive', 'conv_new'], 'conv_new');
+    mount();
+    const entries = history.length;
+    await deleteNew();
+    expect(composer()).toHaveValue('Unsent work');
+    expect(localStorage.getItem(currentKey)).toBe('conv_keep');
+    expect(location.search).toBe('?conversation=conv_keep&keep=1');
+    expect(history.length).toBe(entries);
+    expect(Object.keys(readStore(user).conversations).sort()).toEqual(['conv_archive', 'conv_keep', 'conv_old']);
+    expect(apiMocks.deleteConversation.mock.calls).toEqual([['conv_new']]);
+  });
+
+  it('leaves an empty composer after the last deletion, including after reload, until there is a draft', async () => {
+    seed(['conv_new'], 'conv_new');
+    const first = mount();
+    await deleteNew();
+    expect(readStore(user).conversations).toEqual({});
+    expect(readStore(user).tombstones.conv_new).toBeDefined();
+    expect(localStorage.getItem(currentKey)).toBeNull();
+    expect(location.search).toBe('?keep=1');
+    expect(await screen.findByText('No chats yet.')).toBeInTheDocument();
+    first.unmount();
+    const second = mount();
+    expect(await screen.findByText('No chats yet.')).toBeInTheDocument();
+    expect(composer()).toHaveValue('');
+    expect(readStore(user).conversations).toEqual({});
+    fireEvent.change(composer(), { target: { value: 'A new draft' } });
+    second.unmount();
+    const id = localStorage.getItem(currentKey)!;
+    expect(id).toMatch(/^conv_/);
+    expect(id).not.toBe('conv_new');
+    expect(Object.keys(readStore(user).conversations)).toEqual([id]);
+    mount();
+    expect(composer()).toHaveValue('A new draft');
+    expect(apiMocks.deleteConversation).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the current input and location when deleting a different chat', async () => {
+    seed(['conv_keep', 'conv_new'], 'conv_keep');
+    mount();
+    fireEvent.change(composer(), { target: { value: 'Edit in progress' } });
+    await deleteNew();
+    expect(composer()).toHaveValue('Edit in progress');
+    expect(location.search).toBe('?conversation=conv_keep&keep=1');
+    expect(Object.keys(readStore(user).conversations)).toEqual(['conv_keep']);
+  });
+
+  it('keeps archived history intact and sends the next message with a fresh ID', async () => {
+    seed(['conv_archive', 'conv_new'], 'conv_new');
+    mount();
+    await deleteNew();
+    expect(await screen.findByText('No chats yet.')).toBeInTheDocument();
+    expect(Object.keys(readStore(user).conversations)).toEqual(['conv_archive']);
+    expect(readStore(user).conversations.conv_archive.archivedAt).toBe(200);
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Fresh reply', annotations: [] });
+    sendText('Fresh question');
+    await screen.findByText('Fresh reply');
+    const fresh = localStorage.getItem(currentKey)!;
+    expect(fresh).toMatch(/^conv_/);
+    expect(['conv_archive', 'conv_new']).not.toContain(fresh);
+    expect(apiMocks.sendMessage.mock.calls[0][1].conversationId).toBe(fresh);
+    expect(Object.keys(readStore(user).conversations).sort()).toEqual(['conv_archive', fresh].sort());
+    expect(readStore(user).conversations[fresh].composerOnly).toBeUndefined();
+  });
+
+  it('chooses once after a bulk deletion, skipping all selected rows and archives', async () => {
+    seed(['conv_keep', 'conv_new', 'conv_other', 'conv_archive'], 'conv_new');
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Select' }));
+    for (const name of ['New Chat', 'conv_other']) {
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select ' + name }));
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selected chats' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete selected chats?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete selected' }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(composer()).toHaveValue('Unsent work');
+    expect(localStorage.getItem(currentKey)).toBe('conv_keep');
+    expect(Object.keys(readStore(user).conversations).sort()).toEqual(['conv_archive', 'conv_keep']);
+    expect(apiMocks.deleteConversation.mock.calls.flat().sort()).toEqual(['conv_new', 'conv_other']);
+  });
+});
+
 describe('cross-tab deletion propagation', () => {
   it('does not resave repeated automatic replacements until a local action or a page-hide flush', async () => {
     const user = 'guest_repeat';
@@ -714,7 +823,8 @@ describe('cross-tab deletion propagation', () => {
 
     await waitFor(() => expect(screen.queryByText('First answer')).not.toBeInTheDocument());
     expect(await screen.findByText(/Welcome to WindowsForum\.com/)).toBeInTheDocument();
-    await waitFor(() => expect(readStore('42').conversations[conversationId]).toBeUndefined());
+    await waitFor(() => expect(readStore('42').conversations).toEqual({}));
+    expect(apiMocks.deleteConversation).not.toHaveBeenCalled();
   });
 
   it('cancels a parked CAPTCHA turn when another tab deletes the chat', async () => {

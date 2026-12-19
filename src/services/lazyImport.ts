@@ -13,9 +13,9 @@ export const mayReloadChat = () => window.dispatchEvent(new Event('wf-chat-save-
 // Keep its recovery notice through account changes or a switch to a share.
 export let reloadDeferred = false;
 
-const prepareRecovery = () => {
+const prepareRecovery = (leaving: boolean) => {
   if (reloadDeferred) return false;
-  if (mayReloadChat()) return true;
+  if (!leaving && mayReloadChat()) return true;
   reloadDeferred = true;
   window.dispatchEvent(new Event('wf-chat-reload-deferred'));
   return false;
@@ -25,7 +25,7 @@ interface LazyImportRecoveryRuntime {
   online: boolean;
   now: () => number;
   storage: Pick<Storage, 'getItem' | 'setItem'>;
-  prepare?: () => boolean;
+  prepare?: (leaving: boolean) => boolean;
   reload: () => void;
 }
 
@@ -93,13 +93,21 @@ export const loadLazyModule = async <T>(
   loader: () => Promise<T>,
   runtime: LazyImportRecoveryRuntime | null = browserRuntime(),
 ): Promise<T> => {
+  // Firefox reports an import cancelled by a user reload just like a stale
+  // chunk. Listen only during the import so recovery cannot race navigation.
+  let navigation: Event | undefined;
+  const leaving = (event: Event) => { navigation = event; };
+  const target = typeof window === 'undefined' ? null : window;
+  target?.addEventListener('beforeunload', leaving);
   try {
     return await loader();
   } catch (error) {
     if (!isChunkLoadError(error) || !runtime) throw error;
     // Do not unmount the chat or consume the recovery attempt if a turn,
     // unsaved draft, upload or editor vetoed navigation.
-    if (runtime.prepare && !runtime.prepare()) return new Promise<T>(() => undefined);
+    if (runtime.prepare && !runtime.prepare(!!navigation && !navigation.defaultPrevented)) {
+      return new Promise<T>(() => undefined);
+    }
     if (!claimRecoveryReload(runtime)) throw error;
 
     try {
@@ -108,6 +116,8 @@ export const loadLazyModule = async <T>(
       throw error;
     }
 
-    return await new Promise<T>(() => undefined);
+    return new Promise<T>(() => undefined);
+  } finally {
+    target?.removeEventListener('beforeunload', leaving);
   }
 };

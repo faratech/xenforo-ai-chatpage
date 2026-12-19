@@ -930,6 +930,16 @@ describe('storage data-loss guards', () => {
     parseSpy.mockRestore();
   });
 
+  it('a tab with no active row can clear a deleted ID but preserves a valid selection in a peer', () => {
+    const keys = storageKeys('42');
+    storage.setItem(keys.current, 'conv_deleted');
+    saveStore('42', emptyStore(), 'conv_composer');
+    expect(storage.getItem(keys.current)).toBeNull();
+    saveStore('42', { ...emptyStore(), conversations: { conv_real: conversation('conv_real', 100) } }, 'conv_real');
+    saveStore('42', emptyStore(), 'conv_composer');
+    expect(storage.getItem(keys.current)).toBe('conv_real');
+  });
+
   it('saveCurrentConversationId updates only the current pointer key', () => {
     const keys = storageKeys('42');
     const setItemSpy = vi.spyOn(storage, 'setItem');
