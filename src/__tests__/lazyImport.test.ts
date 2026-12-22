@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   LAZY_IMPORT_RELOAD_COOLDOWN_MS,
   loadLazyModule,
+  loadOptionalModule,
   shouldRecoverLazyImport,
 } from '../services/lazyImport';
 
@@ -122,6 +123,21 @@ describe('lazy release import recovery', () => {
       pending.then(() => 'settled', () => 'settled'),
       Promise.resolve('pending'),
     ])).toBe('pending');
+  });
+
+  it('leaves the chat mounted and asks for a reload when an optional surface cannot load', async () => {
+    const { runtime, reload } = createRuntime({ online: false });
+    const notify = vi.fn();
+    window.addEventListener('wf-chat-reload-deferred', notify);
+    const pending = loadOptionalModule(
+      () => Promise.reject(new TypeError('Failed to fetch dynamically imported module')),
+      runtime,
+    );
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce());
+    window.removeEventListener('wf-chat-reload-deferred', notify);
+    expect(reload).not.toHaveBeenCalled();
+    expect(await Promise.race([pending.then(() => 'settled', () => 'settled'), Promise.resolve('pending')]))
+      .toBe('pending');
   });
 
   it('allows a later release recovery after the bounded cooldown', () => {

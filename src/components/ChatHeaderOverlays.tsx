@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BannerAlert } from './StartupPrimitives';
 import { Icon } from './icons';
+import { focusFirstMenuItem, moveMenuFocus } from '../utils/menuFocus';
 
 function useAnchoredOverlay(
   anchorEl: HTMLElement | null,
@@ -204,24 +205,11 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
 
   useEffect(() => {
     if (!anchorEl) return;
-    const first = menuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)');
-    first?.focus();
+    focusFirstMenuItem(menuRef.current);
   }, [anchorEl]);
 
   if (!anchorEl) return null;
   const container = document.getElementById('wf-chat-window') ?? document.body;
-
-  const handleMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)') ?? []);
-    if (!items.length) return;
-    event.preventDefault();
-    const activeIndex = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (event.key === 'Home') items[0].focus();
-    else if (event.key === 'End') items[items.length - 1].focus();
-    else if (event.key === 'ArrowDown') items[(activeIndex + 1 + items.length) % items.length].focus();
-    else items[(activeIndex - 1 + items.length) % items.length].focus();
-  };
 
   return createPortal(
     <div
@@ -232,7 +220,7 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
       aria-label="Chat actions"
       tabIndex={-1}
       style={{ top: pos.top, left: pos.left, minWidth: 216 }}
-      onKeyDown={handleMenuKeyDown}
+      onKeyDown={moveMenuFocus}
     >
       {hasTranscript && (
         <>

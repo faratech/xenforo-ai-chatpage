@@ -63,8 +63,10 @@ describe('chat preferences dialog', () => {
     await waitFor(() => expect(mocks.prompt).toHaveBeenCalledTimes(1));
     expect(await screen.findByText('WindowsForum AI was added to this device.')).toBeInTheDocument();
 
-    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Voice' }));
-    fireEvent.click(await screen.findByRole('option', { name: 'Cedar' }));
+    const voice = screen.getByRole('combobox', { name: 'Voice' });
+    // Only the browser's own control handles the keyboard and Escape by itself.
+    expect(voice.tagName).toBe('SELECT');
+    fireEvent.change(voice, { target: { value: 'cedar' } });
     expect(mocks.save).toHaveBeenCalledWith({ voice: 'cedar', speed: 1 });
     expect(mocks.configure).toHaveBeenCalledWith({ voice: 'cedar', speed: 1 });
   });

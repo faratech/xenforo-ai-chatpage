@@ -78,6 +78,17 @@ describe('reviewed Windows diagnostic files', () => {
     expect(suggestion.text).toBe('C:\\Users\\[REDACTED]\\Desktop\\report.log\ntoken=[REDACTED]');
   });
 
+  it.each([
+    ['Authorization: Basic dXNlcjpwYXNz', 'Authorization: [REDACTED]'],
+    ['Proxy-Authorization: NTLM TlRMTVNTUAAB', 'Proxy-Authorization: [REDACTED]'],
+    ['authorization: Token 0123abcd', 'authorization: [REDACTED]'],
+    ['Authorization: Digest username="alice", realm="x", response="6629fae"', 'Authorization: [REDACTED]'],
+    ['token: Basic\nBuild=26100', 'token: [REDACTED]\nBuild=26100'],
+  ])('redacts the credential after its scheme: %s', (source, expected) => {
+    expect(suggestDiagnosticRedactions(source)).toEqual({ text: expected, count: 1 });
+    expect(suggestDiagnosticRedactions(expected).count).toBe(0);
+  });
+
   it('rejects an oversized original before reading it', async () => {
     await expect(readDiagnosticFile(new File(['12345'], 'large.log'), 4)).rejects.toThrow(/original file exceeds/);
   });

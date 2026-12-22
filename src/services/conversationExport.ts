@@ -81,7 +81,7 @@ const annotationMarkdown = (annotation: Annotation): string => {
   try {
     const url = new URL(annotation.url);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return label;
-    return `[${label}](${url.href.replace(/\)/g, '%29')})`;
+    return `[${label}](${url.href.replace(/\(/g, '%28').replace(/\)/g, '%29')})`;
   } catch {
     return label;
   }

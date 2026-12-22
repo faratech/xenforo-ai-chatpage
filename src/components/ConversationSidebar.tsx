@@ -4,6 +4,7 @@ import { latestAnswer } from '../services/localMessages';
 import { useCompactLayout } from './StartupPrimitives';
 import { BrandMark, Icon } from './icons';
 import type { Conversation, ConversationSidebarProps } from '../types';
+import { focusFirstMenuItem, moveMenuFocus } from '../utils/menuFocus';
 
 
 
@@ -289,11 +290,29 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
     if (shortcutFocusPendingRef.current) {
       shortcutFocusPendingRef.current = false;
       requestAnimationFrame(() => mobileSearchRef.current?.focus());
+    } else {
+      drawerPaperRef.current?.focus();
     }
+  }, [mobileLayout, open]);
+
+  useEffect(() => {
+    if (!mobileLayout || !open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !menuState) {
+      // The row menu, or a dialog opened from it, sits above the drawer.
+      if (menuState || document.querySelector('.wf-dialog-surface[data-open="true"]')) return;
+      if (event.key === 'Escape') {
         event.preventDefault();
         onClose();
+      } else if (event.key === 'Tab') {
+        const drawer = drawerPaperRef.current;
+        const controls = drawer?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), a[href]');
+        if (!drawer || !controls?.length) return;
+        const active = document.activeElement;
+        const outside = !drawer.contains(active);
+        const edge = event.shiftKey ? controls[0] : controls[controls.length - 1];
+        if (!outside && active !== edge && !(event.shiftKey && active === drawer)) return;
+        event.preventDefault();
+        controls[event.shiftKey ? controls.length - 1 : 0].focus();
       }
     };
     document.addEventListener('keydown', onKeyDown);
@@ -302,6 +321,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
 
   useEffect(() => {
     if (menuState) {
+      focusFirstMenuItem(menuContainerRef.current);
       const onPointerDown = (event: MouseEvent) => {
         if (
           menuContainerRef.current
@@ -314,6 +334,12 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.key === 'Escape') {
           event.preventDefault();
+          pendingMenuFocusRef.current = {
+            mobile: Boolean(menuState.anchor.closest('.wf-history-mobile-drawer')),
+            trigger: menuState.anchor,
+            conversationId: menuState.conversation.id,
+            fallbackIds: [],
+          };
           setMenuState(null);
         }
       };
@@ -1090,6 +1116,7 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
       aria-label={`Actions for ${menuState.conversation.title}`}
       className="wf-floating-menu"
       style={menuStyle}
+      onKeyDown={moveMenuFocus}
     >
       {onPinConversation && !menuState.conversation.archivedAt && (
         <button

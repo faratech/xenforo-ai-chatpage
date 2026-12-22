@@ -146,6 +146,9 @@ const utf8Length = (value: string): number => encoder.encode(value).length;
 export const markdownToSpeechText = (markdown: string): string => {
   if (!markdown) return '';
   return markdown
+    // Inline citation tokens (see normalizeAssistantMarkup) are not speakable.
+    // A cut-off token has no closing mark, so it ends at the next space.
+    .replace(/\uE200[A-Za-z]*(?:\uE202(?:[^\uE200\uE201]*\uE201|\S*))?/g, ' ')
     // Fenced code blocks are not speakable; drop them entirely.
     .replace(/```[\s\S]*?(?:```|$)/g, ' ')
     // Images before links: keep the alt text.

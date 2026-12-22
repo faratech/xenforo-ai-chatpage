@@ -1213,7 +1213,9 @@ export class ChatAPI {
           error.message,
           partialText,
           annotations,
-          responseId
+          responseId,
+          partialText ? 'stream_truncated' : 'stream_no_terminal',
+          diagnostics()
         );
       }
 
@@ -1221,7 +1223,9 @@ export class ChatAPI {
         error instanceof Error ? error.message : 'Streaming response failed',
         partialText,
         annotations,
-        responseId
+        responseId,
+        partialText ? 'stream_truncated' : 'stream_no_terminal',
+        diagnostics()
       );
     } finally {
       firstByte.clear();

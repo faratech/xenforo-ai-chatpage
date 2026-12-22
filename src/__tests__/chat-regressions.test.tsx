@@ -70,6 +70,7 @@ vi.mock('../services/speech', () => ({
     configure: apiMocks.configureTTS,
   },
   TTS_VOICES: ['alloy', 'cedar'],
+  configureSpeechRecognition: (recognition: unknown) => recognition,
   saveStoredTTSPreferences: (preferences: { voice: string; speed: number }) => preferences,
 }));
 
@@ -741,6 +742,147 @@ describe('active chat deletion', () => {
     expect(localStorage.getItem(currentKey)).toBe('conv_keep');
     expect(Object.keys(readStore(user).conversations).sort()).toEqual(['conv_archive', 'conv_keep']);
     expect(apiMocks.deleteConversation.mock.calls.flat().sort()).toEqual(['conv_new', 'conv_other']);
+  });
+});
+
+describe('bulk archive', () => {
+  it('moves once, to a chat that is not being archived', async () => {
+    const user = 'guest_bulk_archive';
+    const ids = ['conv_keep', 'conv_a', 'conv_b', 'conv_open'];
+    localStorage.setItem('chat_store:v5:' + user, JSON.stringify({
+      version: 5, tombstones: {}, pendingServerDeletions: {}, trimmed: {},
+      conversations: Object.fromEntries(ids.map((id, i) => [id, {
+        id, title: id, createdAt: 100 + i, updatedAt: 100 + i,
+        messages: [{ id: id + '_welcome', role: 'ai', rawContent: 'Welcome', timestamp: 100 + i }],
+      }])),
+    }));
+    localStorage.setItem('current_conversation_id:v5:' + user, 'conv_open');
+    window.history.replaceState(null, '', '/pages/ai/?conversation=conv_open');
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId={user} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Select' }));
+    for (const id of ['conv_a', 'conv_b', 'conv_open']) {
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select ' + id }));
+    }
+    const push = vi.spyOn(window.history, 'pushState');
+    fireEvent.click(screen.getByRole('button', { name: 'Archive selected chats' }));
+    await waitFor(() => expect(location.search).toBe('?conversation=conv_keep'));
+    expect(push).toHaveBeenCalledOnce();
+    push.mockRestore();
+    await waitFor(() => expect(Object.values(readStore(user).conversations)
+      .filter(chat => chat.archivedAt).map(chat => chat.id).sort()).toEqual(['conv_a', 'conv_b', 'conv_open']));
+  });
+});
+
+describe('dictation', () => {
+  class FakeRecognition {
+    static current: FakeRecognition;
+    onresult: ((event: unknown) => void) | null = null;
+    onerror: ((event: unknown) => void) | null = null;
+    onend: (() => void) | null = null;
+    start = vi.fn();
+    stop = vi.fn();
+    abort = vi.fn();
+    constructor() { FakeRecognition.current = this; }
+    hear(...phrases: string[]) {
+      act(() => this.onresult?.({ results: phrases.map(transcript => [{ transcript }]) }));
+    }
+  }
+  const begin = async (user = 'guest_dictation') => {
+    window.SpeechRecognition = FakeRecognition as unknown as typeof window.SpeechRecognition;
+    await bootWithExchange(user);
+    fireEvent.click(screen.getByRole('button', { name: 'Start voice input' }));
+    await waitFor(() => expect(FakeRecognition.current.start).toHaveBeenCalledOnce());
+    return FakeRecognition.current;
+  };
+  afterEach(() => { delete window.SpeechRecognition; });
+
+  it('keeps what was said before the browser restarted recognition', async () => {
+    const recognition = await begin();
+    recognition.hear('my printer is offline');
+    act(() => recognition.onend?.());
+    expect(recognition.start).toHaveBeenCalledTimes(2);
+    recognition.hear('since the update');
+    expect(composer()).toHaveValue('my printer is offline since the update');
+  });
+
+  it('accepts the final words after Stop, then ignores the ended session', async () => {
+    const recognition = await begin();
+    recognition.hear('blue');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop voice input' }));
+    expect(recognition.stop).toHaveBeenCalledOnce();
+    recognition.hear('blue screen');
+    expect(composer()).toHaveValue('blue screen');
+    act(() => recognition.onend?.());
+    recognition.hear('late');
+    expect(composer()).toHaveValue('blue screen');
+  });
+
+  it('does not refill the composer after sending', async () => {
+    const recognition = await begin();
+    recognition.hear('second question');
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Second answer', annotations: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    recognition.hear('second question');
+    act(() => recognition.onerror?.({ error: 'aborted' }));
+    act(() => recognition.onend?.());
+    await screen.findByText('Second answer');
+    expect(composer()).toHaveValue('');
+    expect(screen.queryByText(/Voice input stopped/)).toBeNull();
+    expect(recognition.start).toHaveBeenCalledOnce();
+  });
+
+  it('does not write into a chat opened while dictating', async () => {
+    const recognition = await begin();
+    recognition.hear('for the first chat');
+    fireEvent.click(screen.getAllByRole('button', { name: /New chat/i })[0]);
+    expect(composer()).toHaveValue('');
+    recognition.hear('for the first chat only');
+    expect(composer()).toHaveValue('');
+  });
+});
+
+describe('removing an attachment while switching chats', () => {
+  it('does not bring the deleted file back', async () => {
+    const uploaded = { id: 'att_' + 'e'.repeat(32), name: 'remove.csv', mime: 'text/csv', size: 3, expires_at: Date.now() + 60_000 };
+    apiMocks.uploadChatAttachment.mockResolvedValueOnce({ success: true, attachment: uploaded });
+    let finish!: () => void;
+    apiMocks.deleteChatAttachment.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ success: true, deferred_cleanup: false });
+    }));
+    const { container } = await bootWithExchange('42');
+    const first = new URL(location.href).searchParams.get('conversation')!;
+    await screen.findByRole('region', { name: 'File attachment drop zone' });
+    fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]')!, {
+      target: { files: [new File(['csv'], uploaded.name, { type: uploaded.mime })] },
+    });
+    fireEvent.click(await screen.findByLabelText('Remove remove.csv'));
+    fireEvent.click(screen.getAllByRole('button', { name: /New chat/i })[0]);
+    expect(new URL(location.href).searchParams.get('conversation')).not.toBe(first);
+    await act(async () => { finish(); });
+    fireEvent.click(screen.getAllByText('First question').find(node => node.closest('button'))!.closest('button')!);
+    await waitFor(() => expect(new URL(location.href).searchParams.get('conversation')).toBe(first));
+    await screen.findByRole('region', { name: 'File attachment drop zone' });
+    expect(screen.queryByText(/remove\.csv/)).toBeNull();
+  });
+});
+
+describe('account save of provider metadata', () => {
+  it('submits citations the account accepts and keeps the full local answer', async () => {
+    const annotations = Array.from({ length: 25 }, (_, i) => ({
+      type: 'url_citation' as const, url: 'https://de.wikipedia.org/wiki/Über_' + i, title: ' Über\n' + i + ' ',
+    }));
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Cited answer', annotations });
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    await screen.findByPlaceholderText(/Describe the problem|Reply/);
+    sendText('Cite it');
+    await screen.findByText('Cited answer');
+    await waitFor(() => expect(apiMocks.upsertSavedConversation).toHaveBeenCalled(), { timeout: 4000 });
+    const saved = apiMocks.upsertSavedConversation.mock.lastCall![0].messages.at(-1).annotations;
+    expect(saved).toHaveLength(20);
+    expect(saved[0]).toEqual({ type: 'url_citation', url: 'https://de.wikipedia.org/wiki/%C3%9Cber_0', title: 'Über 0' });
+    const local = Object.values(readStore('42').conversations)[0].messages;
+    expect(local[local.length - 1].annotations).toHaveLength(25);
+    expect(await screen.findByLabelText('History status: Synced')).toBeInTheDocument();
   });
 });
 

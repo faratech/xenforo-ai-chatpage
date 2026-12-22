@@ -96,6 +96,13 @@ describe('markdownToSpeechText', () => {
     expect(text).not.toContain('https://');
   });
 
+  it('never speaks citation markup, finished or cut off', () => {
+    const cite = '\uE200cite\uE202https://learn.microsoft.com/x\uE201';
+    expect(markdownToSpeechText('Turn it off.' + cite + ' Done.')).toBe('Turn it off. Done.');
+    expect(markdownToSpeechText('Stop here.\uE200cite\uE202https://learn.micro')).toBe('Stop here.');
+    expect(markdownToSpeechText('One \uE200cite\uE202https://a.example then two.' + cite)).toBe('One then two.');
+  });
+
   it('returns empty text for empty or code-only markdown', () => {
     expect(markdownToSpeechText('')).toBe('');
     expect(markdownToSpeechText('```\nonly code\n```')).toBe('');

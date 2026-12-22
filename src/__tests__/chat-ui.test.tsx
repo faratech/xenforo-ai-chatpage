@@ -902,6 +902,20 @@ describe('ChatWindow state ownership', () => {
     }));
   });
 
+  it.each([true, false])('reports a network failure only if the page stays open (leaves=%s)', async leaves => {
+    apiMocks.listSavedConversations.mockRejectedValueOnce(new APIError('Network request failed', {
+      code: 'network_error', retryable: true,
+    }));
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    await screen.findByLabelText('History status: Sync paused');
+    const failures = () => telemetryMocks.reportClientEvent.mock.calls.filter(([event]) => event === 'sync_failed');
+    // A reload aborts the request first and hides the page afterwards.
+    expect(failures()).toEqual([]);
+    if (leaves) act(() => { window.dispatchEvent(new Event('pagehide')); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 2200)); });
+    expect(failures()).toHaveLength(leaves ? 0 : 1);
+  });
+
   it('offers a reload instead of a futile retry when the secure page token is stale', async () => {
     apiMocks.listSavedConversations.mockRejectedValueOnce(new APIError('csrf unavailable', {
       status: 403,
@@ -3671,6 +3685,26 @@ describe('message scrolling', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     await screen.findByLabelText('Stop generation');
     expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull();
+  });
+
+  it('stops following a streaming answer as soon as the reader moves up', async () => {
+    apiMocks.sendMessage.mockReturnValueOnce(new Promise(() => {}));
+    renderThemed(<ChatWindow userAvatar="" userName="Guest" userId="guest_follow" />);
+    const pane = await findPane();
+    fireEvent.change(screen.getByLabelText('Type your message'), { target: { value: 'Question' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByLabelText('Stop generation');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 750)); });
+    pane.scrollTop = 1_000;
+    fireEvent.scroll(pane);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull());
+    // Still within the distance that otherwise counts as being at the end.
+    pane.scrollTop = 990;
+    fireEvent.scroll(pane);
+    expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeInTheDocument();
+    pane.scrollTop = 1_000;
+    fireEvent.scroll(pane);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull());
   });
 
   it('restores an independent transcript position when returning to a chat', async () => {

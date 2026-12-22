@@ -1,5 +1,5 @@
 import { startTransition, useEffect, useState } from 'react';
-import { loadLazyModule } from './lazyImport';
+import { loadLazyModule, loadOptionalModule } from './lazyImport';
 import { appScopeForPath, PWA_CANONICAL_SCOPE } from './pwa';
 
 export type ChatPanels = typeof import('../components/chatPanels');
@@ -10,14 +10,19 @@ export interface MessageModule {
 }
 
 // Cache only code. A verified session owns all account-specific state.
-function deferredModule<T>(fetchCode: (immediate: boolean) => Promise<T>, preload = false) {
+function deferredModule<T>(
+  fetchCode: (immediate: boolean) => Promise<T>,
+  { preload = false, optional = false } = {},
+) {
   let ready: T | undefined;
   let loading: Promise<T> | undefined;
   const started = preload ? fetchCode(true) : undefined;
   void started?.catch(() => undefined);
   return {
     current: () => ready,
-    load: (immediate: boolean) => loading ??= loadLazyModule(() => started ?? fetchCode(immediate)).then(code => {
+    load: (immediate: boolean) => loading ??= (optional ? loadOptionalModule : loadLazyModule)(
+      () => started ?? fetchCode(immediate),
+    ).then(code => {
       ready = code;
       return code;
     }),
@@ -44,9 +49,9 @@ function useModule<T>(source: ReturnType<typeof deferredModule<T>>, enabled = tr
 
 // The forum already requested these modules. Standalone starts them here,
 // once the critical graph has resolved but before the first React commit.
-const controls = deferredModule(() => import('../components/chatPanels'), import.meta.env.PROD);
+const controls = deferredModule(() => import('../components/chatPanels'), { preload: import.meta.env.PROD });
 // Rare modal dialogs only load when one actually opens.
-const modalDialogs = deferredModule(() => import('../components/chatDialogs'), false);
+const modalDialogs = deferredModule(() => import('../components/chatDialogs'), { optional: true });
 // On the busy host page, a new chat can already display plain text. Avoid
 // competing with the first stream for bandwidth while the shell finishes.
 // A slow third-party asset cannot defer formatting indefinitely.

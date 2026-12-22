@@ -251,10 +251,12 @@ describe('request deadlines', () => {
     });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse(body)));
 
-    const promise = ChatAPI.sendMessage('hi');
+    const promise = ChatAPI.sendMessage('hi', { turnId: 'turn-stall' });
     const expectation = expect(promise).rejects.toMatchObject({
       name: 'IncompleteStreamError',
+      code: 'stream_truncated',
       partialText: 'stall',
+      diagnostics: { turnId: 'turn-stall', eventTypes: ['response.output_text.delta'] },
     });
     await vi.advanceTimersByTimeAsync(READ_INACTIVITY_TIMEOUT_MS + 1);
     await expectation;
@@ -439,6 +441,19 @@ describe('empty-answer classification', () => {
       name: 'IncompleteStreamError',
       code: 'stream_truncated',
       partialText: 'half an answer',
+    });
+  });
+
+  it('reports a dropped connection after partial text as truncated, with its turn', async () => {
+    let pulls = 0;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls++) controller.error(new TypeError('network error'));
+        else controller.enqueue(encoder.encode(sse({ type: 'response.output_text.delta', delta: 'half' })));
+      },
+    }))));
+    await expect(ChatAPI.sendMessage('hi', { turnId: 'turn-drop' })).rejects.toMatchObject({
+      code: 'stream_truncated', partialText: 'half', diagnostics: { turnId: 'turn-drop' },
     });
   });
 

@@ -184,3 +184,30 @@ describe('chat theme contrast', () => {
     expect(contrast(primary, onPrimary)).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+describe('copied and printed answers', () => {
+  const cite = '\uE200cite\uE202https://learn.microsoft.com/x\uE201';
+  const copy = async (role: 'ai' | 'user') => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    renderMessage({ msg: { id: 'copy-1', role, rawContent: 'Turn it off.' + cite, timestamp: 1, status: 'complete' } });
+    fireEvent.click(screen.getByLabelText('Copy message content'));
+    await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+    return writeText.mock.calls[0][0] as string;
+  };
+
+  it('copies citations from an answer as Markdown links', async () => {
+    expect(await copy('ai')).toBe('Turn it off. [learn.microsoft.com](https://learn.microsoft.com/x)');
+  });
+
+  it('copies a question exactly as written', async () => {
+    expect(await copy('user')).toBe('Turn it off.' + cite);
+  });
+
+  it('lets the print rule for sources win over the screen rule', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/App.css'), 'utf8');
+    const hidden = css.lastIndexOf('.wf-print-sources { display: none; }');
+    expect(hidden).toBeGreaterThan(-1);
+    expect(hidden).toBeLessThan(css.indexOf('@media print'));
+  });
+});

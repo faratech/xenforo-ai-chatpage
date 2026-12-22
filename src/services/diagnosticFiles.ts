@@ -66,7 +66,7 @@ export const suggestDiagnosticRedactions = (source: string): RedactionSuggestion
     return `${prefix}[REDACTED]`;
   };
   let text = source.replace(
-    /(\b(?:password|passwd|pwd|api[_ -]?key|access[_ -]?token|token|authorization|secret)\s*[:=]\s*)((?:Bearer\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;<>]+))/gi,
+    /(\b(?:password|passwd|pwd|api[_ -]?key|access[_ -]?token|token|authorization|secret)\s*[:=]\s*)(Digest[ \t]+[^\r\n]+|(?:(?:Bearer|Basic|Token|Negotiate|NTLM|ApiKey)[ \t]+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;<>]+))/gi,
     replaceValue,
   );
   text = text.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, () => {

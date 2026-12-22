@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 const FOCUSABLE_SELECTOR = [
@@ -356,105 +356,23 @@ export const NativeSelect: React.FC<NativeSelectProps> = ({
 }) => {
   const autoId = useId();
   const id = providedId ?? autoId;
-  const labelId = `${id}-label`;
-  const listboxId = `${id}-listbox`;
   const helperId = helperText ? `${id}-helper` : undefined;
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const selected = options.find(opt => opt.value === value);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleOutside = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('keydown', handleKey);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('keydown', handleKey);
-    };
-  }, [open]);
 
   return (
-    <div ref={rootRef} className={`wf-field wf-select-wrap${className ? ` ${className}` : ''}`} style={{ position: 'relative' }}>
-      <label id={labelId} className="wf-field-label" htmlFor={id}>
+    <div className={`wf-field${className ? ` ${className}` : ''}`}>
+      <label className="wf-field-label" htmlFor={id}>
         {label}
       </label>
-      <button
+      <select
         id={id}
-        type="button"
-        role="combobox"
-        aria-labelledby={labelId}
-        aria-expanded={open}
-        aria-haspopup="listbox"
-        aria-controls={open ? listboxId : undefined}
-        aria-describedby={helperId}
+        className="wf-field-control"
+        value={value}
         disabled={disabled}
-        className="wf-field-control wf-select-trigger"
-        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left', cursor: disabled ? 'not-allowed' : 'pointer' }}
-        onMouseDown={(event) => {
-          if (disabled) return;
-          event.preventDefault();
-          setOpen(current => !current);
-        }}
-        onKeyDown={(event) => {
-          if (disabled) return;
-          if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
-            event.preventDefault();
-            setOpen(true);
-          }
-        }}
+        aria-describedby={helperId}
+        onChange={event => onChange(event.target.value)}
       >
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {selected?.label ?? ''}
-        </span>
-        <span aria-hidden="true" style={{ fontSize: 11, opacity: 0.7, marginLeft: 8 }}>▾</span>
-      </button>
-      {open && (
-        <ul
-          id={listboxId}
-          role="listbox"
-          aria-labelledby={labelId}
-          className="wf-floating-menu"
-          style={{
-            position: 'absolute',
-            top: 'calc(100% + 4px)',
-            left: 0,
-            right: 0,
-            zIndex: 1500,
-            margin: 0,
-            listStyle: 'none',
-            maxHeight: 240,
-            overflowY: 'auto',
-          }}
-        >
-          {options.map(option => (
-            <li
-              key={option.value}
-              role="option"
-              aria-selected={option.value === value}
-              className={`wf-msg-menu-item${option.value === value ? ' is-selected' : ''}`}
-              style={{ fontWeight: option.value === value ? 600 : 400 }}
-              onClick={() => {
-                onChange(option.value);
-                setOpen(false);
-              }}
-            >
-              {option.label}
-            </li>
-          ))}
-        </ul>
-      )}
+        {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
       {helperText && (
         <div id={helperId} className="wf-field-helper">
           {helperText}

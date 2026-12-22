@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { composer, fixtureId, histories, launch, prepare, savedHistories, serve } from './browser-chat-fixture.mjs';
+import {
+  drawerKeyboard, failedSecurityDialog, keyboardSelect, offlineSettings, printedSources, scrollUpWhileStreaming,
+} from './browser-controls.mjs';
 import { checkChatNavigation } from './browser-ui-navigation.mjs';
 
 const server = await serve('dist', { preload: true });
@@ -1206,7 +1209,10 @@ try {
       await securityCheckRecovery(browser);
       await checkChatNavigation(browser, server.origin, fixturePage);
       await restoreHistory(browser);
-      console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus and history restore passed');
+      for (const check of [offlineSettings, failedSecurityDialog, keyboardSelect, drawerKeyboard, printedSources, scrollUpWhileStreaming]) {
+        await check(browser, server.origin, fixturePage);
+      }
+      console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus, history restore, offline dialogs, keyboard controls, printed sources and reader scrolling passed');
     } finally {
       await browser.close();
     }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  hasBareCitation,
   normalizeAssistantMarkup,
   sanitizeAndParse,
   sanitizeAndParseToFragment,
@@ -638,5 +639,31 @@ describe('shared Markdown instance isolation and fragment sanitization', () => {
     expect(container.querySelector('strong')?.textContent).toBe('Bold');
     expect(container.querySelector('sup')?.textContent).toBe('[1]');
     expect(container.innerHTML).toBe(sanitizeAndParse(input));
+  });
+});
+
+describe('links that mention a domain without citing it', () => {
+  it.each([
+    ['Open https://account.microsoft.com/devices and sign in.', 'https://account.microsoft.com/devices'],
+    ['See [ASP.NET Core Hosting Bundle](https://learn.microsoft.com/x) first.', 'ASP.NET Core Hosting Bundle'],
+    ['Get it from the [Dell.com support page](https://www.dell.com/support).', 'Dell.com support page'],
+    ['Install [ASP.NET](https://dotnet.microsoft.com/apps/aspnet).', 'ASP.NET'],
+  ])('keeps the link in the sentence: %s', (markdown, label) => {
+    const rendered = document.createElement('div');
+    rendered.innerHTML = sanitizeAndParse(markdown);
+    expect(rendered.querySelector('sup')).toBeNull();
+    expect(rendered.querySelector('p a')).toHaveProperty('textContent', label);
+  });
+
+  it.each(['(ASP.NET)', '(VB.NET)', '(System.IO)'])('leaves the product name %s as text', name => {
+    const output = sanitizeAndParse('Install it ' + name + ' now.');
+    expect(output).toContain(name);
+    expect(output).not.toContain('<sup>');
+    expect(hasBareCitation('Install it ' + name + ' now.')).toBe(false);
+  });
+
+  it('still numbers a label or parenthesis that is only a domain', () => {
+    expect(sanitizeAndParse('Per [Learn.Microsoft.com](https://learn.microsoft.com/x) and (docs.example.org/a).'))
+      .toContain('<sup>[1]</sup> and <sup>[2]</sup>');
   });
 });

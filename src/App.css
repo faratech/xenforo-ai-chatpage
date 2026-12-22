@@ -527,6 +527,8 @@
 }
 
 /* ===== Print ===== */
+/* Must stay above the print block, which shows it with equal specificity. */
+#react-chat-container .wf-print-sources { display: none; }
 @media print {
   #react-chat-container .wf-sidebar-desktop,
   #react-chat-container .wf-source-panel-host,
@@ -872,7 +874,6 @@
   outline: 2px solid var(--wf-focus-ring);
   outline-offset: 1px;
 }
-#react-chat-container .wf-print-sources { display: none; }
 #react-chat-container .message-file-sources { margin-top: 16px; }
 #react-chat-container .wf-sources-header {
   display: flex;

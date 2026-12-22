@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Message } from '../types';
-import { historyLimit, saveMatches, transcriptTitle } from '../services/historyLimits';
+import { accountMessages, historyLimit, saveMatches, transcriptTitle } from '../services/historyLimits';
 
 const row = (rawContent: string, id = 'a'): Message => ({ id, role: 'ai', timestamp: 1234567890000, rawContent });
 
@@ -44,5 +44,61 @@ describe('saved transcript limits', () => {
     for (const edit of [{ annotations: [] }, { attachments: [] }, { turnId: 'turn_2' }, { status: 'complete' as const }]) {
       expect(saveMatches(draft, 2, { ...ack, messages: [{ ...message, ...edit }] })).toBe(false);
     }
+  });
+});
+
+describe('citations and work steps as the account stores them', () => {
+  const annotations = (...list: NonNullable<Message['annotations']>) => (
+    accountMessages([{ ...row('Answer'), annotations: list }])[0].annotations
+  );
+
+  it('leaves messages without metadata, and message text, untouched', () => {
+    const plain = row(' answer\n');
+    expect(accountMessages([plain])[0]).toBe(plain);
+    expect(accountMessages([{ ...plain, annotations: [{ type: 'url_citation', url: 'https://example.com' }] }])[0].rawContent)
+      .toBe(' answer\n');
+  });
+
+  it('encodes addresses and drops the ones the account can never accept', () => {
+    expect(annotations(
+      { type: 'url_citation', url: 'https://example.com/a b?q=ü' },
+      { type: 'url_citation', url: 'https://bücher.example/x' },
+      { type: 'url_citation', url: 'javascript:alert(1)' },
+      { type: 'url_citation', url: 'not a url' },
+      { type: 'url_citation', url: 'https://bad_host.example/' },
+      { type: 'url_citation', url: 'https://example.com/' + 'a'.repeat(2048) },
+    )).toEqual([
+      { type: 'url_citation', url: 'https://example.com/a%20b?q=%C3%BC' },
+      { type: 'url_citation', url: 'https://xn--bcher-kva.example/x' },
+    ]);
+  });
+
+  it('shortens titles and file names by bytes without splitting a character', () => {
+    const [url, file] = annotations(
+      { type: 'url_citation', url: 'https://example.com/', title: 'ü'.repeat(249) + 'x🌍' },
+      { type: 'file_citation', fileId: 'file_1', filename: 'a'.repeat(254) + ' b.txt' },
+    )!;
+    expect(url).toEqual({ type: 'url_citation', url: 'https://example.com/', title: 'ü'.repeat(249) + 'x' });
+    expect(file).toEqual({ type: 'file_citation', fileId: 'file_1', filename: 'a'.repeat(254) });
+  });
+
+  it('drops file references the account cannot identify', () => {
+    expect(annotations(
+      { type: 'file_citation', fileId: 'has space', filename: 'kept.txt' },
+      { type: 'file_path', fileId: 'has space' },
+      { type: 'container_file_citation', containerId: 'cont_1', fileId: 'file_2' },
+    )).toEqual([
+      { type: 'file_citation', filename: 'kept.txt' },
+      { type: 'container_file_citation', containerId: 'cont_1', fileId: 'file_2' },
+    ]);
+  });
+
+  it('bounds work steps the same way', () => {
+    const activities = Array.from({ length: 22 }, (_, i) => ({
+      id: 'step_' + i, label: ' Searching\n ', state: 'done' as const, detail: 'a\nb' + 'c'.repeat(3000),
+    }));
+    const saved = accountMessages([{ ...row('Answer'), activities }])[0].activities!;
+    expect(saved).toHaveLength(20);
+    expect(saved[0]).toEqual({ id: 'step_0', label: 'Searching', state: 'done', detail: 'a\nb' + 'c'.repeat(1997) });
   });
 });

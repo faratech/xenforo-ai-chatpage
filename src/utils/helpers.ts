@@ -53,17 +53,16 @@ const ALLOWED_MARKDOWN_ATTRIBUTES = [
   'title',
 ];
 
-const CITATION_LABEL_PATTERN = /(?:^|\b)(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+(?:com|org|net|io|gov|edu)(?:\b|$)/i;
-/**
- * The label pattern scans from every start position on failure, so an
- * adversarial link label (model-authored) costs ~O(n²). Real domains fit in
- * a fraction of this; anything longer cannot be a citation label.
- */
+// Only a label that is nothing but a domain is a citation; a URL or a product
+// page title that mentions one is a link the reader needs. The top-level domain
+// must be lowercase so ASP.NET and System.IO stay product names.
+const CITATION_LABEL_PATTERN = /^(?:[a-zA-Z\d](?:[a-zA-Z\d-]{0,61}[a-zA-Z\d])?\.)+(?:com|org|net|io|gov|edu)$/;
+/** Longest possible domain name, checked before the pattern runs on model-authored text. */
 const CITATION_LABEL_MAX_LENGTH = 256;
-const BARE_CITATION_PATTERN = /^\(((?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+(?:com|org|net|io|gov|edu)(?:\/[^\s<>()]*)?)\)/i;
+const BARE_CITATION_PATTERN = /^\(((?:[a-zA-Z\d](?:[a-zA-Z\d-]{0,61}[a-zA-Z\d])?\.)+(?:com|org|net|io|gov|edu)(?:\/[^\s<>()]*)?)\)/;
 // Match the same grammar anywhere in an already closed paragraph. Prose
 // parentheses have no effect on the numbering of citations in later blocks.
-const ANY_BARE_CITATION = new RegExp(BARE_CITATION_PATTERN.source.slice(1), 'i');
+const ANY_BARE_CITATION = new RegExp(BARE_CITATION_PATTERN.source.slice(1));
 export const hasBareCitation = (text: string): boolean => ANY_BARE_CITATION.test(text);
 const AI_IMAGE_PATH_PATTERN = /^\/images\/ai\/(?:answers|walkthroughs|screenshots|w365-tasks)\/.+\.(?:avif|gif|jpe?g|png|webp)$/i;
 // Approved image host: the windowsforum.com apex and any of its subdomains
@@ -376,7 +375,7 @@ const sharedMarkdown = new Marked({
         && isPlainTextLabel
         && text.length <= CITATION_LABEL_MAX_LENGTH
         && parseHttpUrl(href)
-        && CITATION_LABEL_PATTERN.test(text)
+        && CITATION_LABEL_PATTERN.test(text.trim())
       ) {
         return renderCitationInContext(text, href);
       }

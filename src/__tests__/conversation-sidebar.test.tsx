@@ -313,6 +313,37 @@ describe('ConversationSidebar search', () => {
     expect(style.maxWidth).toBe('360px');
   });
 
+  it('moves focus into the open drawer and keeps Tab inside it', async () => {
+    mobileViewport = true;
+    render(<Harness initiallyOpen />);
+    const drawer = await screen.findByRole('dialog', { name: 'Chat history' });
+    expect(drawer).toHaveFocus();
+    const controls = drawer.querySelectorAll<HTMLElement>('button:not(:disabled), input');
+    const first = controls[0];
+    const last = controls[controls.length - 1];
+    fireEvent.keyDown(drawer, { key: 'Tab', shiftKey: true });
+    expect(last).toHaveFocus();
+    fireEvent.keyDown(last, { key: 'Tab' });
+    expect(first).toHaveFocus();
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
+    expect(last).toHaveFocus();
+  });
+
+  it('leaves Escape to a dialog opened from the drawer', async () => {
+    mobileViewport = true;
+    render(<Harness initiallyOpen />);
+    const dialog = document.createElement('div');
+    dialog.className = 'wf-dialog-surface';
+    dialog.dataset.open = 'true';
+    document.body.append(dialog);
+    try {
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(screen.getByRole('dialog', { name: 'Chat history' })).toBeInTheDocument();
+    } finally { dialog.remove(); }
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Chat history' })).toBeNull();
+  });
+
   it('gives the open mobile history dialog an accessible name', async () => {
     mobileViewport = true;
     render(<Harness initiallyOpen />);
@@ -401,6 +432,28 @@ describe('ConversationSidebar library organization', () => {
     fireEvent.click(desktop.getByRole('button', { name: 'Actions for Archived update fix' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Restore' }));
     expect(onArchiveConversation).toHaveBeenCalledWith('archived', false);
+  });
+
+  it('moves through the row menu with the arrow keys', () => {
+    const { container } = render(
+      <Harness conversations={libraryConversations} currentConversationId="recent"
+        onPinConversation={vi.fn()} onArchiveConversation={vi.fn()} onRenameConversation={vi.fn()} />,
+    );
+    const desktop = within(container.querySelector<HTMLElement>('.MuiDrawer-docked')!);
+    fireEvent.click(desktop.getByRole('button', { name: 'Actions for Recent network chat' }));
+    const item = (name: string) => screen.getByRole('menuitem', { name });
+    const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+    expect(item('Pin')).toHaveFocus();
+    press('ArrowDown');
+    expect(item('Archive')).toHaveFocus();
+    press('End');
+    expect(item('Delete')).toHaveFocus();
+    press('ArrowDown');
+    expect(item('Pin')).toHaveFocus();
+    press('ArrowUp');
+    expect(item('Delete')).toHaveFocus();
+    press('Home');
+    expect(item('Pin')).toHaveFocus();
   });
 
   it('restores the row action trigger when its menu is dismissed with Escape', async () => {

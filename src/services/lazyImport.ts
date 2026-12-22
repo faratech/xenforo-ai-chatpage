@@ -13,11 +13,15 @@ export const mayReloadChat = () => window.dispatchEvent(new Event('wf-chat-save-
 // Keep its recovery notice through account changes or a switch to a share.
 export let reloadDeferred = false;
 
+const deferReload = () => {
+  reloadDeferred = true;
+  window.dispatchEvent(new Event('wf-chat-reload-deferred'));
+};
+
 const prepareRecovery = (leaving: boolean) => {
   if (reloadDeferred) return false;
   if (!leaving && mayReloadChat()) return true;
-  reloadDeferred = true;
-  window.dispatchEvent(new Event('wf-chat-reload-deferred'));
+  deferReload();
   return false;
 };
 
@@ -121,3 +125,17 @@ export const loadLazyModule = async <T>(
     target?.removeEventListener('beforeunload', leaving);
   }
 };
+
+/**
+ * Load a surface the chat works without, such as a dialog. When it cannot be
+ * recovered (offline, or the one reload is spent), leave it pending and show
+ * the reload notice. Rejecting would replace the whole chat with the error page.
+ */
+export const loadOptionalModule = <T>(
+  loader: () => Promise<T>,
+  runtime?: LazyImportRecoveryRuntime | null,
+): Promise<T> => loadLazyModule(loader, runtime).catch((error: unknown) => {
+  console.error('Optional chat module failed to load:', error);
+  deferReload();
+  return new Promise<T>(() => undefined);
+});

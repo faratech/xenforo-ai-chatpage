@@ -1,4 +1,5 @@
 import React, { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 import { Tooltip } from './Tooltip';
 import {
   BannerAlert,
@@ -28,7 +29,7 @@ import { TurnInProgress } from './turnState';
 import { InputArea } from './InputArea';
 import { UsagePanel, type UsageResult } from './UsagePanel';
 import { isTranscriptMessage, latestAnswer } from '../services/localMessages';
-import { historyLimit, isSaveIssue, sameTranscript, saveMatches, saveWarning, transcriptTitle } from '../services/historyLimits';
+import { accountMessages, historyLimit, isSaveIssue, sameTranscript, saveMatches, saveWarning, transcriptTitle } from '../services/historyLimits';
 import type { ConversationExportOutcome } from './ExportConversationDialog';
 import { generateConversationId, generateTurnId } from '../utils/ids';
 import {
@@ -64,24 +65,27 @@ import {
   reportClientEvent,
   reportConversationExport,
 } from '../services/telemetry';
-import { loadLazyModule, mayReloadChat, reloadDeferred } from '../services/lazyImport';
+import { loadLazyModule, loadOptionalModule, mayReloadChat, reloadDeferred } from '../services/lazyImport';
 import type { AttachmentTrayProps } from './AttachmentTray';
 import { announceCompletedConversation } from '../services/completionNotifications';
 import { writeClipboardText } from './managementDialogHelpers';
 import { DEFAULT_CHAT_CAPABILITIES, normalizeCapabilities, normalizeResponseDetails, type ChatCapabilities, type ChatResponseDetails } from '../services/supportContracts';
 
-function lazyComponent<P extends object>(load: () => Promise<React.ComponentType<P>>) {
-  return React.lazy(() => loadLazyModule(async () => ({ default: await load() })));
+function lazyComponent<P extends object>(load: () => Promise<React.ComponentType<P>>, loadModule = loadLazyModule) {
+  return React.lazy(() => loadModule(async () => ({ default: await load() })));
+}
+function lazyDialog<P extends object>(load: () => Promise<React.ComponentType<P>>) {
+  return lazyComponent(load, loadOptionalModule);
 }
 
 // Management surfaces are not part of the core chat path. Load each only
 // after its menu action so new product capabilities do not tax every session's
 // initial ChatWindow chunk.
-const ShareLinksDialog = lazyComponent(async () => (await import('./ShareLinksDialog')).ShareLinksDialog);
-const AccountDataDialog = lazyComponent(async () => (await import('./AccountDataDialog')).AccountDataDialog);
-const PreferencesDialog = lazyComponent(async () => (await import('./PreferencesDialog')).PreferencesDialog);
-const ExportConversationDialog = lazyComponent(async () => (await import('./ExportConversationDialog')).ExportConversationDialog);
-const ExportConversationCollectionDialog = lazyComponent(async () => (await import('./ExportConversationCollectionDialog')).ExportConversationCollectionDialog);
+const ShareLinksDialog = lazyDialog(async () => (await import('./ShareLinksDialog')).ShareLinksDialog);
+const AccountDataDialog = lazyDialog(async () => (await import('./AccountDataDialog')).AccountDataDialog);
+const PreferencesDialog = lazyDialog(async () => (await import('./PreferencesDialog')).PreferencesDialog);
+const ExportConversationDialog = lazyDialog(async () => (await import('./ExportConversationDialog')).ExportConversationDialog);
+const ExportConversationCollectionDialog = lazyDialog(async () => (await import('./ExportConversationCollectionDialog')).ExportConversationCollectionDialog);
 // A failed optional import must leave the composer, drafts and active stream
 // mounted. Reuse the save-before-reload veto for explicit file recovery.
 function UnavailableAttachments({ disabled }: AttachmentTrayProps) {
@@ -103,7 +107,10 @@ const AttachmentTray = lazyComponent<AttachmentTrayProps>(async () => {
     return UnavailableAttachments;
   }
 });
-const AdSlot = lazyComponent(async () => (await import('./AdSlot')).AdSlot);
+// Content blockers can refuse this file. That must not cost the guest the chat.
+const AdSlot = lazyComponent<{ isGuest: boolean }>(async () => {
+  try { return (await import('./AdSlot')).AdSlot; } catch { return () => null; }
+});
 const SharedChatView = lazyComponent(async () => (await import('./SharedChatView')).SharedChatView);
 
 type SpeechModule = typeof import('../services/speech');
@@ -118,6 +125,8 @@ const syncAudioMutedIfLoaded = (muted: boolean): void => { speechModuleCache?.Au
 
 const MAX_MESSAGE_BYTES = 4096;
 const PENDING_DELETION_RETRY_MS = 60_000;
+/** How long a network failure waits to be reported, in case the page is closing. */
+const UNLOAD_SETTLE_MS = 2_000;
 /** One retry for transient failures that consumed no output. */
 const RETRY_BACKOFF_MS = 400;
 const RETRY_JITTER_MS = 400;
@@ -1031,6 +1040,7 @@ const ChatSession = ({
   const anchoredConversationRef = useRef<string | null>(null);
   const turnWasLoadingRef = useRef(false);
   const skipNextAutoFollowRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
   const programmaticScrollRef = useRef(false);
   const programmaticScrollTimerRef = useRef<number | null>(null);
   const scrollPersistTimerRef = useRef<number | null>(null);
@@ -1099,11 +1109,14 @@ const ChatSession = ({
   const cloudSyncPausedRef = useRef(false);
   const cloudFailureStartedAtRef = useRef<number | null>(null);
   const cloudTelemetryStateRef = useRef<'healthy' | 'failed'>('healthy');
+  const cloudFailureReportRef = useRef<{ send: () => void; timer: number } | null>(null);
   const surfaceReadyReportedRef = useRef(false);
   const composerAttachmentsRef = useRef(composerAttachments);
   const attachmentBusyRef = useRef(attachmentBusy);
   const keepListeningRef = useRef(false);
   const dictationPrefixRef = useRef('');
+  /** The chat that dictation may write to. Null discards whatever still arrives. */
+  const dictationChatRef = useRef<string | null>(null);
   const runTurnRef = useRef<(params: TurnParams) => Promise<void>>(async () => {});
 
   const isLoading = activeRequestId !== null || isClearing;
@@ -1370,7 +1383,7 @@ const ChatSession = ({
         activeTurnRef.current
         // A failed dialog download can never finish verification. Allow a
         // manual recovery after the original, retryable row has been saved.
-        || (pendingCaptchaRef.current && (panels || !reloadDeferred))
+        || (pendingCaptchaRef.current && (dialogs || !reloadDeferred))
         || isClearingRef.current
         || attachmentBusyRef.current
         || hasStagedAttachments
@@ -1403,7 +1416,7 @@ const ChatSession = ({
     };
     window.addEventListener('wf-chat-save-before-update', saveBeforeUpdate);
     return () => window.removeEventListener('wf-chat-save-before-update', saveBeforeUpdate);
-  }, [panels, persistScrollPositions, persistStore]);
+  }, [dialogs, persistScrollPositions, persistStore]);
 
   const enforceCapWithLocalTrim = useCallback((
     next: ConversationMap,
@@ -1537,6 +1550,8 @@ const ChatSession = ({
       // A second tab may have removed the same unlinked upload already.
       if (!(error instanceof APIError) || error.code !== 'not_found') throw error;
     }
+    // The tray unmounts when another chat opens, so it cannot drop its own chip.
+    clearSentAttachments(conversationId, [attachment]);
     // A cancelled CAPTCHA or failed send may already have written the pending
     // user row. Remove the now-invalid handle so its Retry action cannot send a
     // file the server has deliberately deleted. Avoid touching updatedAt when
@@ -1556,16 +1571,43 @@ const ChatSession = ({
         )),
       }));
     }
-  }, [updateConversationById]);
+  }, [clearSentAttachments, updateConversationById]);
 
   const reportCloudFailure = useCallback((errorCode: string) => {
     if (cloudTelemetryStateRef.current === 'failed') return;
     cloudTelemetryStateRef.current = 'failed';
     cloudFailureStartedAtRef.current = Date.now();
-    reportClientEvent('sync_failed', {
-      errorCode,
-      outcome: storageUnavailableRef.current ? 'memory_only' : 'local_copy_safe',
-    });
+    const send = () => {
+      cloudFailureReportRef.current = null;
+      reportClientEvent('sync_failed', {
+        errorCode,
+        outcome: storageUnavailableRef.current ? 'memory_only' : 'local_copy_safe',
+      });
+    };
+    if (errorCode !== 'network_error') {
+      send();
+      return;
+    }
+    // A reload aborts this request before the page is hidden, and looks the
+    // same as a lost connection. Report it only if the page is still here.
+    cloudFailureReportRef.current = { send, timer: window.setTimeout(send, UNLOAD_SETTLE_MS) };
+  }, []);
+
+  useEffect(() => {
+    const discard = () => {
+      if (!cloudFailureReportRef.current) return;
+      window.clearTimeout(cloudFailureReportRef.current.timer);
+      cloudFailureReportRef.current = null;
+      cloudTelemetryStateRef.current = 'healthy';
+    };
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) discard(); };
+    window.addEventListener('pagehide', discard);
+    window.addEventListener('pageshow', restored);
+    return () => {
+      window.removeEventListener('pagehide', discard);
+      window.removeEventListener('pageshow', restored);
+      discard();
+    };
   }, []);
 
   const reportCloudRecovery = useCallback(() => {
@@ -1573,6 +1615,10 @@ const ChatSession = ({
     setCloudError('');
     setCloudErrorAction(null);
     if (cloudTelemetryStateRef.current !== 'failed') return;
+    if (cloudFailureReportRef.current) {
+      window.clearTimeout(cloudFailureReportRef.current.timer);
+      cloudFailureReportRef.current.send();
+    }
     const startedAt = cloudFailureStartedAtRef.current;
     cloudTelemetryStateRef.current = 'healthy';
     cloudFailureStartedAtRef.current = null;
@@ -1768,7 +1814,7 @@ const ChatSession = ({
         id: conversation.id,
         ...(conversation.clearRevision ? { clear_revision: conversation.clearRevision } : {}),
         title: conversation.title,
-        messages: conversation.messages.filter(isTranscriptMessage),
+        messages: accountMessages(conversation.messages.filter(isTranscriptMessage)),
         created_at: conversation.createdAt,
       };
       const code = historyLimit(draft.messages);
@@ -1943,11 +1989,19 @@ const ChatSession = ({
     setSpeakingMessageId(null);
   }, [cancelStreamingFrame, setActivities, setStreamingState, updateConversationById]);
 
+  /** The Stop button: the browser still delivers the last words it heard. */
+  const finishListening = useCallback(() => {
+    keepListeningRef.current = false;
+    try { speechRecognitionRef.current?.stop(); } catch { /* browser already stopped */ }
+    setIsListening(false);
+  }, []);
+
+  /** Sending or leaving the chat: nothing heard after this may be written. */
   const stopListening = useCallback(() => {
     keepListeningRef.current = false;
-    const recognition = speechRecognitionRef.current;
-    if (recognition) {
-      try { recognition.stop(); } catch { /* browser already stopped */ }
+    if (dictationChatRef.current !== null) {
+      dictationChatRef.current = null;
+      try { speechRecognitionRef.current?.abort(); } catch { /* browser already stopped */ }
     }
     setIsListening(false);
   }, []);
@@ -2109,6 +2163,7 @@ const ChatSession = ({
   const updateConversationLibraryState = useCallback(async (
     conversationId: string,
     changes: { pinned?: boolean; archived?: boolean },
+    batch?: ReadonlySet<string>,
   ) => {
     const before = conversationsRef.current[conversationId];
     if (!before) return;
@@ -2133,7 +2188,7 @@ const ChatSession = ({
     applyConversationMetadata(conversationId, changes);
 
     if (changes.archived && conversationId === currentConversationIdRef.current) {
-      const nextActive = newestActive(conversationsRef.current, id => id === conversationId);
+      const nextActive = newestActive(conversationsRef.current, id => id === conversationId || Boolean(batch?.has(id)));
       if (nextActive) handleSelectConversation(nextActive.id);
       else createAndSelectConversation({ empty: true });
     }
@@ -2267,7 +2322,12 @@ const ChatSession = ({
   }, [updateConversationLibraryState]);
 
   const handleBulkArchive = useCallback((conversationIds: readonly string[]) => {
-    void settleLimited(conversationIds.map(id => () => updateConversationLibraryState(id, { archived: true })));
+    // Archive the open chat first and skip the rest of the batch when choosing
+    // what to show next, so the view moves once and without waiting.
+    const batch = new Set(conversationIds);
+    const current = currentConversationIdRef.current;
+    const ordered = batch.has(current) ? [current, ...conversationIds.filter(id => id !== current)] : conversationIds;
+    void settleLimited(ordered.map(id => () => updateConversationLibraryState(id, { archived: true }, batch)));
   }, [updateConversationLibraryState]);
 
   const handleBulkRestore = useCallback((conversationIds: readonly string[]) => {
@@ -3889,6 +3949,7 @@ const ChatSession = ({
     const Constructor = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Constructor) return;
     dictationPrefixRef.current = inputRef.current.trim();
+    dictationChatRef.current = currentConversationIdRef.current;
     keepListeningRef.current = true;
     setIsListening(true);
     const startWith = (recognition: SpeechRecognition) => {
@@ -3911,11 +3972,13 @@ const ChatSession = ({
     void loadSpeechModule().then(({ configureSpeechRecognition }) => {
       const recognition = configureSpeechRecognition(new Constructor());
       recognition.onresult = event => {
+        if (dictationChatRef.current !== currentConversationIdRef.current) return;
         const transcript = Array.from(event.results).map(result => result[0].transcript).join('');
         const prefix = dictationPrefixRef.current;
         setCurrentDraft(`${prefix}${prefix && transcript ? ' ' : ''}${transcript}`);
       };
       recognition.onerror = event => {
+        if (dictationChatRef.current === null) return;
         console.error('Speech recognition error:', event.error);
         keepListeningRef.current = false;
         setIsListening(false);
@@ -3923,8 +3986,11 @@ const ChatSession = ({
       };
       recognition.onend = () => {
         if (keepListeningRef.current && !activeTurnRef.current) {
+          // A new session reports only its own words; keep the earlier ones.
+          dictationPrefixRef.current = inputRef.current.trim();
           try { recognition.start(); return; } catch { keepListeningRef.current = false; }
         }
+        dictationChatRef.current = null;
         setIsListening(false);
       };
       speechRecognitionRef.current = recognition;
@@ -4151,22 +4217,32 @@ const ChatSession = ({
   // per streamed frame, carrying the reader away from the answer being written.
 
   /** Following the tail is purely a question of how near the end we are. */
-  const syncAutoFollow = useCallback((element: HTMLElement) => {
+  const syncAutoFollow = useCallback((element: HTMLElement, leaving = false) => {
     const remaining = element.scrollHeight - element.scrollTop - element.clientHeight
       - (tailSpacerRef.current?.offsetHeight ?? 0);
-    setAutoFollow(remaining < TAIL_FOLLOW_SLACK_PX);
+    setAutoFollow(!leaving && remaining < TAIL_FOLLOW_SLACK_PX);
     if (typeof IntersectionObserver === 'undefined') setUnseenContent(remaining > 1);
   }, []);
 
   const handleScroll = useCallback(() => {
     const element = messagesContainerRef.current;
     if (!element) return;
+    const top = element.scrollTop;
+    // Following an answer only ever moves down, and shrinking content leaves the
+    // pane at its end. Any other upward movement during a turn is the reader,
+    // even while a write of ours is still settling.
+    const leaving = activeTurnRef.current !== null && top < lastScrollTopRef.current
+      && element.scrollHeight - top - element.clientHeight > 1;
+    lastScrollTopRef.current = top;
     // A smooth programmatic scroll emits scroll events from far above the
     // bottom. Reading those as "the user scrolled away" turned auto-follow
     // back off mid-animation, which made the jump-to-latest button reappear
     // and flicker on every use.
-    if (programmaticScrollRef.current) return;
-    syncAutoFollow(element);
+    if (programmaticScrollRef.current && !leaving) return;
+    // Commit before the next frame: a follow already queued for it would write
+    // over the reader's position.
+    if (leaving) flushSync(() => syncAutoFollow(element, true));
+    else syncAutoFollow(element);
     scrollPositionsRef.current = {
       ...scrollPositionsRef.current,
       [currentConversationIdRef.current]: Math.max(0, Math.round(element.scrollTop)),
@@ -4176,9 +4252,16 @@ const ChatSession = ({
     }
   }, [persistScrollPositions, syncAutoFollow]);
 
+  /** The wheel arrives before the scroll it causes, and a frame may fall between. */
+  const handleWheel = useCallback((event: React.WheelEvent<HTMLElement>) => {
+    if (event.deltaY >= 0 || event.ctrlKey || !activeTurnRef.current || event.currentTarget.scrollTop <= 0) return;
+    flushSync(() => setAutoFollow(false));
+  }, []);
+
   /** Ends the programmatic-scroll guard, preferring `scrollend` to the timer. */
   const armProgrammaticScrollGuard = useCallback((element: HTMLElement) => {
     programmaticScrollRef.current = true;
+    lastScrollTopRef.current = element.scrollTop;
     if (programmaticScrollTimerRef.current !== null) {
       window.clearTimeout(programmaticScrollTimerRef.current);
       programmaticScrollTimerRef.current = null;
@@ -4356,6 +4439,7 @@ const ChatSession = ({
         pane.scrollTop = pane.scrollHeight;
         setAutoFollow(true);
       }
+      lastScrollTopRef.current = pane.scrollTop;
       if (focusApproach) {
         // Edit/regenerate forks can omit the original message entirely. The
         // triggering button unmounted with the previous conversation, so give
@@ -4880,6 +4964,7 @@ const ChatSession = ({
           role="region"
           tabIndex={isNewChat ? -1 : 0}
           onScroll={handleScroll}
+          onWheel={handleWheel}
         >
           <div ref={transcriptContentRef}>
             {currentConversation.lineage && (
@@ -5117,7 +5202,7 @@ const ChatSession = ({
           onSend={handleSend}
           onStop={handleStop}
           onStartListening={handleStartListening}
-          onStopListening={stopListening}
+          onStopListening={finishListening}
           placeholder={isNewChat ? 'Describe the problem or paste an error' : 'Reply'}
           starterHint={isNewChat && showExamples ? starterHint : undefined}
           onDismissStarter={dismissStarter}

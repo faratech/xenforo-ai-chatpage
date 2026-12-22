@@ -12,12 +12,13 @@ import {
   parseHttpUrl,
   sanitizeAndParseToFragment,
   hasBareCitation,
+  normalizeAssistantMarkup,
   sanitizeEnhancedHtml,
   splitStreamingMarkdown,
 } from '../utils/helpers';
 import { ASSISTANT_NAME } from '../config/brand';
-import { loadLazyModule } from '../services/lazyImport';
-const MessageOverlays = lazy(() => loadLazyModule(async () => {
+import { loadOptionalModule } from '../services/lazyImport';
+const MessageOverlays = lazy(() => loadOptionalModule(async () => {
   const module = await import('./MessageOverlays');
   return { default: module.MessageOverlays };
 }));
@@ -825,7 +826,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
 
   const handleCopy = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(msg.rawContent);
+      await navigator.clipboard.writeText(isUser ? msg.rawContent : normalizeAssistantMarkup(msg.rawContent));
       setCopyStatus('copied');
       setActionAnnouncement('Message copied.');
       reportClientEvent('message_copied', {

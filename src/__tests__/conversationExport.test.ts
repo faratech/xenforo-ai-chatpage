@@ -76,6 +76,15 @@ describe('private conversation exports', () => {
     expect(markdown).toContain('ipconfig.txt (text/plain, 42 bytes)');
   });
 
+  it('keeps a source link whose URL contains parentheses', () => {
+    const url = 'https://learn.microsoft.com/previous-versions/cc771275(v=ws.11)';
+    const markdown = conversationToMarkdown({
+      ...conversation,
+      messages: [{ ...conversation.messages[1], annotations: [{ type: 'url_citation', title: 'Doc', url }] }],
+    });
+    expect(markdown).toContain('[Doc](https://learn.microsoft.com/previous-versions/cc771275%28v=ws.11%29)');
+  });
+
   it('folds an authored trailing Sources block into one safe deduplicated Markdown list', () => {
     const authoredSources = [
       'Use the supported recovery steps above.',

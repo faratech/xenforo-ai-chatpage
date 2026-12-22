@@ -1,4 +1,4 @@
-import type { Conversation, Message } from '../types';
+import type { Annotation, Conversation, Message, StreamActivity } from '../types';
 import type { SavedConversation, SavedConversationDraft } from './apiContracts';
 
 // Correspond to the private saved-copy contract in chat-product-contract.php.
@@ -14,6 +14,66 @@ export const isSaveIssue = (code: unknown): code is SaveIssue =>
   typeof code === 'string' && Object.prototype.hasOwnProperty.call(descriptions, code);
 
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** wfChatProductCleanText: no controls, trimmed, cut to a UTF-8 byte limit. */
+function accountText(value: string, maxBytes: number, multiline = false): string {
+  const text = (multiline ? value.replace(/[^\P{Cc}\t\n\r]/gu, '') : value.replace(/\p{Cc}+/gu, ' ')).trim();
+  const bytes = encoder.encode(text);
+  if (bytes.length <= maxBytes) return text;
+  let end = maxBytes;
+  while ((bytes[end] & 0xc0) === 0x80) end -= 1;
+  // The server trims again, so a cut must not end in a space.
+  return decoder.decode(bytes.subarray(0, end)).trimEnd();
+}
+
+const OPAQUE_ID = /^[A-Za-z0-9_.:-]{1,255}$/;
+const LABEL = '[a-z\\d](?:[a-z\\d-]{0,61}[a-z\\d])?';
+const ACCOUNT_HOST = new RegExp(`^(?:\\[[\\da-f:.]+\\]|(?:${LABEL}\\.)*${LABEL}\\.?)$`);
+
+function accountAnnotation(item: Annotation): Annotation | null {
+  if (item.type === 'url_citation') {
+    let url: URL;
+    try { url = new URL(item.url); } catch { return null; }
+    if ((url.protocol !== 'https:' && url.protocol !== 'http:')
+      || url.href.length > 2048 || !ACCOUNT_HOST.test(url.hostname)) return null;
+    const title = accountText(item.title ?? '', 500);
+    return { type: item.type, url: url.href, ...(title ? { title } : {}) };
+  }
+  const fileId = OPAQUE_ID.test(item.fileId ?? '') ? item.fileId : undefined;
+  const containerId = item.type === 'container_file_citation' && OPAQUE_ID.test(item.containerId ?? '')
+    ? item.containerId : undefined;
+  const filename = accountText(item.filename ?? '', 255);
+  if (!fileId && !containerId && !filename) return null;
+  return {
+    type: item.type,
+    ...(fileId ? { fileId } : {}),
+    ...(containerId ? { containerId } : {}),
+    ...(filename ? { filename } : {}),
+  };
+}
+
+function accountActivity(item: StreamActivity): StreamActivity | null {
+  const label = accountText(item.label, 160);
+  if (!label || item.id.length > 160 || !OPAQUE_ID.test(item.id)) return null;
+  const detail = accountText(item.detail ?? '', 2000, true);
+  return { id: item.id, label, state: item.state, ...(detail ? { detail } : {}) };
+}
+
+/**
+ * Citations and work steps come from the provider. The account refuses a
+ * message over a malformed one, on every retry, and rewrites an overlong one so
+ * that the save cannot be confirmed. Send them in the form it stores. The local
+ * copy and all message text stay as they are.
+ */
+export const accountMessages = (messages: readonly Message[]): Message[] => messages.map(message => {
+  if (!message.annotations?.length && !message.activities?.length) return message;
+  return {
+    ...message,
+    annotations: message.annotations?.map(accountAnnotation).filter(item => item !== null).slice(0, 20),
+    activities: message.activities?.map(accountActivity).filter(item => item !== null).slice(0, 20),
+  };
+});
 
 /** PHP strips controls from titles. Keep the full message unchanged and do
  * not split a UTF-16 pair in the generated single-line label. */
