@@ -137,6 +137,8 @@ export const PreferencesDialog = ({ open, onClose, voiceEnabled }: PreferencesDi
         setNotice('Completion notifications are on for this device.');
       } else if (permission === 'denied') {
         setNotice('Notifications are blocked by your browser. Allow them in site settings to turn this on.');
+      } else if (permission === 'default') {
+        setNotice('Notifications are still off. Choose Allow when your browser asks.');
       } else {
         setNotice('Completion notifications are not supported by this browser.');
       }

@@ -78,10 +78,13 @@ export const NativeDialog: React.FC<NativeDialogProps> = ({
       if (focusables.length === 0) return;
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      // A click on plain text focuses the dialog itself, which is no stop of
+      // its own: from there the browser would move to the page behind.
+      const at = focusables.indexOf(document.activeElement as HTMLElement);
+      if (event.shiftKey && at <= 0) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && (at === focusables.length - 1 || !surfaceRef.current.contains(document.activeElement))) {
         event.preventDefault();
         first.focus();
       }

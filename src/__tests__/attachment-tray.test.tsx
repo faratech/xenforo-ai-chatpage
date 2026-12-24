@@ -258,6 +258,21 @@ describe('AttachmentTray', () => {
     expect(apiMocks.uploadChatAttachment).toHaveBeenCalledTimes(2);
   });
 
+  it('leaves dragged text to the browser', () => {
+    const { container } = render(<Harness compact />);
+    const composer = container.querySelector<HTMLElement>('.wf-composer-shell')!;
+    const drag = (type: string, types: string[]) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { types, files: [] } });
+      composer.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) {
+      expect(drag(type, ['text/plain', 'text/html'])).toBe(false);
+      expect(drag(type, ['Files'])).toBe(true);
+    }
+  });
+
   it('offers long pasted text for explicit review and lets the user select it after success', async () => {
     apiMocks.uploadChatAttachment.mockResolvedValue({ success: true, attachment: attachment({ name: 'pasted-diagnostic.txt.reviewed.txt' }) });
     render(<Harness compact diagnosticCapability={diagnostics} initialDraft="prefix suffix" maxMessageBytes={16} />);

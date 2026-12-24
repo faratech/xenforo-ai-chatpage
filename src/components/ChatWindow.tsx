@@ -115,6 +115,8 @@ const SharedChatView = lazyComponent(async () => (await import('./SharedChatView
 
 type SpeechModule = typeof import('../services/speech');
 let speechModuleCache: SpeechModule | null = null;
+/** Once per page load. An account change mounts a second chat much later. */
+let surfaceReadyReported = false;
 const loadSpeechModule = async (): Promise<SpeechModule> => {
   if (speechModuleCache) return speechModuleCache;
   speechModuleCache = await loadLazyModule(() => import('../services/speech'));
@@ -130,10 +132,14 @@ const UNLOAD_SETTLE_MS = 2_000;
 /** One retry for transient failures that consumed no output. */
 const RETRY_BACKOFF_MS = 400;
 const RETRY_JITTER_MS = 400;
+/** How long one turn may keep waiting for a busy chat or a restarting service. */
+const RETRY_WINDOW_MS = 30_000;
 /** Fallback for the `scrollend` event, and the floor for how long a guard lasts. */
 const SMOOTH_SCROLL_SETTLE_MS = 700;
 /** How close to the end of the transcript still counts as "following the tail". */
 const TAIL_FOLLOW_SLACK_PX = 80;
+/** How long a restored position is kept while rows are measured; see holdPosition. */
+const POSITION_SETTLE_MS = 2_200;
 /**
  * How long a turn has to run before the wait starts showing its own clock. Short
  * turns stay clean; a long one has to look measured rather than hung.
@@ -146,8 +152,12 @@ const ELAPSED_TICK_MS = 1_000;
 const CLOUD_SYNC_DEBOUNCE_MS = 1_200;
 const MAX_CLOUD_CONVERSATIONS = 50;
 const CLOUD_FETCH_CONCURRENCY = 5;
-/** Tail window painted synchronously when opening a long conversation. */
-const INITIAL_TAIL_MESSAGES = 12;
+/**
+ * Rows painted synchronously when opening a long conversation. Mounting all of
+ * them can take seconds on a slow device, so it opens with the rows around the
+ * message asked for or read last, or else with the latest ones.
+ */
+const OPENING_MESSAGES = 12;
 const STARTER_ACTIONS = [
   {
     id: 'troubleshoot',
@@ -229,21 +239,52 @@ const writeConversationUrl = (conversationId: string | null, mode: 'push' | 'rep
   else history.replaceState(state, '', url);
 };
 
-const parseScrollPositions = (value: string | null): Record<string, number> => {
+/**
+ * Where a chat was being read: the first message on screen and its distance
+ * from the top of the pane. Unmeasured rows only have an estimated height, so
+ * a pixel position points at a different message after a reload; older entries
+ * are pixels and are dropped. A chat left at its end has no entry.
+ */
+type ReadingPlace = readonly [messageId: string, offset: number];
+
+const MESSAGE_ROW_ID = 'wf-message-';
+
+const readingPlace = (pane: HTMLElement): ReadingPlace | undefined => {
+  const edge = pane.getBoundingClientRect().top;
+  const rows = pane.getElementsByTagName('article');
+  // Rows are in document order. This runs on every scroll event.
+  let low = 0;
+  let high = rows.length - 1;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (rows[middle].getBoundingClientRect().bottom <= edge + 1) low = middle + 1;
+    else high = middle;
+  }
+  const row = rows[low];
+  return row?.id.startsWith(MESSAGE_ROW_ID)
+    ? [row.id.slice(MESSAGE_ROW_ID.length), Math.round(row.getBoundingClientRect().top - edge)]
+    : undefined;
+};
+
+const parseReadingPlace = (value: unknown): ReadingPlace | null => {
+  const [messageId, offset] = Array.isArray(value) ? value as unknown[] : [];
+  return typeof messageId === 'string' && typeof offset === 'number' && Number.isFinite(offset) ? [messageId, offset] : null;
+};
+
+const parseScrollPositions = (value: string | null): Record<string, ReadingPlace> => {
   try {
     const parsed: unknown = JSON.parse(value ?? '{}');
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return Object.fromEntries(Object.entries(parsed).flatMap(([id, value]) => (
-      /^conv_[A-Za-z0-9_-]{1,123}$/.test(id) && typeof value === 'number' && Number.isFinite(value) && value >= 0
-        ? [[id, value]]
-        : []
-    )).slice(-MAX_CLOUD_CONVERSATIONS));
+    return Object.fromEntries(Object.entries(parsed).flatMap(([id, value]) => {
+      const place = parseReadingPlace(value);
+      return place && /^conv_[A-Za-z0-9_-]{1,123}$/.test(id) ? [[id, place]] : [];
+    }).slice(-MAX_CLOUD_CONVERSATIONS));
   } catch {
     return {};
   }
 };
 
-const loadScrollPositions = (userId: string): Record<string, number> => {
+const loadScrollPositions = (userId: string): Record<string, ReadingPlace> => {
   try {
     return parseScrollPositions(localStorage.getItem(scrollStorageKey(userId)));
   } catch {
@@ -320,6 +361,26 @@ const savedMetadata = (saved: SavedConversationSummary): Pick<Conversation,
   archivedAt: saved.archived_at ?? undefined,
 });
 
+/**
+ * This device and another one both added to a chat. Keep every message: the
+ * account's transcript first, then what only this device has. The point where
+ * the two copies part is found by message id, because device clocks disagree.
+ */
+const combineTranscripts = (local: Conversation, saved: SavedConversation): Message[] | undefined => {
+  const mine = new Map(local.messages.map(message => [message.id, message]));
+  const theirs = new Set(saved.messages.map(message => message.id));
+  const shared = local.messages.map(message => theirs.has(message.id)).lastIndexOf(true);
+  if (shared < 0) return undefined;
+  return [
+    ...saved.messages
+      // A failed message missing here was resent from this device.
+      .filter(message => isTranscriptMessage(message) && (mine.has(message.id)
+        || message.status !== 'failed' || message.timestamp > (local.cloudUpdatedAt ?? 0)))
+      .map(message => mine.get(message.id) ?? message),
+    ...local.messages.slice(shared + 1),
+  ];
+};
+
 const mergeSavedRecord = (
   saved: SavedConversation,
   local: Conversation | undefined,
@@ -329,17 +390,37 @@ const mergeSavedRecord = (
   if (local && (local.cloudRevision ?? 0) > saved.revision) return local;
   const preserve = pendingMetadata || (local?.metadataRevision ?? 0) > saved.metadata_revision;
   if (local && (local.clearRevision ?? 0) > (saved.clear_revision ?? 0)) return local;
-  if (local && (local.updatedAt > saved.updated_at || saveWarning(local))
+  // Changes made here that the account does not have yet. Compare revisions,
+  // not times: updatedAt is this device's clock and updated_at the server's.
+  if (local && (local.cloudSyncedLocalUpdatedAt !== local.updatedAt || saveWarning(local))
     && (local.clearRevision ?? 0) === (saved.clear_revision ?? 0)
     && !local.clearPending && !saved.clear_pending) {
-    return {
-      ...local,
+    const cloud = {
       cloudRevision: saved.revision,
       cloudUpdatedAt: saved.updated_at,
       ...(!preserve ? savedMetadata(saved) : {}),
     };
+    if (local.cloudRevision === saved.revision) return { ...local, ...cloud };
+    const newer = local.updatedAt > saved.updated_at;
+    const messages = combineTranscripts(local, saved);
+    if (messages) {
+      const title = newer ? local.title : saved.title;
+      const known = new Set(saved.messages.map(message => message.id));
+      if (title !== saved.title || messages.some(message => isTranscriptMessage(message) && !known.has(message.id))) {
+        return {
+          ...local,
+          ...cloud,
+          title,
+          messages,
+          updatedAt: Math.max(local.updatedAt, saved.updated_at) + 1,
+          needsServerResync: true,
+        };
+      }
+    } else if (newer) return { ...local, ...cloud };
   }
-  const merged = savedConversationToLocal(saved, local, preserve);
+  // The copy on disk is merged by updatedAt, so the account's copy must be newer.
+  const updatedAt = local ? Math.max(saved.updated_at, local.updatedAt + 1) : saved.updated_at;
+  const merged = { ...savedConversationToLocal(saved, local, preserve), updatedAt, cloudSyncedLocalUpdatedAt: updatedAt };
   return readAt === undefined ? merged : { ...merged, cloudReadAt: readAt };
 };
 
@@ -910,11 +991,10 @@ const ChatSession = ({
   const initialChatState = useInitialChat(userId, welcomeMessage);
   const [conversations, setConversations] = useState(initialChatState.conversations);
   const [currentConversationId, setCurrentConversationId] = useState(initialChatState.currentId);
-  const [hydratedConversationId, setHydratedConversationId] = useState<string | null>(() => (
-    initialChatState.messageTarget || initialChatState.scrollPositions[initialChatState.currentId] !== undefined
-      ? initialChatState.currentId
-      : null
-  ));
+  const [hydratedConversationId, setHydratedConversationId] = useState<string | null>(null);
+  const [openingMessageId, setOpeningMessageId] = useState(
+    initialChatState.messageTarget ?? initialChatState.scrollPositions[initialChatState.currentId]?.[0],
+  );
   const [streamingStore] = useState(() => createExternalStore<StreamingTurnSnapshot>(INITIAL_STREAMING_SNAPSHOT));
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string>();
@@ -1116,11 +1196,13 @@ const ChatSession = ({
   const cloudFailureStartedAtRef = useRef<number | null>(null);
   const cloudTelemetryStateRef = useRef<'healthy' | 'failed'>('healthy');
   const cloudFailureReportRef = useRef<{ send: () => void; timer: number } | null>(null);
-  const surfaceReadyReportedRef = useRef(false);
   const composerAttachmentsRef = useRef(composerAttachments);
   const attachmentBusyRef = useRef(attachmentBusy);
   const keepListeningRef = useRef(false);
   const dictationPrefixRef = useRef('');
+  /** Results in this recognition session: heard so far, and already in the prefix. */
+  const dictationHeardRef = useRef(0);
+  const dictationUsedRef = useRef(0);
   /** The chat that dictation may write to. Null discards whatever still arrives. */
   const dictationChatRef = useRef<string | null>(null);
   const runTurnRef = useRef<(params: TurnParams) => Promise<void>>(async () => {});
@@ -1149,9 +1231,15 @@ const ChatSession = ({
   }, [userId]);
 
   useEffect(() => {
-    if (surfaceReadyReportedRef.current) return;
-    surfaceReadyReportedRef.current = true;
-    reportClientEvent('surface_ready', { outcome: isGuest ? 'guest' : 'member', durationMs: performance.now() });
+    if (surfaceReadyReported) return;
+    surfaceReadyReported = true;
+    const elapsed = performance.now();
+    // Past two minutes the chat was opened late (after a failed sign-in check,
+    // say), so the age of the page is not a load time.
+    reportClientEvent('surface_ready', {
+      outcome: isGuest ? 'guest' : 'member',
+      durationMs: elapsed < 120_000 ? elapsed : undefined,
+    });
   }, [isGuest]);
 
   useEffect(() => {
@@ -1294,16 +1382,6 @@ const ChatSession = ({
   const persistTimerRef = useRef<number | null>(null);
   const recoveryRef = useRef<{ conversation: Conversation; deferred: boolean } | null>(null);
 
-  const flushPersistTimer = useCallback(() => {
-    const hasPendingDrafts = Object.keys(pendingDraftsRef.current).length > 0;
-    if (persistTimerRef.current === null && !hasPendingDrafts && !recoveryRef.current?.deferred) return;
-    if (persistTimerRef.current !== null) window.clearTimeout(persistTimerRef.current);
-    persistTimerRef.current = null;
-    recoveryRef.current = null;
-    persistStore();
-    pendingDraftsRef.current = {};
-  }, [persistStore]);
-
   const flushPendingDraftsToState = useCallback(() => {
     if (persistTimerRef.current !== null) {
       window.clearTimeout(persistTimerRef.current);
@@ -1327,6 +1405,17 @@ const ChatSession = ({
       return next;
     });
   }, []);
+
+  const flushPersistTimer = useCallback(() => {
+    const hasPendingDrafts = Object.keys(pendingDraftsRef.current).length > 0;
+    if (persistTimerRef.current === null && !hasPendingDrafts && !recoveryRef.current?.deferred) return;
+    if (persistTimerRef.current !== null) window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = null;
+    recoveryRef.current = null;
+    persistStore();
+    // The page may come back. Switching chats reads drafts from this state.
+    flushPendingDraftsToState();
+  }, [flushPendingDraftsToState, persistStore]);
 
   useEffect(() => {
     conversationsRef.current = conversations;
@@ -1863,17 +1952,17 @@ const ChatSession = ({
           const { conversation: remote } = await ChatAPI.getSavedConversation(conversationId, { signal });
           if (cloudSyncPausedRef.current || signal.aborted) return false;
           const latestLocal = conversationsRef.current[conversationId];
-          if (!latestLocal || remote.updated_at >= latestLocal.updatedAt
-            || (remote.clear_revision ?? 0) > (latestLocal.clearRevision ?? 0) || remote.clear_pending) {
-            applyCloudWinner(remote);
+          const combined = latestLocal && mergeSavedRecord(remote, latestLocal, !!metadataDesiredStateRef.current[conversationId]);
+          applyCloudWinner(remote);
+          if (!combined || combined.cloudSyncedLocalUpdatedAt === combined.updatedAt || remote.clear_pending) {
             if (remote.clear_pending) setCloudRefreshGeneration(value => value + 1);
             return !remote.clear_pending;
           }
-          const retried = await upsert(latestLocal, remote.revision);
+          const retried = await upsert(combined, remote.revision);
           if (cloudSyncPausedRef.current || signal.aborted) return false;
           const saved = await syncMetadataAfterSave(latestLocal, retried.conversation, signal);
           if (cloudSyncPausedRef.current || signal.aborted) return false;
-          recordCloudSave(saved, latestLocal);
+          recordCloudSave(saved, combined);
           return true;
         } catch (conflictError) {
           failure = conflictError;
@@ -2082,13 +2171,10 @@ const ChatSession = ({
       setConversations(previous => withoutComposer(previous, previousId));
     }
     currentConversationIdRef.current = conversationId;
-    setHydratedConversationId(
-      scrollPositionsRef.current[conversationId] !== undefined || pendingMessageTargetRef.current
-        ? conversationId
-        : null,
-    );
-    setCurrentConversationId(conversationId);
     const selected = conversationsRef.current[conversationId] ?? incoming;
+    setHydratedConversationId(null);
+    setOpeningMessageId(pendingMessageTargetRef.current ?? scrollPositionsRef.current[conversationId]?.[0]);
+    setCurrentConversationId(conversationId);
     setAnnouncement(`${selected?.title ?? 'Conversation'} selected. ${selected?.messages.length ?? 0} messages.`);
     const selectedDraft = pendingDraftsRef.current[conversationId]?.draft ?? selected?.draft ?? '';
     inputRef.current = selectedDraft;
@@ -2127,8 +2213,9 @@ const ChatSession = ({
       return;
     }
     pendingMessageTargetRef.current = messageId;
+    // The match can be outside the rows that a chat still being opened has.
+    if (conversationId === currentConversationIdRef.current) setHydratedConversationId(conversationId);
     handleSelectConversation(conversationId);
-    setHydratedConversationId(conversationId);
     setSearchTarget({ conversationId, ids, index });
     setAnnouncement(`Matching message ${index + 1} of ${ids.length}`);
   }, [handleSelectConversation]);
@@ -2560,9 +2647,13 @@ const ChatSession = ({
     quiesceCloudSync();
 
     const keys = storageKeys(userId);
-    let diskStore: ReturnType<typeof parseStore>;
+    const diskStores: Array<ReturnType<typeof parseStore>> = [];
     try {
-      diskStore = parseStore(localStorage.getItem(keys.store));
+      // An older tab, or a full disk, can leave the v4 history in place.
+      for (const key of [keys.store, keys.legacyStoreV4]) diskStores.push(parseStore(localStorage.getItem(key)));
+      // Saving merges the v4 history into what it writes. Remove it first.
+      localStorage.removeItem(keys.legacyStoreV4);
+      localStorage.removeItem(keys.legacyCurrentV4);
     } catch {
       throw new Error('Browser storage could not be cleared.');
     }
@@ -2570,14 +2661,15 @@ const ChatSession = ({
     const tombstones = { ...tombstonesRef.current };
     const knownConversationIds = new Set([
       ...Object.keys(conversationsRef.current),
-      ...Object.keys(diskStore?.conversations ?? {}),
       ...Object.keys(pendingDeletionsRef.current),
-      ...Object.keys(diskStore?.pendingServerDeletions ?? {}),
+      ...diskStores.flatMap(store => store
+        ? [...Object.keys(store.conversations), ...Object.keys(store.pendingServerDeletions)]
+        : []),
     ]);
     for (const conversationId of knownConversationIds) {
       const pendingAt = Math.max(
         pendingDeletionsRef.current[conversationId] ?? 0,
-        diskStore?.pendingServerDeletions[conversationId] ?? 0,
+        ...diskStores.map(store => store?.pendingServerDeletions[conversationId] ?? 0),
       );
       tombstones[conversationId] = Math.max(
         deletedAt,
@@ -3368,9 +3460,23 @@ const ChatSession = ({
       }));
     };
 
+    let dispatchedMs: number | undefined;
+    let sendReported = false;
+    const reportSend = () => {
+      if (sendReported || dispatchedMs === undefined) return;
+      sendReported = true;
+      reportChatLifecycle('chat_send_started', {
+        eventId: turn.turnId,
+        durationMs: dispatchedMs,
+        outcome: params.kind,
+        value: turnAttachments.length,
+      });
+    };
+
     try {
       const send = (turnId: string) => ChatAPI.sendMessage(content, {
         signal: controller.signal,
+        onResponse: reportSend,
         captchaToken: params.captchaToken,
         conversationId,
         clearRevision: existingConversation.clearRevision,
@@ -3411,28 +3517,36 @@ const ChatSession = ({
       });
 
       let result: StreamingResponse;
-      try {
-        // Start the actual request before telemetry can compete for a
-        // connection. Count one dispatch per turn, including retries.
-        const firstAttempt = send(turn.turnId);
-        reportChatLifecycle('chat_send_started', {
-          eventId: turn.turnId,
-          durationMs: performance.now() - startedAt,
-          outcome: params.kind,
-          value: turnAttachments.length,
-        });
-        result = await firstAttempt;
-      } catch (error) {
-        // No answer text does not imply that server work never started.
-        // Reuse this turn id so the backend can replay its completed answer
-        // or reject a retry while the original still holds the conversation.
-        const retryDelayMs = automaticRetryDelayMs(error);
-        if (retryDelayMs === null || controller.signal.aborted) throw error;
-        const active = activeTurnRef.current;
-        if (!active || active.requestId !== requestId) throw error;
-        await sleep(retryDelayMs);
-        if (activeTurnRef.current?.requestId !== requestId || controller.signal.aborted) throw error;
-        result = await send(turn.turnId);
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          const response = send(turn.turnId);
+          if (attempt === 0) {
+            // Start the actual request before telemetry can compete for a
+            // connection. Count one dispatch per turn, including retries.
+            dispatchedMs = performance.now() - startedAt;
+            // The server drops events from a guest until the request that
+            // carries their security check has been answered.
+            if (!isGuest) reportSend();
+          }
+          result = await response.finally(reportSend);
+          break;
+        } catch (error) {
+          // No answer text does not imply that server work never started.
+          // Reuse this turn id so the backend can replay its completed answer
+          // or reject a retry while the original still holds the conversation.
+          const requestedDelayMs = automaticRetryDelayMs(error);
+          if (requestedDelayMs === null || controller.signal.aborted) throw error;
+          // Resend once after a failure. Only a server that says how long to
+          // wait is asked again, since the wait can outlast its first estimate.
+          const waitNamed = error instanceof APIError && error.retryAfterMs !== undefined;
+          // Wait longer each time, so a server that names no wait at all
+          // cannot be asked in a tight loop.
+          const retryDelayMs = Math.max(requestedDelayMs, attempt * RETRY_BACKOFF_MS);
+          if (attempt > 0 && (!waitNamed || performance.now() - startedAt + retryDelayMs > RETRY_WINDOW_MS)) throw error;
+          if (activeTurnRef.current?.requestId !== requestId) throw error;
+          await sleep(retryDelayMs);
+          if (activeTurnRef.current?.requestId !== requestId || controller.signal.aborted) throw error;
+        }
       }
 
       if (activeTurnRef.current?.requestId !== requestId) return;
@@ -3624,6 +3738,7 @@ const ChatSession = ({
     enforceCapWithLocalTrim,
     dismissUsage,
     handleUsageCommand,
+    isGuest,
     requestClearConversation,
     setActivities,
     setConversationDraft,
@@ -3939,7 +4054,8 @@ const ChatSession = ({
       conversationId: conversation.id,
       content: sourceMessage.rawContent,
       kind: 'retry',
-      baseMessages: conversation.messages.slice(0, index),
+      // Ask again at the end: later questions and answers stay in the chat.
+      baseMessages: conversation.messages.filter((_, at) => at !== index),
       rollbackMessages: conversation.messages,
       rollbackTitle: conversation.title,
       forceReset: true,
@@ -3964,6 +4080,7 @@ const ChatSession = ({
     const Constructor = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Constructor) return;
     dictationPrefixRef.current = inputRef.current.trim();
+    dictationHeardRef.current = dictationUsedRef.current = 0;
     dictationChatRef.current = currentConversationIdRef.current;
     keepListeningRef.current = true;
     setIsListening(true);
@@ -3988,7 +4105,10 @@ const ChatSession = ({
       const recognition = configureSpeechRecognition(new Constructor());
       recognition.onresult = event => {
         if (dictationChatRef.current !== currentConversationIdRef.current) return;
-        const transcript = Array.from(event.results).map(result => result[0].transcript).join('');
+        dictationHeardRef.current = event.results.length;
+        const used = dictationUsedRef.current;
+        if (used && event.results.length <= used) return;
+        const transcript = Array.from(event.results).slice(used).map(result => result[0].transcript).join('').trimStart();
         const prefix = dictationPrefixRef.current;
         setCurrentDraft(`${prefix}${prefix && transcript ? ' ' : ''}${transcript}`);
       };
@@ -4003,6 +4123,7 @@ const ChatSession = ({
         if (keepListeningRef.current && !activeTurnRef.current) {
           // A new session reports only its own words; keep the earlier ones.
           dictationPrefixRef.current = inputRef.current.trim();
+          dictationHeardRef.current = dictationUsedRef.current = 0;
           try { recognition.start(); return; } catch { keepListeningRef.current = false; }
         }
         dictationChatRef.current = null;
@@ -4015,6 +4136,15 @@ const ChatSession = ({
       keepListeningRef.current = false;
       setIsListening(false);
     });
+  }, [setCurrentDraft]);
+
+  /** Text typed during dictation is kept. Words heard later are added after it. */
+  const handleComposerInput = useCallback((value: string) => {
+    if (dictationChatRef.current !== null) {
+      dictationPrefixRef.current = value.trim();
+      dictationUsedRef.current = dictationHeardRef.current;
+    }
+    setCurrentDraft(value);
   }, [setCurrentDraft]);
 
   const toggleMute = useCallback(() => {
@@ -4222,6 +4352,28 @@ const ChatSession = ({
     return undefined;
   }, [currentConversation.messages]);
 
+  const messageCount = currentConversation.messages.length;
+  const openingIndex = openingMessageId
+    ? currentConversation.messages.findIndex(message => message.id === openingMessageId)
+    : -1;
+  // A new turn needs the end of the chat, which rows around a message may lack.
+  const opening = messageCount > OPENING_MESSAGES && hydratedConversationId !== currentConversationId
+    && (openingIndex < 0 || !isLoading);
+  const visibleStartIndex = !opening ? 0
+    : Math.max(0, Math.min(openingIndex < 0 ? messageCount : openingIndex - 2, messageCount - OPENING_MESSAGES));
+  const visibleMessages = useMemo(
+    () => (opening
+      ? currentConversation.messages.slice(visibleStartIndex, visibleStartIndex + OPENING_MESSAGES)
+      : currentConversation.messages),
+    [currentConversation.messages, opening, visibleStartIndex],
+  );
+
+  /** Rows after the ones on screen are not mounted yet: this is not the end. */
+  const rowsBelowRef = useRef(false);
+  useLayoutEffect(() => {
+    rowsBelowRef.current = opening && visibleStartIndex + OPENING_MESSAGES < messageCount;
+  }, [messageCount, opening, visibleStartIndex]);
+
   // ===== Scrolling =====
   // All of it belongs to the transcript, and nothing below ever moves the
   // window. On the XenForo page node the document is roughly 770px taller than
@@ -4231,50 +4383,85 @@ const ChatSession = ({
   // to the end of the conversation at all. It scrolled into the footer, once
   // per streamed frame, carrying the reader away from the answer being written.
 
+  const distanceFromEnd = (element: HTMLElement): number => (rowsBelowRef.current ? Infinity
+    : element.scrollHeight - element.scrollTop - element.clientHeight
+    - (tailSpacerRef.current?.offsetHeight ?? 0)
+  );
+
   /** Following the tail is purely a question of how near the end we are. */
   const syncAutoFollow = useCallback((element: HTMLElement, leaving = false) => {
-    const remaining = element.scrollHeight - element.scrollTop - element.clientHeight
-      - (tailSpacerRef.current?.offsetHeight ?? 0);
+    const remaining = distanceFromEnd(element);
     setAutoFollow(!leaving && remaining < TAIL_FOLLOW_SLACK_PX);
     if (typeof IntersectionObserver === 'undefined') setUnseenContent(remaining > 1);
   }, []);
+
+  const heldPosition = useRef<{ align: () => void; cancel: () => void; end: boolean; height: number } | null>(null);
+
+  /**
+   * The reader's last movement during this turn was down. While the end is being
+   * followed their scrolling and ours interleave, so a single event cannot tell.
+   */
+  const headingDownRef = useRef(false);
+
+  const rememberPlace = useCallback((element: HTMLElement) => {
+    const { [currentConversationIdRef.current]: _previous, ...places } = scrollPositionsRef.current;
+    // Rows are still being measured while a position is held, so distance from
+    // the end says nothing yet. The hold knows where it is going.
+    const atEnd = heldPosition.current?.end ?? distanceFromEnd(element) < TAIL_FOLLOW_SLACK_PX;
+    const place = atEnd ? undefined : readingPlace(element);
+    scrollPositionsRef.current = place ? { ...places, [currentConversationIdRef.current]: place } : places;
+    if (scrollPersistTimerRef.current === null) {
+      scrollPersistTimerRef.current = window.setTimeout(persistScrollPositions, 250);
+    }
+  }, [persistScrollPositions]);
 
   const handleScroll = useCallback(() => {
     const element = messagesContainerRef.current;
     if (!element) return;
     const top = element.scrollTop;
-    // Following an answer only ever moves down, and shrinking content leaves the
-    // pane at its end. Any other upward movement during a turn is the reader,
-    // even while a write of ours is still settling.
-    const leaving = activeTurnRef.current !== null && top < lastScrollTopRef.current
+    // Following an answer or holding the end only ever moves down, and shrinking
+    // content leaves the pane at its end. Any other upward movement then is the
+    // reader, even while a write of ours is still settling.
+    // While the end is held, the buttons of a finished answer can appear in
+    // the same frame as its text shrinks, which looks the same. The height has
+    // changed then, and the pane is about to be aligned again.
+    const held = heldPosition.current;
+    const leaving = (activeTurnRef.current !== null || (held?.end && held.height === element.scrollHeight))
+      && top < lastScrollTopRef.current
       && element.scrollHeight - top - element.clientHeight > 1;
+    // A new question sits at the top of the pane with its answer still short,
+    // which measures the same as following the end. The browser also moves the
+    // pane itself when text shrinks. Only a reader at the end of a longer answer
+    // asks to follow it.
+    if (top > lastScrollTopRef.current && !programmaticScrollRef.current) headingDownRef.current = true;
+    const undecided = activeTurnRef.current !== null
+      && (!!tailSpacerRef.current?.offsetHeight || !headingDownRef.current);
     lastScrollTopRef.current = top;
     // A smooth programmatic scroll emits scroll events from far above the
     // bottom. Reading those as "the user scrolled away" turned auto-follow
     // back off mid-animation, which made the jump-to-latest button reappear
     // and flicker on every use.
     if (programmaticScrollRef.current && !leaving) return;
+    if (leaving) {
+      headingDownRef.current = false;
+      heldPosition.current?.cancel();
+    }
     // Commit before the next frame: a follow already queued for it would write
     // over the reader's position.
     if (leaving) flushSync(() => syncAutoFollow(element, true));
-    else syncAutoFollow(element);
-    scrollPositionsRef.current = {
-      ...scrollPositionsRef.current,
-      [currentConversationIdRef.current]: Math.max(0, Math.round(element.scrollTop)),
-    };
-    if (scrollPersistTimerRef.current === null) {
-      scrollPersistTimerRef.current = window.setTimeout(persistScrollPositions, 250);
-    }
-  }, [persistScrollPositions, syncAutoFollow]);
+    else if (!heldPosition.current && !undecided) syncAutoFollow(element);
+    rememberPlace(element);
+  }, [rememberPlace, syncAutoFollow]);
 
   /** The wheel arrives before the scroll it causes, and a frame may fall between. */
   const handleWheel = useCallback((event: React.WheelEvent<HTMLElement>) => {
     if (event.deltaY >= 0 || event.ctrlKey || !activeTurnRef.current || event.currentTarget.scrollTop <= 0) return;
+    headingDownRef.current = false;
     flushSync(() => setAutoFollow(false));
   }, []);
 
   /** Ends the programmatic-scroll guard, preferring `scrollend` to the timer. */
-  const armProgrammaticScrollGuard = useCallback((element: HTMLElement) => {
+  const armProgrammaticScrollGuard = useCallback((element: HTMLElement, onSettled?: () => void) => {
     programmaticScrollRef.current = true;
     lastScrollTopRef.current = element.scrollTop;
     if (programmaticScrollTimerRef.current !== null) {
@@ -4288,6 +4475,9 @@ const ChatSession = ({
         programmaticScrollTimerRef.current = null;
       }
       element.removeEventListener('scrollend', release);
+      onSettled?.();
+      // The scroll events in between were ignored, but this is where it ended.
+      if (element.isConnected) rememberPlace(element);
     };
     if ('onscrollend' in window) {
       element.addEventListener('scrollend', release, { once: true });
@@ -4295,23 +4485,7 @@ const ChatSession = ({
     // Kept as the fallback even when `scrollend` is available: a smooth scroll
     // that lands on the position it started from never fires the event at all.
     programmaticScrollTimerRef.current = window.setTimeout(release, SMOOTH_SCROLL_SETTLE_MS);
-  }, []);
-
-  const scrollToLatest = useCallback(() => {
-    setAutoFollow(true);
-    const element = messagesContainerRef.current;
-    if (!element) return;
-    // The jump button is about to disappear. Move focus now so a later
-    // scroll completion cannot steal it from the composer or Sources.
-    element.focus({ preventScroll: true });
-    if (reduceMotion) {
-      element.scrollTop = element.scrollHeight;
-      return;
-    }
-    skipNextAutoFollowRef.current = true;
-    armProgrammaticScrollGuard(element);
-    element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' });
-  }, [armProgrammaticScrollGuard, reduceMotion]);
+  }, [rememberPlace]);
 
   /**
    * Reserves enough room after the newest question that it can actually reach
@@ -4341,13 +4515,81 @@ const ChatSession = ({
     if (next !== current) spacer.style.height = `${next}px`;
   }, []);
 
-  const focusAnchor = useRef<{ align: () => void; cancel: () => void } | null>(null);
+  /**
+   * Rows take their real height as they come near the viewport, which moves
+   * whatever was just scrolled to. Repeat the alignment on each of those resizes,
+   * until the layout has had time to settle or the reader does anything.
+   */
+  const holdPosition = useCallback((pane: HTMLElement, align: () => void, end: boolean, onCancel?: () => void) => {
+    heldPosition.current?.cancel();
+    const controller = new AbortController();
+    const cancel = () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      heldPosition.current = null;
+      onCancel?.();
+    };
+    const timer = window.setTimeout(cancel, POSITION_SETTLE_MS);
+    const held = { align: () => { align(); held.height = pane.scrollHeight; }, cancel, end, height: 0 };
+    heldPosition.current = held;
+    for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+      pane.addEventListener(type, cancel, { signal: controller.signal, passive: true });
+    }
+    held.align();
+    return cancel;
+  }, []);
+
+  const holdRow = useCallback((pane: HTMLElement, row: HTMLElement, offset: number, onCancel?: () => void) => {
+    // At its estimated height a long row can end above the pane, and Firefox
+    // then never measures it.
+    row.style.contentVisibility = 'visible';
+    return holdPosition(pane, () => {
+      if (!pane.contains(row)) return;
+      const delta = row.getBoundingClientRect().top - pane.getBoundingClientRect().top - offset;
+      if (Math.abs(delta) > 1) pane.scrollTop = Math.max(0, pane.scrollTop + delta);
+    }, false, () => {
+      row.style.contentVisibility = '';
+      onCancel?.();
+    });
+  }, [holdPosition]);
+
+  const holdEnd = useCallback((pane: HTMLElement) => {
+    holdPosition(pane, () => { pane.scrollTop = pane.scrollHeight; }, true);
+  }, [holdPosition]);
+
+  const scrollToLatest = useCallback(() => {
+    setAutoFollow(true);
+    const element = messagesContainerRef.current;
+    if (!element) return;
+    // The jump button is about to disappear. Move focus now so a later
+    // scroll completion cannot steal it from the composer or Sources.
+    element.focus({ preventScroll: true });
+    if (reduceMotion) {
+      holdEnd(element);
+      return;
+    }
+    skipNextAutoFollowRef.current = true;
+    // Rows on the way down are measured as they pass, so a long animation chases
+    // an end that keeps moving. Animate the last screens only, then stay with
+    // the real end unless the reader stepped in.
+    const near = element.scrollHeight - element.clientHeight * 3;
+    if (element.scrollTop < near) element.scrollTop = near;
+    holdPosition(element, () => undefined, false);
+    const animation = heldPosition.current;
+    armProgrammaticScrollGuard(element, () => {
+      if (animation && heldPosition.current === animation) holdEnd(element);
+    });
+    element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' });
+  }, [armProgrammaticScrollGuard, holdEnd, holdPosition, reduceMotion]);
+
   const scheduleTailSpacerMeasure = useCallback(() => {
+    // Before paint, so the reader never sees the rows move.
+    heldPosition.current?.align();
     if (spacerFrameRef.current !== null) return;
     spacerFrameRef.current = requestAnimationFrame(() => {
       spacerFrameRef.current = null;
       measureTailSpacer();
-      focusAnchor.current?.align();
+      heldPosition.current?.align();
     });
   }, [measureTailSpacer]);
 
@@ -4386,38 +4628,21 @@ const ChatSession = ({
 
   const focusTranscriptTarget = useCallback((pane: HTMLElement) => {
     const id = pendingMessageTargetRef.current;
-    const target = id && document.getElementById(`wf-message-${id}`);
+    const target = id && document.getElementById(MESSAGE_ROW_ID + id);
     if (!target || !pane.contains(target)) return false;
     pendingMessageTargetRef.current = null;
-    focusAnchor.current?.cancel();
-    // Rows above a deep match can shrink from their intrinsic placeholders
-    // after the first paint. Reuse the existing resize observer only while
-    // this target has focus. Never pull the reader back after manual input.
-    const controller = new AbortController();
-    const align = () => {
-      if (!pane.contains(target)) return;
-      const delta = target.getBoundingClientRect().top - pane.getBoundingClientRect().top - 16;
-      if (Math.abs(delta) > 1) pane.scrollTop = Math.max(0, pane.scrollTop + delta);
-    };
-    const cancel = () => {
-      controller.abort();
-      window.clearTimeout(timer);
-      target.classList.remove('wf-message-permalink-target');
-      focusAnchor.current = null;
-    };
-    const timer = window.setTimeout(cancel, 2200);
-    focusAnchor.current = { align, cancel };
-    for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
-      pane.addEventListener(type, cancel, { signal: controller.signal, passive: true });
-    }
-    target.addEventListener('blur', cancel, { signal: controller.signal });
-    target.classList.add('wf-message-permalink-target');
+    // Focus first: taking it from a previous target ends that one's hold.
     target.focus({ preventScroll: true });
-    align();
+    const cancel = holdRow(pane, target, 16, () => {
+      target.classList.remove('wf-message-permalink-target');
+      target.removeEventListener('blur', cancel);
+    });
+    target.addEventListener('blur', cancel);
+    target.classList.add('wf-message-permalink-target');
     skipNextAutoFollowRef.current = true;
     setAutoFollow(false);
     return true;
-  }, []);
+  }, [holdRow]);
 
   /**
    * One scroll per turn: the question the user just asked moves to the top of
@@ -4434,7 +4659,7 @@ const ChatSession = ({
     if (!pane) return;
 
     if (anchoredConversationRef.current !== currentConversationId) {
-      focusAnchor.current?.cancel();
+      heldPosition.current?.cancel();
       anchoredConversationRef.current = currentConversationId;
       lastAnchoredMessageIdRef.current = lastUserMessageId ?? null;
       // A resize after restoring a finished transcript must not reserve
@@ -4444,14 +4669,14 @@ const ChatSession = ({
       const focusApproach = pendingApproachFocusRef.current === currentConversationId;
       pendingApproachFocusRef.current = null;
       if (focusTranscriptTarget(pane)) return;
-      const restored = scrollPositionsRef.current[currentConversationId];
-      if (restored !== undefined) {
-        pane.scrollTop = restored;
-        const following = pane.scrollHeight - pane.scrollTop - pane.clientHeight < TAIL_FOLLOW_SLACK_PX;
-        skipNextAutoFollowRef.current = !following;
-        setAutoFollow(following);
+      const place = scrollPositionsRef.current[currentConversationId];
+      const row = place && document.getElementById(MESSAGE_ROW_ID + place[0]);
+      if (row && pane.contains(row)) {
+        holdRow(pane, row, place[1]);
+        skipNextAutoFollowRef.current = true;
+        setAutoFollow(false);
       } else {
-        pane.scrollTop = pane.scrollHeight;
+        holdEnd(pane);
         setAutoFollow(true);
       }
       lastScrollTopRef.current = pane.scrollTop;
@@ -4470,8 +4695,10 @@ const ChatSession = ({
     if (!lastUserMessageId || showCaptcha) return;
     if (lastAnchoredMessageIdRef.current === lastUserMessageId) return;
     lastAnchoredMessageIdRef.current = lastUserMessageId;
+    headingDownRef.current = false;
     const anchor = turnAnchorRef.current;
     if (!anchor) return;
+    heldPosition.current?.cancel();
     // The spacer has to be in place before the scroll, or there is nothing to
     // scroll into and the browser clamps the target back to the bottom.
     reserveAnswerSpaceRef.current = true;
@@ -4495,12 +4722,17 @@ const ChatSession = ({
     currentConversationId,
     currentConversation.messages.length,
     focusTranscriptTarget,
+    holdEnd,
+    holdRow,
     lastUserMessageId,
     measureTailSpacer,
     reduceMotion,
     searchTarget,
     showCaptcha,
   ]);
+
+  const autoFollowRef = useRef(autoFollow);
+  useEffect(() => { autoFollowRef.current = autoFollow; }, [autoFollow]);
 
   /**
    * Once a turn ends the ambiguity is gone, so the offer to follow can be
@@ -4514,14 +4746,17 @@ const ChatSession = ({
     }
     if (!turnWasLoadingRef.current) return;
     turnWasLoadingRef.current = false;
+    const following = autoFollowRef.current;
     const frame = requestAnimationFrame(() => {
       const pane = messagesContainerRef.current;
       if (!pane) return;
       measureTailSpacer();
       syncAutoFollow(pane);
+      // The answer's buttons and sources arrive a moment after its text.
+      if (following) holdEnd(pane);
     });
     return () => cancelAnimationFrame(frame);
-  }, [isLoading, measureTailSpacer, syncAutoFollow]);
+  }, [holdEnd, isLoading, measureTailSpacer, syncAutoFollow]);
 
   /**
    * Tail-follow, opt-in. After a turn is anchored the reader sits at the top
@@ -4551,16 +4786,7 @@ const ChatSession = ({
     return () => cancelAnimationFrame(frame);
   }, [armProgrammaticScrollGuard, autoFollow, currentConversation.messages]);
 
-  useEffect(() => () => {
-    const active = activeTurnRef.current;
-    activeTurnRef.current = null;
-    active?.controller.abort();
-    if (streamingFrameRef.current !== null) cancelAnimationFrame(streamingFrameRef.current);
-    if (programmaticScrollTimerRef.current !== null) {
-      window.clearTimeout(programmaticScrollTimerRef.current);
-    }
-    focusAnchor.current?.cancel();
-    persistScrollPositions();
+  const persistInterruptedTurn = useCallback((active: ActiveTurn | null) => {
     if (active && conversationsRef.current[active.conversationId] && !storageLoadUnavailableRef.current) {
       // Unmount (navigation/account switch) interrupted a turn; persist the
       // result directly since no further renders will run. This mirrors what
@@ -4576,12 +4802,12 @@ const ChatSession = ({
           messages: active.rollbackMessages,
           ...(active.rollbackTitle !== undefined ? { title: active.rollbackTitle } : {}),
           needsServerResync: true,
-          updatedAt: Date.now(),
+          updatedAt: Math.max(Date.now(), conversation.updatedAt + 1),
         }
         : {
           ...conversation,
           needsServerResync: true,
-          updatedAt: Date.now(),
+          updatedAt: Math.max(Date.now(), conversation.updatedAt + 1),
           messages: [...conversation.messages, {
             id: messageId('_stopped'),
             role: 'ai' as const,
@@ -4606,9 +4832,30 @@ const ChatSession = ({
         trimmed: {},
       }, currentConversationIdRef.current);
     }
+  }, [userId]);
+
+  // Closing the tab never unmounts React. If the page comes back from the
+  // back/forward cache, the turn goes on and its newer copy replaces this one.
+  useEffect(() => {
+    const save = () => persistInterruptedTurn(activeTurnRef.current);
+    window.addEventListener('pagehide', save);
+    return () => window.removeEventListener('pagehide', save);
+  }, [persistInterruptedTurn]);
+
+  useEffect(() => () => {
+    const active = activeTurnRef.current;
+    activeTurnRef.current = null;
+    active?.controller.abort();
+    if (streamingFrameRef.current !== null) cancelAnimationFrame(streamingFrameRef.current);
+    if (programmaticScrollTimerRef.current !== null) {
+      window.clearTimeout(programmaticScrollTimerRef.current);
+    }
+    heldPosition.current?.cancel();
+    persistScrollPositions();
+    persistInterruptedTurn(active);
     cleanupTurnstileWidget();
     stopAudioIfLoaded();
-  }, [cleanupTurnstileWidget, persistScrollPositions, userId]);
+  }, [cleanupTurnstileWidget, persistInterruptedTurn, persistScrollPositions]);
 
   const sortedConversations = useMemo(
     () => Object.values(conversations).filter(chat => !chat.composerOnly).sort((a, b) => b.updatedAt - a.updatedAt),
@@ -4625,45 +4872,46 @@ const ChatSession = ({
     }
     return related;
   }, [currentConversationId, sortedConversations]);
-  const visibleStartIndex = currentConversation.messages.length > INITIAL_TAIL_MESSAGES
-    && hydratedConversationId !== currentConversationId
-    ? currentConversation.messages.length - INITIAL_TAIL_MESSAGES
-    : 0;
-  const visibleMessages = useMemo(
-    () => (visibleStartIndex > 0
-      ? currentConversation.messages.slice(visibleStartIndex)
-      : currentConversation.messages),
-    [currentConversation.messages, visibleStartIndex],
-  );
-
-  const previousVisibleStartRef = useRef(visibleStartIndex);
-  const previousScrollHeightRef = useRef(0);
+  /** The first row while a chat is being opened, and where it was. */
+  const openingEdgeRef = useRef<{ row: HTMLElement; top: number } | null>(null);
 
   useEffect(() => {
-    if (visibleStartIndex === 0) return;
-    previousScrollHeightRef.current = messagesContainerRef.current?.scrollHeight ?? 0;
+    if (!opening) return;
+    const measure = () => {
+      const row = messagesContainerRef.current?.querySelector('article');
+      openingEdgeRef.current = row ? { row, top: row.offsetTop } : null;
+    };
+    measure();
     const frame = requestAnimationFrame(() => {
-      previousScrollHeightRef.current = messagesContainerRef.current?.scrollHeight ?? 0;
+      measure();
       startTransition(() => setHydratedConversationId(currentConversationId));
     });
     return () => cancelAnimationFrame(frame);
-  }, [currentConversationId, visibleStartIndex]);
+  }, [currentConversationId, opening]);
 
   useLayoutEffect(() => {
-    const previousStart = previousVisibleStartRef.current;
-    previousVisibleStartRef.current = visibleStartIndex;
-    if (previousStart === 0 || visibleStartIndex !== 0) return;
     const pane = messagesContainerRef.current;
     if (!pane) return;
-    const before = pane.scrollTop;
-    if (autoFollow) {
-      pane.scrollTop = pane.scrollHeight;
-    } else if (previousScrollHeightRef.current > 0) {
-      const delta = pane.scrollHeight - previousScrollHeightRef.current;
-      if (delta > 0) pane.scrollTop = before + delta;
+    // Firefox moves the reader for rows added above as soon as anything reads
+    // the layout, which would count them twice.
+    if (opening) {
+      pane.style.overflowAnchor = 'none';
+      return;
     }
-    if (pane.scrollTop !== before) armProgrammaticScrollGuard(pane);
-  }, [armProgrammaticScrollGuard, autoFollow, visibleStartIndex]);
+    const edge = openingEdgeRef.current;
+    openingEdgeRef.current = null;
+    if (edge && pane.contains(edge.row)) {
+      const before = pane.scrollTop;
+      if (autoFollow) {
+        pane.scrollTop = pane.scrollHeight;
+      } else {
+        pane.scrollTop = before + edge.row.offsetTop - edge.top;
+        heldPosition.current?.align();
+      }
+      if (pane.scrollTop !== before) armProgrammaticScrollGuard(pane);
+    }
+    pane.style.overflowAnchor = '';
+  }, [armProgrammaticScrollGuard, autoFollow, opening]);
 
   const familyApproaches = useMemo(() => {
     const familyId = currentConversation.lineage?.family_id ?? currentConversation.id;
@@ -4754,11 +5002,9 @@ const ChatSession = ({
     conversations[id] ? [conversations[id]] : []
   )), [conversations, exportCollectionIds]);
   const retryableFailedMessage = useMemo(() => {
-    for (let index = currentConversation.messages.length - 1; index >= 0; index -= 1) {
-      const message = currentConversation.messages[index];
-      if (message.role === 'user' && message.status === 'failed') return message;
-    }
-    return undefined;
+    // The banner reports any problem. It can only offer to resend the newest message.
+    const last = currentConversation.messages[currentConversation.messages.length - 1];
+    return last?.role === 'user' && last.status === 'failed' ? last : undefined;
   }, [currentConversation.messages]);
 
   const colorMode = useColorMode();
@@ -5204,7 +5450,7 @@ const ChatSession = ({
         {usagePanel !== undefined && <UsagePanel value={usagePanel} onDismiss={dismissUsage} />}
         <ComposerSection
           inputStore={inputStore}
-          setInput={setCurrentDraft}
+          setInput={handleComposerInput}
           isLoading={isLoading}
           busyAction={busyAction}
           isListening={isListening}

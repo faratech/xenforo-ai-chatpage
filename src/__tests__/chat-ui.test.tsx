@@ -405,6 +405,39 @@ describe('ChatWindow state ownership', () => {
     expect(JSON.stringify(telemetryMocks.reportChatLifecycle.mock.calls)).not.toContain('Private prompt');
   });
 
+  it('reports a guest send only after the server has answered the request', async () => {
+    const sends = () => telemetryMocks.reportChatLifecycle.mock.calls.filter(([event]) => event === 'chat_send_started');
+    let answered!: () => void;
+    let finish!: () => void;
+    apiMocks.sendMessage.mockImplementationOnce((_message: string, options: { onResponse: () => void }) => {
+      answered = options.onResponse;
+      return new Promise(resolve => { finish = () => resolve({ text: 'Guest answer', annotations: [] }); });
+    });
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_telemetry" />);
+    fireEvent.change(await screen.findByLabelText('Type your message'), { target: { value: 'Question' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await waitFor(() => expect(apiMocks.sendMessage).toHaveBeenCalledOnce());
+    // The security check that lets a guest's events in travels on this request.
+    expect(sends()).toHaveLength(0);
+    act(() => answered());
+    expect(sends()).toHaveLength(1);
+    await act(async () => { finish(); });
+    expect(await screen.findByText('Guest answer')).toBeInTheDocument();
+    expect(sends()).toHaveLength(1);
+  });
+
+  it('reports a load time once per page, not again when the account changes', async () => {
+    const ready = () => telemetryMocks.reportClientEvent.mock.calls.filter(([event]) => event === 'surface_ready');
+    vi.resetModules();
+    const { ChatWindow: FreshPage } = await import('../components/ChatWindow');
+    const first = render(<FreshPage userAvatar="/avatar.webp" userName="Guest" userId="guest_ready" />);
+    await waitFor(() => expect(ready()).toEqual([['surface_ready', { outcome: 'guest', durationMs: expect.any(Number) }]]));
+    first.unmount();
+    render(<FreshPage userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    expect(await screen.findByLabelText('Type your message')).toBeInTheDocument();
+    expect(ready()).toHaveLength(1);
+  });
+
   it('discards legacy global history and persists under the resolved identity', async () => {
     window.localStorage.setItem('chat_conversations', JSON.stringify({ leaked: { title: 'Account A secret' } }));
     window.localStorage.setItem('current_conversation_id', 'leaked');
@@ -3140,6 +3173,18 @@ describe('authenticated history, feedback, and sharing', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Account data' }));
     const accountDialog = await screen.findByRole('dialog', { name: /Your AI chat data/ });
     expect(within(accountDialog).getByText(/separate 30-day cleanup process/)).toBeInTheDocument();
+    // A tab with an older version writes its own copy of the history.
+    window.localStorage.setItem('chat_store:v4:42', JSON.stringify({
+      version: 4,
+      conversations: {
+        conv_older_tab: {
+          id: 'conv_older_tab', title: 'Older tab', createdAt: 1, updatedAt: 2,
+          messages: [{ id: 'm1', role: 'user', rawContent: 'Written by an older tab', timestamp: 2, status: 'complete' }],
+        },
+      },
+      tombstones: {},
+    }));
+    window.localStorage.setItem('current_conversation_id:v4:42', 'conv_old');
     fireEvent.click(within(accountDialog).getByRole('button', { name: 'Delete all data' }));
 
     const confirmation = screen.getByRole('dialog', { name: 'Permanently delete saved chat data?' });
@@ -3159,11 +3204,14 @@ describe('authenticated history, feedback, and sharing', () => {
       expect(store.conversations.conv_old).toBeUndefined();
       expect(store.conversations).toEqual({});
       expect(store.tombstones.conv_old).toEqual(expect.any(Number));
+      expect(store.tombstones.conv_older_tab).toEqual(expect.any(Number));
       expect(store.pendingServerDeletions).toEqual({});
       expect(window.localStorage.getItem('current_conversation_id:v5:42')).toBeNull();
       expect(window.localStorage.getItem('chat_cloud_bootstrap:v1:42')).toBeNull();
       expect(window.localStorage.getItem('chat_scroll_positions:v1:42')).toBeNull();
       expect(window.localStorage.getItem('chat_store_corrupt:v1:42')).toBeNull();
+      expect(window.localStorage.getItem('chat_store:v4:42')).toBeNull();
+      expect(window.localStorage.getItem('current_conversation_id:v4:42')).toBeNull();
     });
     expect(apiMocks.deleteConversation).not.toHaveBeenCalled();
     expect(screen.queryByText('Old private answer')).not.toBeInTheDocument();
@@ -3654,6 +3702,12 @@ describe('message scrolling', () => {
     return pane;
   };
 
+  /** A person's scroll arrives with the input that caused it; one of ours does not. */
+  const readerScroll = (pane: HTMLElement) => {
+    fireEvent.wheel(pane, { deltaY: -100 });
+    fireEvent.scroll(pane);
+  };
+
   beforeEach(stubBoundingRects);
 
   it('targets matching messages beyond the initial tail and navigates within the same chat', async () => {
@@ -3753,10 +3807,14 @@ describe('message scrolling', () => {
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_scroll" />);
     expect(await screen.findByText('First answer')).toBeInTheDocument();
     const pane = await findPane();
+    // The message starts at the top of the transcript, so it moves with the pane.
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return new DOMRect(0, this.id === 'wf-message-first_ai' ? -pane.scrollTop : 0, 800, 1_600);
+    });
     pane.scrollTop = 420;
-    fireEvent.scroll(pane);
-    await waitFor(() => expect(window.localStorage.getItem('chat_scroll_positions:v1:guest_scroll'))
-      .toContain('"conv_first":420'));
+    readerScroll(pane);
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem('chat_scroll_positions:v1:guest_scroll') ?? '{}'))
+      .toEqual({ conv_first: ['first_ai', -420] }));
 
     fireEvent.click((await screen.findAllByRole('button', { name: /^Second chat/ }))[0]);
     expect(await screen.findByText('Second answer')).toBeInTheDocument();
@@ -3765,7 +3823,73 @@ describe('message scrolling', () => {
     fireEvent.click((await screen.findAllByRole('button', { name: /^First chat/ }))[0]);
     expect(await screen.findByText('First answer')).toBeInTheDocument();
     await waitFor(() => expect(pane.scrollTop).toBe(420));
+    rect.mockRestore();
   });
+
+  const scrolledStore = (userId: string, position?: unknown) => {
+    window.localStorage.setItem(`chat_store:v5:${userId}`, JSON.stringify({
+      version: 5,
+      conversations: {
+        conv_place: {
+          id: 'conv_place', title: 'Read chat', createdAt: 1_000, updatedAt: 3_000,
+          messages: [
+            { id: 'place_user', role: 'user', rawContent: 'Read question', timestamp: 2_000 },
+            { id: 'place_ai', role: 'ai', rawContent: 'Read answer', timestamp: 3_000 },
+          ],
+        },
+      },
+      tombstones: {},
+      pendingServerDeletions: {},
+    }));
+    window.localStorage.setItem(`current_conversation_id:v5:${userId}`, 'conv_place');
+    if (position !== undefined) {
+      window.localStorage.setItem(`chat_scroll_positions:v1:${userId}`, JSON.stringify({ conv_place: position }));
+    }
+  };
+
+  it('forgets the position of a chat that is left at its end', async () => {
+    scrolledStore('guest_end', ['place_user', 0]);
+    renderThemed(<ChatWindow userAvatar="" userName="Guest" userId="guest_end" />);
+    expect(await screen.findByText('Read answer')).toBeInTheDocument();
+    const pane = await findPane();
+    pane.scrollTop = 1_000;
+    readerScroll(pane);
+    await waitFor(() => expect(window.localStorage.getItem('chat_scroll_positions:v1:guest_end')).toBeNull());
+  });
+
+  it.each([
+    ['a pixel offset from an earlier release', 420],
+    ['a message that no longer exists', ['gone', 5]],
+  ])('opens at the latest message instead of %s', async (_name, position) => {
+    const scrollTops: number[] = [];
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
+    const height = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(1_600);
+    Object.defineProperty(Element.prototype, 'scrollTop', {
+      configurable: true, get: () => 0,
+      set(this: Element, value: number) { if (this.classList.contains('chat-messages-container')) scrollTops.push(value); },
+    });
+    try {
+      scrolledStore('guest_px', position);
+      renderThemed(<ChatWindow userAvatar="" userName="Guest" userId="guest_px" />);
+      expect(await screen.findByText('Read answer')).toBeInTheDocument();
+      expect(new Set(scrollTops)).toEqual(new Set([1_600]));
+    } finally {
+      Object.defineProperty(Element.prototype, 'scrollTop', original);
+      height.mockRestore();
+    }
+  });
+
+  it.each([['null'], ['"x"'], ['{"conv_place":[420,"place_ai",0]}'], ['{"conv_place":["place_ai"]}'], ['{"bad id":["a",1]}']])(
+    'ignores an unusable stored position: %s', async stored => {
+      scrolledStore('guest_bad');
+      window.localStorage.setItem('chat_scroll_positions:v1:guest_bad', stored);
+      renderThemed(<ChatWindow userAvatar="" userName="Guest" userId="guest_bad" />);
+      expect(await screen.findByText('Read answer')).toBeInTheDocument();
+      const pane = await findPane();
+      pane.scrollTop = 1_000;
+      readerScroll(pane);
+      await waitFor(() => expect(window.localStorage.getItem('chat_scroll_positions:v1:guest_bad')).toBeNull());
+    });
 
   it('does not resurrect scroll ids removed by another tab when this stale tab unmounts', async () => {
     const scrollKey = 'chat_scroll_positions:v1:guest_scroll_event';
@@ -3851,7 +3975,7 @@ describe('message scrolling', () => {
   it('smoothly jumps to the latest message when the user requests it', async () => {
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
     const pane = await findPane();
-    fireEvent.scroll(pane);
+    readerScroll(pane);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Jump to latest' }));
 
@@ -3864,7 +3988,7 @@ describe('message scrolling', () => {
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
     const pane = await findPane();
     const input = screen.getByLabelText('Type your message');
-    fireEvent.scroll(pane);
+    readerScroll(pane);
     const jump = await screen.findByRole('button', { name: 'Jump to latest' });
     vi.useFakeTimers();
     try {
@@ -3880,7 +4004,7 @@ describe('message scrolling', () => {
   it('does not let a smooth jump cancel its own auto-follow', async () => {
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
     const pane = await findPane();
-    fireEvent.scroll(pane);
+    readerScroll(pane);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Jump to latest' }));
     expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
@@ -3898,7 +4022,7 @@ describe('message scrolling', () => {
     prefersReducedMotion = true;
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
     const pane = await findPane();
-    fireEvent.scroll(pane);
+    readerScroll(pane);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Jump to latest' }));
 
@@ -4171,6 +4295,8 @@ describe('composer and message integrity', () => {
       shiftKey: false,
       isComposing: true,
     });
+    // Safari has ended the composition by now; only the key code tells.
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter', keyCode: 229 });
     expect(onSend).not.toHaveBeenCalled();
 
     rerender(

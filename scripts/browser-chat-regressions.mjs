@@ -4,6 +4,8 @@ import { composer, fixtureId, histories, launch, prepare, savedHistories, serve 
 import {
   drawerKeyboard, failedSecurityDialog, keyboardSelect, offlineSettings, printedSources, scrollUpWhileStreaming,
 } from './browser-controls.mjs';
+import { longChatOpensAtOnce, readingPlace } from './browser-reading-place.mjs';
+import { finishedAnswerStaysPut, smallScreens, typeOnReturn } from './browser-shell.mjs';
 import { checkChatNavigation } from './browser-ui-navigation.mjs';
 
 const server = await serve('dist', { preload: true });
@@ -32,7 +34,7 @@ const open = async (context, id) => {
 // explicit release of the request, independent of how fast loopback runs.
 async function holdPanels(page) {
   const { promise, resolve } = Promise.withResolvers();
-  const pattern = /\/(?:chatPanels|chatDialogs|panels|Message)-[^/]+\.chunk\.js$/;
+  const pattern = /\/(?:panels|Message)-[^/]+\.chunk\.js$/;
   const held = [];
   let released = false;
   const hold = route => {
@@ -116,7 +118,9 @@ async function earlyTurn(browser, challenge) {
     await input.press('Enter');
     await page.waitForFunction(() => globalThis.chatLab.tokens.length === 1);
     const requests = await page.evaluate(() => globalThis.chatLab.requests);
-    assert(requests.indexOf('send') >= 0 && requests.indexOf('send') < requests.indexOf('telemetry:chat_send_started'));
+    // A guest's events count only once the server has answered the send.
+    const reported = requests.indexOf('telemetry:chat_send_started');
+    assert(requests.indexOf('send') >= 0 && (challenge ? reported === -1 : requests.indexOf('send') < reported));
     await input.fill('Follow-up draft');
     if (challenge) {
       await page.evaluate(() => globalThis.chatLab.release());
@@ -190,10 +194,10 @@ async function earlyAttachment(browser) {
     const release = await holdPanels(page);
     await page.getByRole('button', { name: 'Attach screenshots or files', disabled: false }).waitFor();
     await page.locator('input[type=file]').setInputFiles(localFile);
-    await page.getByText('Loading diagnostic review…').waitFor();
-    await release();
+    // The picker brings its review dialog along, so neither waits for panels.
     const dialog = page.getByRole('dialog', { name: 'Review diagnostic files' });
     await dialog.waitFor();
+    await release();
     assert.equal(await dialog.getByRole('textbox', { name: 'Reviewed text for report.txt' }).inputValue(), 'Synthetic review data');
     await dialog.getByRole('button', { name: 'Cancel review' }).click();
     await dialog.waitFor({ state: 'hidden' });
@@ -1209,10 +1213,10 @@ try {
       await securityCheckRecovery(browser);
       await checkChatNavigation(browser, server.origin, fixturePage);
       await restoreHistory(browser);
-      for (const check of [offlineSettings, failedSecurityDialog, keyboardSelect, drawerKeyboard, printedSources, scrollUpWhileStreaming]) {
+      for (const check of [offlineSettings, failedSecurityDialog, keyboardSelect, drawerKeyboard, printedSources, scrollUpWhileStreaming, readingPlace, longChatOpensAtOnce, finishedAnswerStaysPut, smallScreens, typeOnReturn]) {
         await check(browser, server.origin, fixturePage);
       }
-      console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus, history restore, offline dialogs, keyboard controls, printed sources and reader scrolling passed');
+      console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus, history restore, offline dialogs, keyboard controls, printed sources, reader scrolling, reading position, long chats, finished answers, small screens and typing on return passed');
     } finally {
       await browser.close();
     }

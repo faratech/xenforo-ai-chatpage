@@ -84,6 +84,17 @@ describe('client telemetry lifecycle', () => {
     expect(interaction!.disconnected).toBe(true);
   });
 
+  it('reports an uncaught error but not the browser note about a delayed resize', async () => {
+    const { installClientTelemetry } = await import('../services/telemetry');
+    const cleanup = installClientTelemetry();
+    window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop completed with undelivered notifications.' }));
+    window.dispatchEvent(new ErrorEvent('error', { message: 'Uncaught TypeError: x', error: new TypeError('x') }));
+    await Promise.resolve();
+    const events = vi.mocked(fetch).mock.calls.map(([, init]) => (JSON.parse(String(init?.body)) as { event: string }).event);
+    expect(events.filter(event => event === 'app_error')).toHaveLength(1);
+    cleanup();
+  });
+
   it('reports the final LCP once with one stable build and surface, then cleans up listeners', async () => {
     const { installClientTelemetry } = await import('../services/telemetry');
     const cleanup = installClientTelemetry();

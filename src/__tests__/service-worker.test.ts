@@ -14,7 +14,7 @@ const POISON = '<script>steal()</script>';
 
 interface FakeRequest { url: string; method: string; mode: string }
 type RequestLike = FakeRequest | string;
-interface FetchEvent { request: FakeRequest; respondWith: (response: Promise<Response> | Response) => void }
+interface FetchEvent { request: FakeRequest; notification: { close: () => void }; respondWith: (response: Promise<Response> | Response) => void }
 interface ExtendableEvent { waitUntil: (promise: Promise<unknown>) => void }
 type Listener = (event: FetchEvent & ExtendableEvent) => void;
 
@@ -46,6 +46,9 @@ function loadWorker() {
   const listeners: Record<string, Listener> = {};
   const stores = new Map<string, FakeCache>();
   const network = { online: true, requests: [] as string[] };
+  const windows: { url: string; focus: () => Promise<void> }[] = [];
+  const opened: string[] = [];
+  const closed: string[] = [];
   const openCache = async (name: string) => {
     if (!stores.has(name)) stores.set(name, new FakeCache());
     return stores.get(name) as FakeCache;
@@ -70,7 +73,12 @@ function loadWorker() {
   const self = {
     location: new URL(`${ORIGIN}/chatpage/service-worker.js`),
     addEventListener: (type: string, listener: Listener) => { listeners[type] = listener; },
-    clients: { claim: async () => undefined },
+    registration: { scope: `${ORIGIN}/pages/ai/` },
+    clients: {
+      claim: async () => undefined,
+      matchAll: async () => windows,
+      openWindow: async (url: string) => { opened.push(url); },
+    },
     skipWaiting: async () => undefined,
   };
   const quietConsole = { warn: () => undefined, log: () => undefined, error: () => undefined };
@@ -83,6 +91,7 @@ function loadWorker() {
     const pending: Promise<unknown>[] = [];
     listeners[type]({
       request: request as FakeRequest,
+      notification: { close: () => { closed.push(type); } },
       respondWith: value => { response = Promise.resolve(value); },
       waitUntil: promise => { pending.push(promise); },
     });
@@ -98,7 +107,7 @@ function loadWorker() {
     }
   };
 
-  return { dispatch, poison, stores, network };
+  return { dispatch, poison, stores, network, windows, opened, closed };
 }
 
 const get = (path: string, mode = 'no-cors'): FakeRequest => ({ url: `${ORIGIN}${path}`, method: 'GET', mode });
@@ -179,5 +188,19 @@ describe('public-shell service worker (#9)', () => {
     await worker.dispatch('activate');
     expect(worker.stores.has('wf-ai-public-shell-v1')).toBe(false);
     expect(worker.stores.has('wf-ai-public-shell-v2')).toBe(true);
+  });
+
+  it('returns to the chat from an "answer is ready" notification', async () => {
+    const worker = loadWorker();
+    const focused: string[] = [];
+    const page = (url: string) => ({ url, focus: async () => { focused.push(url); } });
+    worker.windows.push(page(`${ORIGIN}/threads/1/`));
+    await worker.dispatch('notificationclick');
+    expect(worker.opened).toEqual(['/pages/ai/']);
+    worker.windows.push(page(`${ORIGIN}/pages/ai/?conversation=conv_1`));
+    await worker.dispatch('notificationclick');
+    expect(focused).toEqual([`${ORIGIN}/pages/ai/?conversation=conv_1`]);
+    expect(worker.opened).toHaveLength(1);
+    expect(worker.closed).toHaveLength(2);
   });
 });

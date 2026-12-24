@@ -359,7 +359,7 @@ const sharedMarkdown = new Marked({
       // forms, iframes, comments, unbalanced tags) is inert text.
       return escapeHtml(text);
     },
-    link({ href, title, text, tokens }) {
+    link({ href, title, text, tokens, raw }) {
       if (isApprovedAiImage(href) && href === text) {
         return `<img src="${escapeHtml(href)}" alt="Windows screenshot">`;
       }
@@ -369,7 +369,8 @@ const sharedMarkdown = new Marked({
       // Only a plain-text label can be a citation. `text` is the label's raw
       // source, so a link wrapping an image would otherwise match on the URL
       // inside it and collapse the image into a bogus citation.
-      const isPlainTextLabel = tokens.length === 1 && tokens[0].type === 'text';
+      // A bare address (`www.example.com`) is its own label. The reader needs it.
+      const isPlainTextLabel = raw !== text && tokens.length === 1 && tokens[0].type === 'text';
       if (
         activeParseContext?.extractCitations
         && isPlainTextLabel
@@ -425,12 +426,17 @@ const sharedMarkdown = new Marked({
         if (!tag) return undefined;
         const lineEnd = /^[ \t]*(?:\n|$)/.exec(source.slice(tag.raw.length));
         if (!lineEnd) return undefined;
+        // Not a 'paragraph': Marked appends following text to a paragraph token
+        // through its inline queue, which has no entry for this one.
         return {
-          type: 'paragraph',
+          type: 'rawImageBlock',
           raw: tag.raw + lineEnd[0],
           text: tag.raw,
           tokens: [{ type: 'image', raw: tag.raw, href: tag.href, title: null, text: tag.alt }],
         };
+      },
+      renderer(token) {
+        return `<p>${this.parser.parseInline(token.tokens ?? [])}</p>\n`;
       },
     },
     {
@@ -577,6 +583,49 @@ const MARKDOWN_PURIFY_CONFIG = {
   FORBID_TAGS: ['button', 'form', 'iframe', 'input', 'object', 'style', 'svg'],
 };
 
+/** Text exactly as written. The class keeps its spaces and line breaks. */
+const plainTextParagraph = (text: string): string => `<p class="wf-plain-text">${escapeHtml(text)}</p>`;
+
+const USER_FENCE = /^ {0,3}(`{3,})([^`\n]*)\n([\s\S]*?)^ {0,3}\1`*[ \t]*$/gm;
+const USER_URL = /https?:\/\/[^\s<>"]+/gi;
+
+const linkUserText = (text: string): string => {
+  let html = '';
+  let from = 0;
+  for (const match of text.matchAll(USER_URL)) {
+    let url = match[0].replace(/[.,;:!?'*_~]+$/, '');
+    // "(see https://example.com)": the bracket belongs to the sentence.
+    while (url.endsWith(')') && url.split(')').length > url.split('(').length) url = url.slice(0, -1).replace(/[.,;:!?]+$/, '');
+    if (!parseHttpUrl(url)) continue;
+    html += `${escapeHtml(text.slice(from, match.index))}<a ${linkAttributes(url)}>${escapeHtml(url)}</a>`;
+    from = match.index + url.length;
+  }
+  return html + escapeHtml(text.slice(from));
+};
+
+/**
+ * A question is shown as the person typed it. Markdown would drop the
+ * backslashes in registry keys and network paths, join the lines of a specs
+ * list and read `~~~~` in a PowerShell error as a code fence. Only web
+ * addresses and closed ``` blocks are formatted.
+ */
+const renderUserText = (content: string): string => {
+  let html = '';
+  let from = 0;
+  const addText = (text: string) => {
+    const trimmed = text.replace(/^(?:[ \t]*\n)+|\s+$/g, '');
+    if (trimmed) html += `<p class="wf-plain-text">${linkUserText(trimmed)}</p>`;
+  };
+  for (const match of content.matchAll(USER_FENCE)) {
+    addText(content.slice(from, match.index));
+    const language = match[2].trim().split(/\s+/)[0];
+    html += `<pre><code${language ? ` class="language-${escapeHtml(language)}"` : ''}>${escapeHtml(match[3])}</code></pre>`;
+    from = match.index + match[0].length;
+  }
+  addText(content.slice(from));
+  return html;
+};
+
 const renderMarkdownRaw = (content: string, extractCitations: boolean): string => {
   const normalized = normalizeAssistantMarkup(content);
   const previousContext = activeParseContext;
@@ -589,6 +638,12 @@ const renderMarkdownRaw = (content: string, extractCitations: boolean): string =
   let rendered: string;
   try {
     rendered = sharedMarkdown.parse(normalized, { async: false });
+  } catch (error) {
+    // Marked recurses on nested quotes and can run out of stack. Show the text
+    // of that one message instead of replacing the whole chat with an error.
+    console.error('Message formatting failed:', error);
+    context.citations = [];
+    rendered = plainTextParagraph(normalized);
   } finally {
     activeParseContext = previousContext;
   }
@@ -623,6 +678,15 @@ export const sanitizeAndParse = (
     sanitized = '<p><span aria-hidden="true">▍</span></p>';
   }
   return sanitized;
+};
+
+/** User-authored text for the message list. See renderUserText. */
+export const userTextToFragment = (content: string): DocumentFragment | string => {
+  if (!content || typeof document === 'undefined') return content;
+  return DOMPurify.sanitize(renderUserText(content.replace(/\r\n?/g, '\n')), {
+    ...MARKDOWN_PURIFY_CONFIG,
+    RETURN_DOM_FRAGMENT: true,
+  }) ?? '';
 };
 
 /**

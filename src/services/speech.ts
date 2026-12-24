@@ -154,14 +154,18 @@ export const markdownToSpeechText = (markdown: string): string => {
     // Images before links: keep the alt text.
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/<[^>\n]+>/g, ' ')
+    // Real tags and autolinks only: "<20 GB … >50 GB" is part of the sentence.
+    .replace(/<!--.*?-->|<https?:[^<>\s]*>/g, ' ')
+    .replace(/<\/?(?:a|b|blockquote|br|code|del|div|em|h[1-6]|hr|i|img|kbd|li|ol|p|pre|small|span|strong|su[bp]|t(?:able|body|d|h|head|r)|u|ul)(?:\s[^<>\n]*|\/)?>/gi, ' ')
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, '')
     .replace(/^\s*>\s?/gm, '')
     .replace(/^(?:\s*[-*_]){3,}\s*$/gm, ' ')
     .replace(/`([^`]*)`/g, '$1')
-    .replace(/(\*\*|__)(.*?)\1/g, '$2')
-    .replace(/(\*|_)(.*?)\1/g, '$2')
+    .replace(/(\*{1,2})(?=\S)(.*?\S)\1/g, '$2')
+    .replace(/(^|\W)(_{1,2})(?=\S)(.*?\S)\2(?!\w)/gm, '$1$3')
+    // IRQL_NOT_LESS_OR_EQUAL is read as separate words.
+    .replace(/([^\W_])_+(?=[^\W_])/g, '$1 ')
     .replace(/~~(.*?)~~/g, '$1')
     // Table pipes and header separators read as noise. The separator-row
     // rule uses a single character class with one quantifier and excludes

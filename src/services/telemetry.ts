@@ -127,6 +127,9 @@ export const installClientTelemetry = (): (() => void) => {
   if (import.meta.env.MODE === 'test') return () => undefined;
 
   const onError = (event: ErrorEvent) => {
+    // No failure: a resize that our own handler caused is delivered one frame
+    // later. Holding a reading position does that on purpose, before the paint.
+    if (event.message?.startsWith('ResizeObserver loop')) return;
     const position = event.filename ? `${event.filename}:${event.lineno}:${event.colno}` : '';
     reportClientEvent('app_error', {
       errorCode: locatedErrorCode(event.error?.name || 'window_error', position || event.error?.stack),

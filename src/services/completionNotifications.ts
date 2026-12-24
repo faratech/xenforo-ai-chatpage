@@ -77,17 +77,19 @@ export const announceCompletedConversation = (): void => {
     || window.Notification.permission !== 'granted'
   ) return;
 
+  const title = 'WindowsForum Assistant';
+  const options = { body: 'Your answer is ready.', tag: 'wf-chat-complete' };
   try {
-    const notification = new window.Notification('WindowsForum Assistant', {
-      body: 'Your answer is ready.',
-      tag: 'wf-chat-complete',
-    });
+    const notification = new window.Notification(title, options);
     notification.onclick = () => {
       window.focus();
       notification.close();
     };
   } catch {
-    // A browser may revoke notification capability between the permission
-    // check and construction. The title badge still provides feedback.
+    // Chrome on Android only shows notifications through a service worker,
+    // whose own click handler opens the chat. The title badge is the fallback.
+    void navigator.serviceWorker?.getRegistration()
+      .then(registration => registration?.showNotification(title, options))
+      .catch(() => undefined);
   }
 };

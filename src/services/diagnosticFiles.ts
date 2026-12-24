@@ -66,14 +66,25 @@ export const suggestDiagnosticRedactions = (source: string): RedactionSuggestion
     return `${prefix}[REDACTED]`;
   };
   let text = source.replace(
-    /(\b(?:password|passwd|pwd|api[_ -]?key|access[_ -]?token|token|authorization|secret)\s*[:=]\s*)(Digest[ \t]+[^\r\n]+|(?:(?:Bearer|Basic|Token|Negotiate|NTLM|ApiKey)[ \t]+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;<>]+))/gi,
+    /((?:^|[^A-Za-z0-9])(?:[\w-]{0,40}(?:password|passwd|pwd|secret)|api[_ -]?key|access[_ -]?token|token|authorization|key content)["']?\s*[:=]\s*)(Digest[ \t]+[^\r\n]+|(?:(?:Bearer|Basic|Token|Negotiate|NTLM|ApiKey)[ \t]+)?(?:"(?:[^"\\\n]|\\.)*"|"[^"\n]*"|'[^'\n]*'|[^\s,;<>]+))/gim,
     replaceValue,
   );
-  text = text.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, () => {
+  // XML exports hold the value between tags. keyMaterial is a saved Wi-Fi key.
+  text = text.replace(
+    /(<(?:[\w.-]*[_.:-])?(?:\w*password|passwd|pwd|api[_-]?key|access[_-]?token|token|\w*secret|keyMaterial)(?:\s[^<>]*)?>\s*(?:<value>\s*)?)([^\s<][^<]*)(?=<\/)/gi,
+    replaceValue,
+  );
+  // <add key="DbPassword" value="..."/>
+  text = text.replace(
+    /(\b(?:key|name)\s*=\s*["'][\w.-]{0,40}(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token)["']\s+value\s*=\s*)("[^"\n]*"|'[^'\n]*')/gi,
+    replaceValue,
+  );
+  // Bounded: a long run of joined words must not take seconds.
+  text = text.replace(/\b[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,255}\.[A-Z]{2,}\b/gi, () => {
     count += 1;
     return '[REDACTED EMAIL]';
   });
-  text = text.replace(/(\b[A-Z]:\\Users\\|\/Users\/|\/home\/)([^\\/\r\n<>]+)/gi, replaceValue);
+  text = text.replace(/(\b[A-Z]:\\{1,2}Users\\{1,2}|\/Users\/|\/home\/)([^\\/\r\n<>:"|]+(?=[\\/])|(?:[^\\/\r\n<>:,;"'|)]|'(?=[a-z]))+)/gi, replaceValue);
   return { text, count };
 };
 

@@ -19,6 +19,10 @@ interface ChatIdentity {
 
 const ACTIVATION_BURST_MS = 500;
 export const IDENTITY_FRESHNESS_MS = 30_000;
+/** The forum clears this cookie at sign-out, so another account has another value. */
+const sessionMark = (): string => /(?:^|;\s*)xf_csrf=([^;]*)/.exec(document.cookie)?.[1] ?? '';
+/** How long an ordinary recheck may run before the chat is hidden for it. */
+export const QUIET_RECHECK_MS = 1_000;
 
 export interface AppProps {
   initialIdentityPromise?: Promise<UserData> | null;
@@ -35,9 +39,12 @@ const LazyChatWindow = lazy(() => loadLazyModule(async () => {
  *
  * The identity is revalidated when a cached page is restored or the page is
  * reactivated after the last verification has gone stale. Correlated focus and
- * visibility events are treated as one activation. While revalidation is in
- * flight the existing history stays mounted in a dimension-preserving shell,
- * and ChatWindow is keyed by the resolved user id so an identity change
+ * visibility events are treated as one activation. Coming back to the page
+ * leaves the chat usable while the check runs, because hiding it swallowed the
+ * first words typed; every request still names the expected identity, so a
+ * changed session is refused. The chat is hidden, still mounted and at the same
+ * size, when the check is slow or when there is reason to expect another
+ * account. ChatWindow is keyed by the resolved user id so an identity change
  * remounts it onto that user's own store.
  *
  * A revalidation that only fails transiently (network/timeout/5xx) keeps the
@@ -65,9 +72,13 @@ const App: React.FC<AppProps> = ({
   const revalidationQueuedRef = useRef(false);
   const focusBeforeRevalidationRef = useRef<HTMLElement | null>(null);
   const restoreFocusRef = useRef(false);
+  const hideDuringCheckRef = useRef<(() => void) | null>(null);
+  const sessionMarkRef = useRef('');
 
   const fetchIdentity = useCallback((): Promise<void> => {
     if (identityRequestRef.current) return identityRequestRef.current;
+    // Read before asking: a sign-out during the request must not look verified.
+    const mark = sessionMark();
 
     const request = (async () => {
       try {
@@ -104,6 +115,7 @@ const App: React.FC<AppProps> = ({
         ChatAPI.setExpectedIdentityId(identityId);
         identityRef.current = nextIdentity;
         lastIdentityVerifiedAtRef.current = Date.now();
+        sessionMarkRef.current = mark;
         setIdentity(nextIdentity);
         setIdentityError('');
         setRevalidationNotice('');
@@ -138,20 +150,32 @@ const App: React.FC<AppProps> = ({
   const revalidateIdentity = useCallback((force = false) => {
     const established = identityRef.current;
     if (!established) return; // Initial load path owns this state.
+    // Someone signed out or in elsewhere: do not show this account's chats.
+    force ||= sessionMark() !== sessionMarkRef.current;
     if (!force && Date.now() - lastIdentityVerifiedAtRef.current < IDENTITY_FRESHNESS_MS) return;
     if (identityRequestRef.current) {
       // A distinct activation arrived during the request. Run one more check
       // after it settles so an account switch mid-request is not missed.
       revalidationQueuedRef.current = true;
+      if (force) hideDuringCheckRef.current?.();
       return;
     }
 
-    const activeElement = document.activeElement;
-    focusBeforeRevalidationRef.current = activeElement instanceof HTMLElement && activeElement !== document.body
-      ? activeElement
-      : null;
-    restoreFocusRef.current = false;
-    setRevalidating(true);
+    let hidden = false;
+    const hide = () => {
+      window.clearTimeout(quietTimer);
+      if (hidden) return;
+      hidden = true;
+      const activeElement = document.activeElement;
+      focusBeforeRevalidationRef.current = activeElement instanceof HTMLElement && activeElement !== document.body
+        ? activeElement
+        : null;
+      restoreFocusRef.current = false;
+      setRevalidating(true);
+    };
+    const quietTimer = window.setTimeout(hide, QUIET_RECHECK_MS);
+    hideDuringCheckRef.current = hide;
+    if (force) hide();
 
     const runRevalidation = async () => {
       do {
@@ -161,6 +185,9 @@ const App: React.FC<AppProps> = ({
     };
 
     void runRevalidation().finally(() => {
+      window.clearTimeout(quietTimer);
+      hideDuringCheckRef.current = null;
+      if (!hidden) return;
       const identityUnchanged = identityRef.current?.userId === established.userId;
       const currentFocus = document.activeElement;
       const focusWasNotMovedElsewhere = currentFocus === focusBeforeRevalidationRef.current

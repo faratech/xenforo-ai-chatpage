@@ -72,7 +72,9 @@ export const InputArea = memo<InputAreaProps>(({
   }, [input]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    // Safari ends a composition before this event. Its key code (229) still
+    // marks the Enter that only accepts Japanese, Chinese or Korean text.
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       // The composer stays editable while a response streams, so Enter must be
       // gated here rather than by disabling the field.
@@ -102,6 +104,7 @@ export const InputArea = memo<InputAreaProps>(({
                 ref={textareaRef}
                 className={nativeSizing ? 'wf-composer-textarea is-native-sizing' : 'wf-composer-textarea'}
                 rows={1}
+                dir="auto"
                 value={input}
                 onChange={event => setInput(event.target.value)}
                 onKeyDown={handleKeyDown}
@@ -180,7 +183,7 @@ export const InputArea = memo<InputAreaProps>(({
               : isListening ? 'Listening… speak now' : 'Press Enter to send · Shift+Enter for new line'}
           </span>
           {!isOffline && !isListening && !isNearLimit && (
-            <span className="wf-composer-caption">
+            <span className="wf-composer-caption wf-composer-disclaimer">
               AI can make mistakes. <span className="wf-caption-long">Check commands before you run them.</span><span className="wf-caption-short">Check commands first.</span>
             </span>
           )}

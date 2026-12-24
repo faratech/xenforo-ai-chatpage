@@ -562,9 +562,10 @@ export const loadStore = (userId: string): LoadResult => {
   try {
     const rawStore = localStorage.getItem(keys.store);
     let store = parseStore(rawStore);
-    const previous = parseStore(localStorage.getItem(keys.legacyStoreV4));
+    const rawPrevious = localStorage.getItem(keys.legacyStoreV4);
+    const previous = parseStore(rawPrevious);
     // An older open tab may still hold an unsent draft. Import by the existing
-    // merge clocks; never remove its source during this migration.
+    // merge clocks. The source goes only once this store holds its content.
     if (store && previous) store = mergeStores(store, previous);
     if (!store && rawStore) {
       // The envelope exists but is unreadable (e.g. a truncated write).
@@ -584,6 +585,8 @@ export const loadStore = (userId: string): LoadResult => {
     const removeSupersededKeys = () => {
       localStorage.removeItem(UNSCOPED_LEGACY_CONVERSATIONS_KEY);
       localStorage.removeItem(UNSCOPED_LEGACY_CURRENT_KEY);
+      localStorage.removeItem(keys.legacyStoreV4);
+      localStorage.removeItem(keys.legacyCurrentV4);
       localStorage.removeItem(keys.legacyStoreV3);
       localStorage.removeItem(keys.legacyCurrentV3);
       localStorage.removeItem(keys.legacyConversations);
@@ -591,7 +594,14 @@ export const loadStore = (userId: string): LoadResult => {
     };
 
     if (store) {
-      removeSupersededKeys();
+      let imported = true;
+      if (rawPrevious !== null) {
+        try {
+          localStorage.setItem(keys.store, serializeStore(store));
+          if (currentId) localStorage.setItem(keys.current, currentId);
+        } catch { imported = false; /* full: try again on the next load */ }
+      }
+      if (imported) removeSupersededKeys();
     } else {
       // One-time v3 → v5 migration. Preserve deletion state as well as the
       // transcript; otherwise a deleted chat could reappear from another tab.

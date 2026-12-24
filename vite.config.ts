@@ -178,8 +178,7 @@ export default defineConfig(({ command, mode }) => {
             groups: [
               // Keep shared bootstrap imports hashed. Lazy routes must never
               // import the stable main.js entry, even for the PWA singleton.
-              { name: 'pwa', priority: 40, test: /\/src\/services\/pwa\.ts$/ },
-              { name: 'preload-runtime', priority: 40, test: id => id === '\0vite/preload-helper.js' },
+              { name: 'runtime', priority: 40, test: id => id === '\0vite/preload-helper.js' || /\/src\/services\/pwa\.ts$/.test(id) },
               { name: 'vendor', priority: 50, test: /node_modules\/(react|react-dom)\// },
               // Follow only static imports from each startup root. Give the
               // shell first choice of shared code, then the composer. Menus,
@@ -192,21 +191,17 @@ export default defineConfig(({ command, mode }) => {
               { name: 'Message', test: /\/src\/(?:components\/Message\.tsx|utils\/helpers\.ts)$/ },
               {
                 name: 'panels',
-                test: /\/src\/components\/(chatPanels\.ts|ConversationSidebar\.tsx)$/,
+                test: /\/src\/(components\/(chatPanels\.ts|ConversationSidebar\.tsx|ChatHeaderOverlays\.tsx)|utils\/menuFocus\.ts)$/,
                 includeDependenciesRecursively: false,
               },
-              // The file picker and upload cancellation work before dialogs arrive.
-              { name: 'AttachmentTray', priority: 4, test: /\/src\/components\/AttachmentTray\.tsx$/ },
+              // The file picker and every modal dialog share these primitives. Keep
+              // them out of the panels, which must survive a failed download here.
+              { name: 'AttachmentTray', priority: 4, test: /\/src\/components\/(AttachmentTray\.tsx|MessageOverlays\.tsx|chatDialogs\.ts)$/ },
               // Compress related dialogs together. Keep their dependencies in
               // shared chunks so these optional routes stay off the startup path.
               {
                 name: 'PreferencesDialog',
-                test: /\/src\/components\/(AccountDataDialog|ShareLinksDialog|PreferencesDialog)\.tsx$/,
-                includeDependenciesRecursively: false,
-              },
-              {
-                name: 'ExportConversationDialog',
-                test: /\/src\/(components\/ExportConversation(Collection)?Dialog\.tsx|services\/conversationExport\.ts)$/,
+                test: /\/src\/(components\/(AccountData|ShareLinks|Preferences|ExportConversation(Collection)?)Dialog\.tsx|services\/conversationExport\.ts)$/,
                 includeDependenciesRecursively: false,
               },
             ],

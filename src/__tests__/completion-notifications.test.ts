@@ -84,4 +84,19 @@ describe('completion attention', () => {
     expect(document.title).toBe('WindowsForum');
     uninstall();
   });
+
+  it('uses the service worker where the browser has no page notifications', async () => {
+    const NotificationMock = vi.fn().mockImplementation(() => { throw new TypeError('Illegal constructor'); });
+    Object.assign(NotificationMock, { permission: 'granted', requestPermission: vi.fn() });
+    Object.defineProperty(window, 'Notification', { configurable: true, value: NotificationMock });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    const showNotification = vi.fn().mockResolvedValue(undefined);
+    const original = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistration: vi.fn().mockResolvedValue({ showNotification }) } });
+    setCompletionNotificationPreference('enabled');
+    announceCompletedConversation();
+    await vi.waitFor(() => expect(showNotification).toHaveBeenCalledWith('WindowsForum Assistant', { body: 'Your answer is ready.', tag: 'wf-chat-complete' }));
+    if (original) Object.defineProperty(navigator, 'serviceWorker', original);
+    else Reflect.deleteProperty(navigator, 'serviceWorker');
+  });
 });

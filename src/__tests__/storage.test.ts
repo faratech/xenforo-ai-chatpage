@@ -117,6 +117,9 @@ describe('storage migrations', () => {
     saveStore('support-migration', loaded.store, 'conv_old');
     expect(parseStore(storage.getItem(keys.store))?.version).toBe(5);
     expect(storage.getItem(keys.legacyStoreV4)).toBe(legacy);
+    expect(loadStore('support-migration').store.conversations.conv_old.draft).toBe('Unsent diagnostic details');
+    expect(storage.getItem(keys.legacyStoreV4)).toBeNull();
+    expect(storage.getItem(keys.legacyCurrentV4)).toBeNull();
   });
 
   it('imports a newer v4 transcript and draft without losing branch lineage', () => {
@@ -131,6 +134,9 @@ describe('storage migrations', () => {
     expect(restored.updatedAt).toBe(3000);
     expect(restored.draft).toBe('New draft in older tab');
     expect(restored.lineage).toEqual(current.conversations.conv_old.lineage);
+    // Imported: the private copy under the old key does not outlive the chat.
+    expect(storage.getItem(keys.legacyStoreV4)).toBeNull();
+    expect(loadStore('support-mixed-tabs').store.conversations.conv_old.draft).toBe('New draft in older tab');
   });
   it('migrates the per-user v2 map into a v4 envelope exactly once', () => {
     const keys = storageKeys('42');

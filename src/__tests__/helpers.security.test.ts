@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   hasBareCitation,
   normalizeAssistantMarkup,
@@ -6,6 +6,7 @@ import {
   sanitizeAndParseToFragment,
   sanitizeEnhancedHtml,
   splitStreamingMarkdown,
+  userTextToFragment,
 } from '../utils/helpers';
 
 describe('sanitizeAndParse security boundary', () => {
@@ -665,5 +666,79 @@ describe('links that mention a domain without citing it', () => {
   it('still numbers a label or parenthesis that is only a domain', () => {
     expect(sanitizeAndParse('Per [Learn.Microsoft.com](https://learn.microsoft.com/x) and (docs.example.org/a).'))
       .toContain('<sup>[1]</sup> and <sup>[2]</sup>');
+  });
+});
+
+describe('a question as it was typed', () => {
+  const render = (text: string) => {
+    const host = document.createElement('div');
+    host.append(userTextToFragment(text));
+    return host;
+  };
+
+  it.each([
+    ['a registry key', 'HKCR\\CLSID\\{645FF040-5081} on \\\\nas\\media and C:\\$Recycle.Bin'],
+    ['a specs list', 'My PC specs:\nCPU: i7-12700K\nGPU: RTX 3080\n\nError: 0x80070005'],
+    ['a PowerShell error', 'At line:1 char:1\n+ Get-Foo\n+ ~~~~~~~\n    + CategoryInfo : ObjectNotFound: (Get-Foo:String) []'],
+    ['Markdown characters', '# not a heading\n1. **bold** _x_ `code` | a | b |\n> quote'],
+    ['a closing list of links', 'Check these.\n\nSources:\n\n- one\n- two'],
+    ['markup', '<b onclick="x()">hi</b> <img src=x onerror=alert(1)> <script>alert(1)</script> &amp; &lt;'],
+    ['a long run of quotes', '>'.repeat(4000)],
+  ])('keeps %s', (_name, text) => {
+    const host = render(text);
+    expect(host.textContent).toBe(text);
+    expect(host.querySelectorAll(':not(p)')).toHaveLength(0);
+    expect(host.firstElementChild?.className).toBe('wf-plain-text');
+  });
+
+  it('links web addresses without the punctuation around them', () => {
+    const text = 'See https://example.com/a_(b)?q=1&r=2. (Also https://example.com/x), not javascript:alert(1) or https://user:pw@example.com/';
+    const host = render(text);
+    expect(host.textContent).toBe(text);
+    expect([...host.querySelectorAll('a')].map(link => [link.getAttribute('href'), link.rel, link.target])).toEqual([
+      ['https://example.com/a_(b)?q=1&r=2', 'noopener noreferrer', '_blank'],
+      ['https://example.com/x', 'noopener noreferrer', '_blank'],
+    ]);
+  });
+
+  it('formats a closed code block and nothing else', () => {
+    const host = render('Why does this fail?\r\n\r\n```powershell\r\nGet-Item "C:\\{x}"\r\n  <# ~~~ #>\r\n```\r\nThanks\n```\nnever closed');
+    expect(host.querySelector('pre > code.language-powershell')?.textContent).toBe('Get-Item "C:\\{x}"\n  <# ~~~ #>\n');
+    expect([...host.querySelectorAll('p')].map(p => p.textContent)).toEqual(['Why does this fail?', 'Thanks\n```\nnever closed']);
+  });
+});
+
+describe('answers that upset the Markdown parser', () => {
+  const image = '<img src="https://data.windowsforum.com/images/ai/answers/a.webp" alt="Settings">';
+  const render = (markdown: string) => {
+    const host = document.createElement('div');
+    host.innerHTML = sanitizeAndParse(markdown);
+    return host;
+  };
+
+  it.each([
+    ['in a quote after a paragraph', `Back up your files first.\n\n> ${image}\n> Open Windows Update.`, ['Back up your files first.', 'Open Windows Update.']],
+    ['as the first block', `> ${image}\n> Open Windows Update.`, ['Open Windows Update.']],
+    ['before indented code', `First.\n\n${image}\n\n    sfc /scannow`, ['First.', 'sfc /scannow']],
+    ['before a link definition', `First.\n\n${image}\n\n[1]: https://example.com/`, ['First.']],
+  ])('keeps the text around a screenshot %s', (_name, markdown, expected) => {
+    const host = render(markdown);
+    expect(host.querySelectorAll('img[alt="Settings"]')).toHaveLength(1);
+    for (const text of expected) expect(host.textContent?.split(text)).toHaveLength(2);
+  });
+
+  it('shows the text of a message that cannot be parsed', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // jsdom's stack is deeper than a browser's, so use a much longer run.
+    const text = '>'.repeat(60_000);
+    expect(render(text).textContent).toBe(text);
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('keeps a bare www address in the sentence', () => {
+    const host = render('Open www.catalog.update.microsoft.com and search.');
+    expect(host.textContent?.trim()).toBe('Open www.catalog.update.microsoft.com and search.');
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('http://www.catalog.update.microsoft.com');
   });
 });

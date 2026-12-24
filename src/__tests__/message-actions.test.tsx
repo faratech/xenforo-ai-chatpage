@@ -204,6 +204,19 @@ describe('copied and printed answers', () => {
     expect(await copy('user')).toBe('Turn it off.' + cite);
   });
 
+  it('copies a command without the line break that would run it', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    renderMessage({ msg: { id: 'code-1', role: 'ai', rawContent: '```cmd\necho one\nnet user Old /delete\n```', timestamp: 1, status: 'complete' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Copy code' }));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('echo one\nnet user Old /delete');
+  });
+
+  it('lets the text decide its own direction', () => {
+    const { container } = renderMessage();
+    expect(container.querySelector('.message-content')).toHaveAttribute('dir', 'auto');
+  });
+
   it('lets the print rule for sources win over the screen rule', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/App.css'), 'utf8');
     const hidden = css.lastIndexOf('.wf-print-sources { display: none; }');

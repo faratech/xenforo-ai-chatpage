@@ -411,6 +411,49 @@ describe('transactional branch operations', () => {
     }
   });
 
+  it('keeps waiting for a chat that is still closing its previous turn', async () => {
+    vi.useFakeTimers();
+    const busy = () => new APIError('Busy', { code: 'conversation_busy', status: 409, retryable: true, retryAfterMs: 2000 });
+    apiMocks.sendMessage
+      .mockRejectedValueOnce(new APIError('Network request failed', { code: 'network_error', retryable: true }))
+      .mockRejectedValueOnce(busy()).mockRejectedValueOnce(busy())
+      .mockResolvedValueOnce({ text: 'Answered after the wait', annotations: [] });
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_busy" />);
+    sendText('Sent right after Stop');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.getByText('Answered after the wait')).toBeInTheDocument();
+    expect(new Set(apiMocks.sendMessage.mock.calls.map(call => call[1].turnId)).size).toBe(1);
+    expect(apiMocks.sendMessage).toHaveBeenCalledTimes(4);
+  });
+
+  it('stops asking a chat that stays busy, and never repeats an unexplained failure', async () => {
+    vi.useFakeTimers();
+    apiMocks.sendMessage.mockRejectedValue(new APIError('Busy', { code: 'conversation_busy', status: 409, retryable: true, retryAfterMs: 2000 }));
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_busy_long" />);
+    sendText('Never free');
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(apiMocks.sendMessage).toHaveBeenCalledTimes(12);
+    expect(screen.getByRole('alert')).toHaveTextContent('still finishing another operation');
+    apiMocks.sendMessage.mockReset();
+    apiMocks.sendMessage.mockRejectedValue(new APIError('Failed', { code: 'stream_proxy_error', status: 502, retryable: true }));
+    sendText('Broken');
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(apiMocks.sendMessage).toHaveBeenCalledTimes(2);
+    apiMocks.sendMessage.mockReset();
+  });
+
+  it('waits longer each time when a server says to try again at once', async () => {
+    vi.useFakeTimers();
+    apiMocks.sendMessage.mockRejectedValue(new APIError('Busy', { code: 'conversation_busy', status: 409, retryable: true, retryAfterMs: 0 }));
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_busy_zero" />);
+    sendText('No wait named');
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(apiMocks.sendMessage.mock.calls.length).toBeGreaterThan(5);
+    expect(apiMocks.sendMessage.mock.calls.length).toBeLessThan(15);
+    expect(screen.getByRole('alert')).toHaveTextContent('still finishing another operation');
+    apiMocks.sendMessage.mockReset();
+  });
+
   it('does not retry a 429 after the generic short transport backoff', async () => {
     await bootWithExchange();
     const callsBefore = apiMocks.sendMessage.mock.calls.length;
@@ -831,6 +874,20 @@ describe('dictation', () => {
     expect(recognition.start).toHaveBeenCalledOnce();
   });
 
+  it('keeps what was typed between two spoken phrases', async () => {
+    await begin('guest_dictation_typing');
+    FakeRecognition.current.hear('error code');
+    fireEvent.change(composer(), { target: { value: 'error code 0x80070057 ' } });
+    // The browser finalizes the phrase it had already shown.
+    FakeRecognition.current.hear('error code');
+    expect(composer()).toHaveValue('error code 0x80070057 ');
+    FakeRecognition.current.hear('error code', ' after the update');
+    expect(composer()).toHaveValue('error code 0x80070057 after the update');
+    act(() => FakeRecognition.current.onend?.());
+    FakeRecognition.current.hear('on two computers');
+    expect(composer()).toHaveValue('error code 0x80070057 after the update on two computers');
+  });
+
   it('does not write into a chat opened while dictating', async () => {
     const recognition = await begin();
     recognition.hear('for the first chat');
@@ -838,6 +895,191 @@ describe('dictation', () => {
     expect(composer()).toHaveValue('');
     recognition.hear('for the first chat only');
     expect(composer()).toHaveValue('');
+  });
+});
+
+describe('retrying an earlier failed message', () => {
+  const setup = async () => {
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    await screen.findByPlaceholderText(/Describe the problem|Reply/);
+    apiMocks.sendMessage.mockRejectedValueOnce(new APIError('Server error.', { status: 500, retryable: false }));
+    sendText('Failed question');
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    await screen.findByLabelText('Retry message');
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Later answer', annotations: [] });
+    sendText('Later question');
+    await screen.findByText('Later answer');
+  };
+  const storedText = () => Object.values(readStore('42').conversations)[0].messages.map(message => message.rawContent);
+
+  it('asks again at the end and keeps every later message', async () => {
+    await setup();
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Answer at last', annotations: [] });
+    fireEvent.click(screen.getByLabelText('Retry message'));
+    await screen.findByText('Answer at last');
+    const expected = ['Later question', 'Later answer', 'Failed question', 'Answer at last'];
+    await waitFor(() => expect(storedText().slice(-4)).toEqual(expected));
+    expect(storedText().filter(text => text === 'Failed question')).toHaveLength(1);
+    expect(apiMocks.sendMessage.mock.lastCall?.[1]).toMatchObject({ resetConversation: true });
+    await waitFor(() => expect(apiMocks.upsertSavedConversation.mock.lastCall?.[0].messages
+      .map((message: { rawContent: string }) => message.rawContent).slice(-4)).toEqual(expected), { timeout: 4000 });
+  });
+
+  it('does not offer to resend it when something else goes wrong', async () => {
+    await setup();
+    apiMocks.playTTS.mockRejectedValueOnce(new Error('no audio'));
+    const answers = screen.getAllByRole('article', { name: /WindowsForum|AI/ });
+    fireEvent.click(within(answers[answers.length - 1]).getByRole('button', { name: 'Message actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Read aloud' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be read aloud');
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.getByLabelText('Retry message')).toBeInTheDocument();
+  });
+});
+
+describe('leaving the page during an answer', () => {
+  it.each([
+    ['before any text', '', '_Generation stopped._'],
+    ['part way through', 'First half', 'First half\n\n_Generation stopped._'],
+  ])('keeps the question answerable when the tab closes %s', async (_name, partial, expected) => {
+    await bootWithExchange('42');
+    apiMocks.sendMessage.mockImplementationOnce((_content: string, options: { onChunk: (text: string, annotations: []) => void }) => {
+      if (partial) options.onChunk(partial, []);
+      return new Promise(() => {});
+    });
+    sendText('Unanswered question');
+    await screen.findByLabelText('Stop generation');
+    fireEvent(window, new Event('pagehide'));
+    const stored = Object.values(readStore('42').conversations)[0];
+    expect(stored.messages.slice(-2).map(message => [message.rawContent.trim(), message.status])).toEqual([
+      ['Unanswered question', 'complete'], [expected, 'stopped'],
+    ]);
+    expect(stored.needsServerResync).toBe(true);
+  });
+
+  it('replaces that marker when the page comes back and the answer finishes', async () => {
+    await bootWithExchange('42');
+    let finish!: () => void;
+    apiMocks.sendMessage.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ text: 'Whole answer', annotations: [] });
+    }));
+    sendText('Second question');
+    await screen.findByLabelText('Stop generation');
+    fireEvent(window, new Event('pagehide'));
+    await act(async () => { finish(); });
+    await screen.findByText('Whole answer');
+    await waitFor(() => expect(Object.values(readStore('42').conversations)[0].messages.map(message => message.rawContent).slice(-2))
+      .toEqual(['Second question', 'Whole answer']));
+  });
+});
+
+describe('one chat on two devices', () => {
+  const row = (id: string, role: 'user' | 'ai', rawContent: string, timestamp: number) => ({ id, role, rawContent, timestamp, status: 'complete' });
+  const original = [row('q1', 'user', 'First question', 2_000), row('a1', 'ai', 'First answer', 3_000)];
+  const phone = [row('q2', 'user', 'Asked on the phone', 3_900), row('a2', 'ai', 'Answered on the phone', 4_000)];
+  const record = (overrides: Record<string, unknown> = {}) => ({
+    id: 'conv_shared', title: 'Shared chat', revision: 3, metadata_revision: 0, pinned_at: null, archived_at: null,
+    created_at: 1_000, updated_at: 3_000, messages: original, ...overrides,
+  });
+  const account = (saved: ReturnType<typeof record>) => {
+    const { messages, ...summary } = saved;
+    apiMocks.listSavedConversations.mockResolvedValue({ success: true, next_cursor: null, conversations: [{ ...summary, message_count: messages.length }] });
+    apiMocks.getSavedConversation.mockResolvedValue({ success: true, conversation: saved });
+  };
+  const device = (overrides: Record<string, unknown>) => {
+    localStorage.setItem('chat_store:v5:42', JSON.stringify({ version: 5, tombstones: {}, pendingServerDeletions: {}, conversations: { conv_shared: {
+      id: 'conv_shared', title: 'Shared chat', createdAt: 1_000, updatedAt: 3_000, metadataRevision: 0, cloudRevision: 3,
+      cloudUpdatedAt: 3_000, cloudSyncedLocalUpdatedAt: 3_000, messages: original, ...overrides,
+    } } }));
+    localStorage.setItem('current_conversation_id:v5:42', 'conv_shared');
+  };
+  const open = () => renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+  const synced = () => screen.findByLabelText(/History status: Synced/, undefined, { timeout: 4000 });
+  const uploads = () => apiMocks.upsertSavedConversation.mock.calls.map(([draft, revision]) => ({
+    revision, title: draft.title, messages: draft.messages.map((message: { id: string }) => message.id),
+  }));
+
+  it('shows and keeps the other device\'s messages when this clock runs fast', async () => {
+    account(record({ revision: 4, updated_at: 4_000, messages: [...original, ...phone] }));
+    device({ updatedAt: 5_000, cloudSyncedLocalUpdatedAt: 5_000 });
+    open();
+    expect(await screen.findByText('Answered on the phone')).toBeInTheDocument();
+    await synced();
+    expect(readStore('42').conversations.conv_shared.messages.map(message => message.id)).toEqual(['q1', 'a1', 'q2', 'a2']);
+    expect(uploads()).toEqual([]);
+  });
+
+  it('keeps a follow-up that was not saved when this clock runs slow', async () => {
+    account(record());
+    device({ updatedAt: 2_500, cloudSyncedLocalUpdatedAt: 2_000, messages: [...original, row('local', 'user', 'Not saved yet', 2_500)] });
+    open();
+    await waitFor(() => expect(uploads()).toEqual([{ revision: 3, title: 'Shared chat', messages: ['q1', 'a1', 'local'] }]), { timeout: 4000 });
+    expect(screen.getByText('Not saved yet')).toBeInTheDocument();
+  });
+
+  it.each([[2_500, 'slow'], [9_000, 'fast']])('combines messages added on both (local time %i, %s clock)', async updatedAt => {
+    account(record({ revision: 4, updated_at: 4_000, messages: [...original, ...phone] }));
+    device({ updatedAt, cloudSyncedLocalUpdatedAt: 2_000, messages: [...original, row('local', 'user', 'Not saved yet', updatedAt)] });
+    open();
+    expect(await screen.findByText('Answered on the phone')).toBeInTheDocument();
+    expect(screen.getByText('Not saved yet')).toBeInTheDocument();
+    await waitFor(() => expect(uploads()).toEqual([{ revision: 4, title: 'Shared chat', messages: ['q1', 'a1', 'q2', 'a2', 'local'] }]), { timeout: 4000 });
+  });
+
+  it('does not bring back a failed message that was resent here', async () => {
+    const failed = { ...row('failed', 'user', 'Try this', 2_900), status: 'failed' };
+    account(record({ revision: 4, updated_at: 4_000, messages: [...original, failed, ...phone] }));
+    device({ updatedAt: 5_000, messages: [...original, row('resent', 'user', 'Try this', 5_000)] });
+    open();
+    await waitFor(() => expect(uploads().map(upload => upload.messages)).toEqual([['q1', 'a1', 'q2', 'a2', 'resent']]), { timeout: 4000 });
+  });
+
+  it('keeps messages the other device added after this window last refreshed', async () => {
+    const now = Date.now();
+    account(record({ updated_at: now - 60_000 }));
+    open();
+    await screen.findByText('First answer');
+    await synced();
+    account(record({ revision: 4, updated_at: now - 5_000, messages: [...original, ...phone] }));
+    apiMocks.upsertSavedConversation.mockRejectedValueOnce(new APIError('changed', { status: 409, code: 'revision_conflict' }));
+    fireEvent.click(screen.getByLabelText('Chat actions'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    fireEvent.change(await screen.findByLabelText('Chat name'), { target: { value: 'New name' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(uploads()).toEqual([
+      { revision: 3, title: 'New name', messages: ['q1', 'a1'] },
+      { revision: 4, title: 'New name', messages: ['q1', 'a1', 'q2', 'a2'] },
+    ]), { timeout: 5000 });
+    expect(await screen.findByText('Answered on the phone')).toBeInTheDocument();
+    await waitFor(() => expect(readStore('42').conversations.conv_shared).toMatchObject({ title: 'New name', cloudRevision: 5 }));
+    await synced();
+    expect(uploads()).toHaveLength(2);
+  }, 12_000);
+});
+
+describe('a draft typed just before the tab is hidden', () => {
+  it('is still in the message box after opening another chat', async () => {
+    const chat = (id: string, title: string, updatedAt: number) => ({ id, title, createdAt: 1_000, updatedAt,
+      messages: [{ id: `answer_${id}`, role: 'ai', rawContent: `Answer in ${title}`, timestamp: updatedAt, status: 'complete' }] });
+    localStorage.setItem('chat_store:v5:guest_draft', JSON.stringify({ version: 5, tombstones: {}, pendingServerDeletions: {},
+      conversations: { conv_a: chat('conv_a', 'Chat A', 2_000), conv_b: chat('conv_b', 'Chat B', 1_900) } }));
+    localStorage.setItem('current_conversation_id:v5:guest_draft', 'conv_a');
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_draft" />);
+    await screen.findByText('Answer in Chat A');
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    fireEvent.change(composer(), { target: { value: 'Half a question' } });
+    visibility.mockReturnValue('hidden');
+    fireEvent(document, new Event('visibilitychange'));
+    expect(readStore('guest_draft').conversations.conv_a.draft).toBe('Half a question');
+    visibility.mockReturnValue('visible');
+    fireEvent(document, new Event('visibilitychange'));
+    fireEvent.click(screen.getAllByRole('button', { name: /Chat B/ })[0]);
+    await screen.findByText('Answer in Chat B');
+    fireEvent.click(screen.getAllByRole('button', { name: /Chat A/ })[0]);
+    await screen.findByText('Answer in Chat A');
+    expect(composer()).toHaveValue('Half a question');
+    visibility.mockRestore();
   });
 });
 
@@ -1351,7 +1593,12 @@ describe('citation rendering', () => {
     expect(document.querySelector('.message-content table')).toBeNull();
     act(() => vi.advanceTimersByTime(90));
     rerender(view(table + '<script>bad()</script>\n\n**Still typing**'));
-    expect(document.querySelector('.wf-streaming-plain')).toHaveTextContent('<script>');
+    const unformatted = Array.from(document.querySelectorAll('.wf-streaming-plain'), block => block.textContent);
+    // One element per block, spaced like the formatted ones: drawing the blank
+    // lines made the answer shrink each time a paragraph was formatted.
+    expect(unformatted[unformatted.length - 2]).toBe('<script>bad()</script>');
+    expect(unformatted[unformatted.length - 1]).toBe('**Still typing**');
+    expect(unformatted.join('')).not.toMatch(/^\n|\n$/);
     act(() => vi.advanceTimersByTime(30));
     expect(document.querySelector('.message-content td')).toHaveTextContent('Disk');
     expect(document.querySelector('.message-content script')).toBeNull();

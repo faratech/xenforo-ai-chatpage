@@ -103,6 +103,16 @@ describe('markdownToSpeechText', () => {
     expect(markdownToSpeechText('One \uE200cite\uE202https://a.example then two.' + cite)).toBe('One then two.');
   });
 
+  it.each([
+    ['Stop code IRQL_NOT_LESS_OR_EQUAL under HKEY_LOCAL_MACHINE.', 'Stop code IRQL NOT LESS OR EQUAL under HKEY LOCAL MACHINE.'],
+    ['If free space is <20 GB, run cleanup. If it is >50 GB, skip this step.', 'If free space is <20 GB, run cleanup. If it is >50 GB, skip this step.'],
+    ['Delete *.tmp and *.log files', 'Delete *.tmp and *.log files'],
+    ['Use **bold**, __strong__, *soft* and _light_ text', 'Use bold, strong, soft and light text'],
+    ['<strong>Restart</strong> now<br>see <https://example.com/a_b>', 'Restart now see'],
+  ])('reads names and comparisons in full: %s', (source, expected) => {
+    expect(markdownToSpeechText(source)).toBe(expected);
+  });
+
   it('returns empty text for empty or code-only markdown', () => {
     expect(markdownToSpeechText('')).toBe('');
     expect(markdownToSpeechText('```\nonly code\n```')).toBe('');

@@ -391,22 +391,28 @@ export const AttachmentTray = ({
     const composer = compactTriggerRef.current?.closest<HTMLElement>('.wf-composer-shell');
     if (!composer) return undefined;
 
+    // The browser handles dragged text itself.
+    const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
     const onDragEnter = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
       event.preventDefault();
       if (unavailable) return;
       dragDepthRef.current += 1;
       setDragActive(true);
     };
     const onDragOver = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
       event.preventDefault();
       if (!unavailable && event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
     };
     const onDragLeave = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
       event.preventDefault();
       dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
       if (dragDepthRef.current === 0) setDragActive(false);
     };
     const onDrop = (event: DragEvent) => {
+      if (!hasFiles(event) && !event.dataTransfer?.files.length) return;
       event.preventDefault();
       dragDepthRef.current = 0;
       setDragActive(false);

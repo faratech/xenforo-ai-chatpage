@@ -18,7 +18,7 @@ export const PendingMessage = memo<MessageProps>(({ msg, userName, isStreaming }
       {msg.role === 'ai' ? (
         <AssistantCard timestamp={msg.timestamp} actions={!isStreaming && actionSpace}>
           {isStreaming && !msg.rawContent.trim() ? <TypingIndicator /> : (
-            <div className="message-content">
+            <div className="message-content" dir="auto">
               {isStreaming ? <span className="wf-streaming-plain">{msg.rawContent}<span className="streaming-cursor" aria-hidden /></span>
                 : msg.rawContent === GUEST_WELCOME
                   ? <p>{MEMBER_WELCOME} For the best results, <a href="/register">register</a> or <a href="/login">log in</a>.</p>
@@ -28,7 +28,7 @@ export const PendingMessage = memo<MessageProps>(({ msg, userName, isStreaming }
         </AssistantCard>
       ) : (
         <UserCard msg={msg} actions={actionSpace}>
-          <div className="message-content" style={{ whiteSpace: 'pre-wrap' }}>{msg.rawContent}</div>
+          <div className="message-content" dir="auto" style={{ whiteSpace: 'pre-wrap' }}>{msg.rawContent}</div>
         </UserCard>
       )}
     </div>

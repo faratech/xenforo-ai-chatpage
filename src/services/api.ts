@@ -624,6 +624,8 @@ export class ChatAPI {
       attachmentIds?: string[];
       turnId?: string;
       includeHistory?: boolean;
+      /** The server has answered the request, with a stream or an error. */
+      onResponse?: () => void;
       onChunk?: (partialText: string, annotations: Annotation[]) => void;
       onActivity?: (activities: StreamActivity[]) => void;
       onDetails?: (details: ChatResponseDetails) => void;
@@ -696,6 +698,7 @@ export class ChatAPI {
       });
     }
 
+    options.onResponse?.();
     if (!response.ok) {
       // Read the error body while the first-byte deadline still governs, so
       // a stalled error body cannot hang here; then clear it. An abort during
@@ -730,7 +733,8 @@ export class ChatAPI {
         {
           status: response.status,
           code,
-          retryable: isRetryableStatus(response.status),
+          // The chat's previous turn is still being closed: wait, then resend.
+          retryable: isRetryableStatus(response.status) || code === 'conversation_busy',
           retryAfterMs: retryAfterMs(response, errorData),
         }
       );

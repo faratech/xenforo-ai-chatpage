@@ -40,7 +40,7 @@ export async function failedSecurityDialog(browser, origin, openPage) {
   const { context } = await prepare(browser, {});
   try {
     const page = await openPage(context);
-    const pattern = /\/(?:chatDialogs|PreferencesDialog)-[\w-]+\.chunk\.js$/;
+    const pattern = /\/(?:AttachmentTray|PreferencesDialog)-[\w-]+\.chunk\.js$/;
     await page.goto(origin + '/chatpage/');
     const input = page.locator(composer);
     await input.waitFor();

@@ -48,6 +48,15 @@ describe('turn details and branches', () => {
     await expect(ChatAPI.sendMessage('Help')).rejects.toBeInstanceOf(IncompleteStreamError);
   });
 
+  it('lets a chat that is still closing its previous turn be asked again', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response(
+      JSON.stringify({ error: 'Busy', code: 'conversation_busy', retry_after: 2 }), { status: 409, headers: { 'content-type': 'application/json' } }))));
+    await expect(ChatAPI.sendMessage('Help')).rejects.toMatchObject({ code: 'conversation_busy', retryable: true, retryAfterMs: 2000 });
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response(
+      JSON.stringify({ error: 'Changed', code: 'turn_conflict' }), { status: 409, headers: { 'content-type': 'application/json' } }))));
+    await expect(ChatAPI.sendMessage('Help')).rejects.toMatchObject({ code: 'turn_conflict', retryable: false });
+  });
+
   it('replays a completed recovered turn after transport loss with identical history fingerprints', async () => {
     const requests: Array<Record<string, unknown>> = [];
     const history = [{ role: 'user' as const, content: 'The adapter fails after sleep.' }];

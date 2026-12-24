@@ -11,6 +11,7 @@ import {
   canonicalHttpUrlKey,
   parseHttpUrl,
   sanitizeAndParseToFragment,
+  userTextToFragment,
   hasBareCitation,
   normalizeAssistantMarkup,
   sanitizeEnhancedHtml,
@@ -250,13 +251,14 @@ const appendSafeLinkCitations = (root: ParentNode, citations: Annotation[]): voi
 const prepareAnswerContent = (
   enhanced: DocumentFragment | string,
   hasStructuredAnnotations = false,
+  foldSources = true,
 ): RenderedAnswerContent => {
   if (typeof enhanced === 'string') return { html: enhanced, citations: [] };
   const footer = enhanced.lastElementChild;
   const label = footer?.querySelector(':scope > small:first-child')?.textContent?.trim().toLowerCase();
   const citations: Annotation[] = [];
 
-  if (footer instanceof HTMLParagraphElement && label === 'sources:') {
+  if (foldSources && footer instanceof HTMLParagraphElement && label === 'sources:') {
     appendSafeLinkCitations(footer, citations);
     const separator = footer.previousElementSibling;
     footer.remove();
@@ -264,7 +266,7 @@ const prepareAnswerContent = (
   }
 
   const topLevelElements = [...enhanced.children];
-  const authoredSources = [...topLevelElements].reverse().find(isAuthoredSourcesLabel);
+  const authoredSources = foldSources ? [...topLevelElements].reverse().find(isAuthoredSourcesLabel) : undefined;
   if (authoredSources) {
     const authoredTail = topLevelElements.slice(topLevelElements.indexOf(authoredSources));
     const authoredBody = authoredTail.slice(1);
@@ -528,12 +530,23 @@ const StreamingBlock = memo(function StreamingBlock({ source }: { source: string
   return <div className="wf-stream-block" dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
-function StreamTail({ text }: { text: string }) {
+/**
+ * Text that is not formatted yet. `closed` holds whole blocks, set apart the
+ * way they will be once formatted: a blank line drawn as such is taller than
+ * the gap it becomes, and the answer would shrink at every paragraph.
+ */
+function StreamTail({ closed = '', trailing }: { closed?: string; trailing: string }) {
   return (
-    <span className="wf-streaming-plain">
-      {text}
-      <span className="streaming-cursor" aria-hidden="true" />
-    </span>
+    <>
+      {closed.split(/\n[^\S\n]*\n/).map((block, index) => {
+        const text = block.replace(/^\n+|\n+$/g, '');
+        return text && <span key={index} className="wf-streaming-plain">{text}</span>;
+      })}
+      <span className="wf-streaming-plain">
+        {trailing}
+        <span className="streaming-cursor" aria-hidden="true" />
+      </span>
+    </>
   );
 }
 
@@ -550,11 +563,12 @@ function RevisableBlocks({ closed, trailing }: { closed: string; trailing: strin
     return () => window.clearTimeout(timer);
   }, [formatted, pending]);
   const visible = closed.startsWith(formatted) ? formatted : closed;
-  const extra = closed.slice(visible.length);
   return (
     <>
       <StreamingBlock source={visible} />
-      <StreamTail text={extra ? extra + '\n' + trailing : trailing} />
+      {/* A new key when the formatted part grows: the browser would score one
+          element reused further down as content that jumped. */}
+      <StreamTail key={visible.length} closed={closed.slice(visible.length)} trailing={trailing} />
     </>
   );
 }
@@ -566,7 +580,7 @@ function StreamingMarkdown({ content }: { content: string }) {
   return (
     <>
       {blocks.map((source, index) => <StreamingBlock key={index} source={source} />)}
-      {rest ? <RevisableBlocks closed={rest} trailing={trailing} /> : <StreamTail text={trailing} />}
+      {rest ? <RevisableBlocks closed={rest} trailing={trailing} /> : <StreamTail key={closed.length} trailing={trailing} />}
     </>
   );
 }
@@ -683,12 +697,12 @@ export const Message = memo<MessageComponentProps>(({ msg,
       const cacheKey = `${isUser ? 'u' : 'a'}:${hasStructuredAnnotations ? '1' : '0'}:${msg.rawContent}`;
       const cached = getCachedRenderedAnswer(cacheKey);
       if (cached) return cached;
-      // Citation extraction is an assistant-output feature (see
-      // sanitizeAndParse): user text keeps plain links, no [n] markers, and no
-      // Sources footer to fold.
-      const sanitized = sanitizeAndParseToFragment(msg.rawContent, { extractCitations: !isUser });
-      const enhanced = enhanceRichContent(sanitized, !isUser);
-      const prepared = prepareAnswerContent(enhanced.content, hasStructuredAnnotations);
+      // User text is shown as typed: no Markdown, no [n] markers and no
+      // Sources section to fold away.
+      const enhanced = enhanceRichContent(isUser
+        ? userTextToFragment(msg.rawContent)
+        : sanitizeAndParseToFragment(msg.rawContent), !isUser);
+      const prepared = prepareAnswerContent(enhanced.content, hasStructuredAnnotations, !isUser);
       // When enhanceRichContent injected app controls (code toolbars, image
       // buttons, citation buttons), sanitize once more so nothing that slipped
       // in during DOM mutation reaches dangerouslySetInnerHTML. Unmutated
@@ -872,7 +886,8 @@ export const Message = memo<MessageComponentProps>(({ msg,
         button.textContent = wrapped ? 'Scroll' : 'Wrap';
         setActionAnnouncement(wrapped ? 'Code wrapping enabled.' : 'Code wrapping disabled.');
       } else if (action === 'copy') {
-        void navigator.clipboard.writeText(code.textContent ?? '').then(() => {
+        // Without the final line break, a console waits for Enter after a paste.
+        void navigator.clipboard.writeText((code.textContent ?? '').replace(/\n$/, '')).then(() => {
           button.textContent = 'Copied';
           setActionAnnouncement('Code copied.');
           window.setTimeout(() => { if (button.isConnected) button.textContent = 'Copy'; }, 1800);
@@ -961,6 +976,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
   ) : isStreaming ? (
     <div
       className="message-content"
+      dir="auto"
       onClick={handleRichContentClick}
       onKeyDown={handleRichContentKeyDown}
     >
@@ -969,6 +985,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
   ) : (
     <div
       className="message-content"
+      dir="auto"
       onClick={handleRichContentClick}
       onKeyDown={handleRichContentKeyDown}
       dangerouslySetInnerHTML={{ __html: renderedContent }}

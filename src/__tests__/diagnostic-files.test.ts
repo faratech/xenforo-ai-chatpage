@@ -89,6 +89,37 @@ describe('reviewed Windows diagnostic files', () => {
     expect(suggestDiagnosticRedactions(expected).count).toBe(0);
   });
 
+  it.each([
+    '{"password": "hunter2"}', '{"password":"hun\\"ter2"}', "{'api_key': 'hunter2'}",
+    'password="hun ter2\\"', 'client_secret=hunter2', 'refresh_token: hunter2', 'DB_PASSWORD=hunter2', 'Key Content            : hunter2',
+    '<password>hunter2</password>', '<AdministratorPassword>\n  <Value>hunter2</Value>', '<keyMaterial>hunter2 with spaces</keyMaterial>',
+    '<wifi:clientSecret type="x">hunter2</wifi:clientSecret>',
+  ])('finds the secret in %s', source => {
+    const suggestion = suggestDiagnosticRedactions(source);
+    expect(suggestion.count).toBe(1);
+    expect(suggestion.text).not.toMatch(/hun|ter2/);
+    expect(suggestDiagnosticRedactions(suggestion.text).count).toBe(0);
+  });
+
+  it('keeps the error that follows a user folder and ordinary values', () => {
+    expect(suggestDiagnosticRedactions('Cannot open C:\\Users\\john: access denied, error 0x80070005').text)
+      .toBe('Cannot open C:\\Users\\[REDACTED]: access denied, error 0x80070005');
+    // A folder name may hold punctuation, so take all of it when a path goes on.
+    for (const name of ["Sean O'Brien", 'Doe, John', 'John (Work)', 'j;d']) {
+      expect(suggestDiagnosticRedactions(`Missing C:\\Users\\${name}\\AppData\\x.dll`).text).toBe('Missing C:\\Users\\[REDACTED]\\AppData\\x.dll');
+    }
+    expect(suggestDiagnosticRedactions(String.raw`{"path":"C:\\Users\\Pat O'Brien\\x.log"}`).text).toBe(String.raw`{"path":"C:\\Users\\[REDACTED]\\x.log"}`);
+    expect(suggestDiagnosticRedactions('dbPassword=hunter2 CLIENT-SECRET: abc').text).toBe('dbPassword=[REDACTED] CLIENT-SECRET: [REDACTED]');
+    expect(suggestDiagnosticRedactions('<add key="DbPassword" value="hunter2" />').text).toBe('<add key="DbPassword" value=[REDACTED] />');
+    expect(suggestDiagnosticRedactions('mail first.last+tag@mail.example.com now').text).toBe('mail [REDACTED EMAIL] now');
+    const assembly = 'System.Xml, Version=4.0.0.0, PublicKeyToken=b77a5c561934e089';
+    expect(suggestDiagnosticRedactions(assembly).text).toBe(assembly);
+    expect(suggestDiagnosticRedactions("Folder 'C:\\Users\\Sean O'Brien' is missing").text).toBe("Folder 'C:\\Users\\[REDACTED]' is missing");
+    for (const source of ['PublicKeyToken=31bf3856ad364e35', '<Version>10.0.26100</Version>', 'PasswordLastSet: 2026-01-02']) {
+      expect(suggestDiagnosticRedactions(source)).toEqual({ text: source, count: 0 });
+    }
+  });
+
   it('rejects an oversized original before reading it', async () => {
     await expect(readDiagnosticFile(new File(['12345'], 'large.log'), 4)).rejects.toThrow(/original file exceeds/);
   });

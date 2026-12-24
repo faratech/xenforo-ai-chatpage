@@ -130,7 +130,10 @@ export async function prepare(browser, {
     serviceWorkers: forumReplay || allowWorker ? 'allow' : 'block', ...(mobile ? { isMobile: true, hasTouch: true } : {}),
   });
   const errors = [];
-  context.on('page', page => page.on('pageerror', e => errors.push(e.message)));
+  context.on('page', page => page.on('pageerror', e => {
+    // The browser's note that a resize is delivered one frame later.
+    if (!e.message.startsWith('ResizeObserver loop')) errors.push(e.message);
+  }));
   await context.addInitScript(({ conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay }) => {
     if (globalThis.top !== globalThis || globalThis.location.hostname !== (forumReplay ? 'windowsforum.com' : '127.0.0.1')) return;
     const user = member ? '42' : 'guest_lab';

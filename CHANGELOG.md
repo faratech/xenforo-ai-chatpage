@@ -12,6 +12,77 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## 2026-12-24 — Lost messages, steady scrolling, phones
+
+Issues #48 to #83. An installed app shows one "new version" prompt, because
+the service worker changed.
+
+**Messages that disappeared**
+
+- Retry on an old failed message keeps everything after it (#48).
+- A save from a window that has not refreshed merges the messages of both
+  devices by position and revision. The timestamps it compared before come from
+  two clocks, so a stale window or a wrong clock could erase saved messages
+  (#52, #53).
+- A turn cut off by closing the page is stored as interrupted (#50). Drafts
+  survive a quick tab switch (#55), and dictation keeps typed text (#49).
+- Delete all also removes the v4 history, and the migration drops it once its
+  content is stored (#54).
+
+**Scrolling**
+
+- The newest row is never drawn at its estimated height. For one frame it
+  counted as 240px, the transcript collapsed and the browser threw the reader
+  to the top or the end whenever a long answer finished (#65).
+- Unformatted text is set out in blocks with the spacing they will have. Drawing
+  the blank lines made the answer shrink at every paragraph, and the browser's
+  correction looked like the reader returning to the end (#81).
+- A reading position is a message and an offset. Pixels point to another message
+  once rows are estimated again; stored pixel positions are dropped (#80).
+- A long chat opens around the message to show, also when it was opened before:
+  60 long messages take 0.36 s instead of 1.4 s at 6x CPU slowdown (#79).
+  Firefox no longer applies the added height twice (#82).
+
+**Phones and accessibility**
+
+- The forum page body is lifted above the phone theme's header and tab bar while
+  a chat panel is open. It is a stacking layer of its own, so no z-index inside
+  the chat could do this (#66).
+- Short windows keep room for the conversation, and menus scroll (#67, #69).
+- Text direction follows the text (#60). Focus stays in dialogs (#74), contrast
+  themes mark the current chat (#75), and Enter that accepts a word in Safari
+  does not send (#83).
+
+**Sending and returning**
+
+- When the server names a wait, the app waits and sends the same turn again, for
+  up to 30 s and a little longer each time. Without one it still resends once
+  (#77, #78).
+- Coming back to the page checks the session without hiding the chat, unless the
+  check takes over a second or another account is likely (#68). A sign-out in
+  another tab changes the forum's `xf_csrf` cookie, which hides it at once.
+- Small files that load together are one file: 13 scripts instead of 18, and the
+  total stays within the 200 KiB limit.
+- Dragged text reaches the message box (#51).
+
+**Text**
+
+- A question is shown as typed: line breaks, backslashes and wildcards stay
+  (#56, #57). Only links and closed code blocks are formatted.
+- A message that cannot be formatted is shown as plain text instead of closing
+  the chat (#58, #61). `www.` addresses stay readable (#64).
+- Copied code has no final line break, which ran it in some consoles (#63).
+- Read aloud keeps stop codes and comparisons (#62). Suggested redaction covers
+  JSON, XML and compound names, and stops at the end of a user name (#59).
+
+**Notifications and figures**
+
+- Notifications work on Android (#70), and a dismissed prompt is described
+  correctly (#76).
+- Guest sends are counted once the server has answered (#71), only the first
+  view of a page reports a load time (#72), and formatting a block no longer
+  counts as a layout shift (#73).
+
 ## 2026-12-19 — Deleting the active chat
 
 - Return to the most recent unarchived chat and its draft after deletion.

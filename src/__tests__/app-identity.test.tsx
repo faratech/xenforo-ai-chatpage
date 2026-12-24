@@ -51,7 +51,7 @@ vi.mock('../services/pwa', () => ({
 }));
 
 import { APIError } from '../services/api';
-import App, { IDENTITY_FRESHNESS_MS } from '../App';
+import App, { IDENTITY_FRESHNESS_MS, QUIET_RECHECK_MS } from '../App';
 
 let now = 10_000;
 const serviceWorkerAddEventListener = vi.fn();
@@ -234,7 +234,7 @@ describe('identity lifecycle', () => {
     expect(identityMocks.getUserData).toHaveBeenCalledTimes(3);
   });
 
-  it('preserves the chat layout and restores focus after same-user revalidation', async () => {
+  it('hides the chat for a slow recheck, then restores the layout and focus', async () => {
     identityMocks.getUserData.mockResolvedValueOnce(user(42));
     render(<App />);
     await screen.findByText('chat-user-42');
@@ -252,7 +252,7 @@ describe('identity lifecycle', () => {
       window.dispatchEvent(new Event('focus'));
     });
 
-    const overlay = screen.getByRole('status', { name: 'Rechecking chat identity' });
+    const overlay = await screen.findByRole('status', { name: 'Rechecking chat identity' }, { timeout: QUIET_RECHECK_MS + 1_000 });
     const chat = screen.getByTestId('chat-window');
     expect(overlay).toBeInTheDocument();
     expect(overlay.parentElement).toHaveAttribute('aria-busy', 'true');
@@ -267,6 +267,82 @@ describe('identity lifecycle', () => {
     expect(chat).toBeVisible();
     expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
     expect(composer).toHaveFocus();
+  });
+
+  it('leaves the chat and the message box alone while an ordinary recheck runs', async () => {
+    identityMocks.getUserData.mockResolvedValueOnce(user(42));
+    render(<App />);
+    await screen.findByText('chat-user-42');
+    const composer = screen.getByRole('button', { name: 'composer-user-42' });
+    composer.focus();
+    let resolveSecond: ((value: unknown) => void) | undefined;
+    identityMocks.getUserData.mockImplementationOnce(() => new Promise(resolve => { resolveSecond = resolve; }));
+    advanceClock(IDENTITY_FRESHNESS_MS + 1);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+
+    expect(identityMocks.getUserData).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('chat-window')).toBeVisible();
+    expect(screen.queryByRole('status', { name: 'Rechecking chat identity' })).not.toBeInTheDocument();
+    expect(composer).toHaveFocus();
+
+    await act(async () => { resolveSecond?.(user(42)); });
+    expect(screen.getByTestId('identity-generation')).toHaveTextContent('2');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, QUIET_RECHECK_MS + 50)); });
+    expect(screen.getByTestId('chat-window')).toBeVisible();
+    expect(composer).toHaveFocus();
+  });
+
+  it('hides the chat at once when the account changes during a quiet recheck', async () => {
+    identityMocks.getUserData.mockResolvedValueOnce(user(42));
+    render(<App />);
+    await screen.findByText('chat-user-42');
+    let resolveSecond: ((value: unknown) => void) | undefined;
+    identityMocks.getUserData.mockImplementationOnce(() => new Promise(resolve => { resolveSecond = resolve; }));
+    identityMocks.getUserData.mockResolvedValueOnce(user(77));
+    advanceClock(IDENTITY_FRESHNESS_MS + 1);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(screen.getByTestId('chat-window')).toBeVisible();
+    act(() => { window.dispatchEvent(new Event('wf-chat-identity-changed')); });
+    expect(screen.getByTestId('chat-window')).not.toBeVisible();
+    await act(async () => { resolveSecond?.(user(42)); });
+    expect(await screen.findByText('chat-user-77')).toBeVisible();
+    expect(screen.queryByText('chat-user-42')).toBeNull();
+  });
+
+  it('hides the chat at once, even when fresh, after a sign-out in another tab', async () => {
+    document.cookie = 'xf_csrf=first';
+    identityMocks.getUserData.mockResolvedValueOnce(user(42));
+    render(<App />);
+    await screen.findByText('chat-user-42');
+    let resolveSecond: ((value: unknown) => void) | undefined;
+    identityMocks.getUserData.mockImplementationOnce(() => new Promise(resolve => { resolveSecond = resolve; }));
+    advanceClock(501);
+    document.cookie = 'xf_csrf=second';
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(screen.getByTestId('chat-window')).not.toBeVisible();
+    await act(async () => { resolveSecond?.(user(77)); });
+    expect(await screen.findByText('chat-user-77')).toBeVisible();
+    // The new session is the known one now.
+    advanceClock(501);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(identityMocks.getUserData).toHaveBeenCalledTimes(2);
+    document.cookie = 'xf_csrf=; max-age=0';
+  });
+
+  it('checks again after a sign-out that happened while the session was being checked', async () => {
+    document.cookie = 'xf_csrf=first';
+    let resolveFirst: ((value: unknown) => void) | undefined;
+    identityMocks.getUserData.mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve; }));
+    identityMocks.getUserData.mockResolvedValueOnce(user(77));
+    render(<App />);
+    document.cookie = 'xf_csrf=second';
+    await act(async () => { resolveFirst?.(user(42)); });
+    await screen.findByText('chat-user-42');
+    advanceClock(501);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(screen.queryByTestId('chat-window')).not.toBeVisible();
+    expect(await screen.findByText('chat-user-77')).toBeVisible();
+    document.cookie = 'xf_csrf=; max-age=0';
   });
 
   it('ignores ordinary pageshow but revalidates a fresh BFCache restore', async () => {

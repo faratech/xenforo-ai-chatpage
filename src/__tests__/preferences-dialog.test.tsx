@@ -106,6 +106,31 @@ describe('chat preferences dialog', () => {
     expect(screen.getByRole('button', { name: 'Install WindowsForum AI' })).toBeEnabled();
   });
 
+  it('says how to turn notifications on after the browser prompt is dismissed', async () => {
+    mocks.requestNotifications.mockResolvedValueOnce('default');
+    render(<PreferencesDialog open onClose={vi.fn()} voiceEnabled />);
+    fireEvent.click(screen.getByRole('button', { name: /Turn on notifications/ }));
+    expect(await screen.findByText('Notifications are still off. Choose Allow when your browser asks.')).toBeInTheDocument();
+    expect(screen.queryByText(/not supported/)).toBeNull();
+  });
+
+  it('keeps Tab inside after a click on the dialog itself', () => {
+    render(<><button type="button">Behind</button><PreferencesDialog open onClose={vi.fn()} voiceEnabled /></>);
+    const dialog = screen.getByRole('dialog', { name: 'Chat settings' });
+    // jsdom has no layout, which is how the dialog tells hidden controls apart.
+    const offsetParent = vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockReturnValue(document.body);
+    const buttons = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), select')];
+    dialog.focus();
+    expect(fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(buttons[buttons.length - 1]);
+    expect(fireEvent.keyDown(document.activeElement!, { key: 'Tab' })).toBe(false);
+    expect(document.activeElement).toBe(buttons[0]);
+    screen.getByRole('button', { name: 'Behind', hidden: true }).focus();
+    expect(fireEvent.keyDown(document.activeElement!, { key: 'Tab' })).toBe(false);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    offsetParent.mockRestore();
+  });
+
   it('shows an error notice when notification permission request rejects', async () => {
     mocks.requestNotifications.mockRejectedValueOnce(new Error('permission failed'));
     render(

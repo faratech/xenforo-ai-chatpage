@@ -163,9 +163,10 @@
   contain-intrinsic-size: auto 240px;
 }
 
-/* A single row is already on screen. Using the estimate while the greeting
-   loads moves the starter buttons once on mount and again on formatting. */
-#react-chat-container .chat-messages-container [role='log'] > article:only-of-type {
+/* Never estimate the newest row. A finished answer moves into the log as a new
+   row, and counting it as 240px for one frame shrinks the transcript so far
+   that the browser throws the reader to the top or the end. */
+#react-chat-container .chat-messages-container [role='log'] > article:last-of-type {
   content-visibility: visible;
 }
 
@@ -214,17 +215,12 @@
 /* The unfinished tail of a streaming response: escaped plain text whose
    newlines must survive until the block closes and it is parsed as Markdown. */
 #react-chat-container .wf-streaming-plain {
-  display: inline-block;
+  display: block;
   white-space: pre-wrap;
   overflow-wrap: break-word;
-  width: 100%;
 }
-
-/* No leading gap when the tail follows already-formatted blocks. */
-#react-chat-container .message-content > *:last-child > .wf-streaming-plain:first-child,
-#react-chat-container .message-content > .wf-streaming-plain:empty {
-  margin-top: 0;
-}
+/* The gap the block has once it is formatted. */
+#react-chat-container .message-content * + .wf-streaming-plain { margin-top: 0.7em; }
 
 #react-chat-container .message-content h1,
 #react-chat-container .message-content h2,
@@ -248,8 +244,15 @@
 #react-chat-container .wf-stream-block + .wf-stream-block > p:first-child { margin-top: 0.7em; }
 
 #react-chat-container .message-content ul,
-#react-chat-container .message-content ol { margin: 0.6em 0; padding-left: 1.5em; }
+#react-chat-container .message-content ol { margin: 0.6em 0; padding-inline-start: 1.5em; }
 #react-chat-container .message-content li { margin: 0.3em 0; }
+
+/* Text shown exactly as written: every question, and an answer that could not
+   be formatted. */
+#react-chat-container .message-content .wf-plain-text { white-space: pre-wrap; }
+
+/* Paths, commands and code read left to right inside a right-to-left answer. */
+#react-chat-container .message-content :is(pre, code, .wf-code-block) { direction: ltr; unicode-bidi: isolate; }
 
 /* Code */
 #react-chat-container .message-content pre {
@@ -381,14 +384,15 @@
 #react-chat-container .message-content table td {
   border: 1px solid var(--wf-border);
   padding: 8px 12px;
-  text-align: left;
+  text-align: start;
 }
 #react-chat-container .message-content table th { background-color: var(--wf-alt); font-weight: 600; }
 
 #react-chat-container .message-content blockquote {
   margin: 0.8em 0;
-  padding: 2px 0 2px 16px;
-  border-left: 2px solid var(--wf-border-strong);
+  padding-block: 2px;
+  padding-inline-start: 16px;
+  border-inline-start: 2px solid var(--wf-border-strong);
   color: var(--wf-muted);
 }
 
@@ -745,6 +749,11 @@
     display: none;
   }
   #react-chat-container .wf-chat-header { min-height: 44px; }
+  /* One row for the message box and its buttons leaves room for the answer. */
+  #react-chat-container .wf-chat-main:not(.is-new) .wf-composer-row { flex-wrap: nowrap; align-items: flex-end; padding: 0 4px 0 8px; }
+  #react-chat-container .wf-chat-main:not(.is-new) .wf-composer-field { flex: 1 1 0; align-self: center; padding: 8px 6px; }
+  #react-chat-container .wf-chat-main:not(.is-new) .wf-composer-disclaimer { display: none; }
+  #react-chat-container .wf-chat-main:not(.is-new) .wf-composer-footer { min-height: 0; margin-top: 0; }
   #react-chat-container .wf-transcript-tools { flex-wrap: nowrap; justify-content: safe center; overflow-x: auto; }
   #react-chat-container .wf-transcript-tools > * { flex-shrink: 0; }
 }
@@ -1876,6 +1885,12 @@
 #react-chat-container .wf-sidebar-footer {
   padding: 8px;
 }
+/* The forum's page body is a layer of its own, and its phone theme paints the
+   header and tab bar above that layer. Lift it while one of our panels is open,
+   or they cover the panel's title and buttons. */
+#XF.wf-phone:has(#react-chat-container :is(.wf-dialog-surface[data-open='true'], .wf-mobile-modal, .wf-floating-menu, .wf-floating-popover)) .p-body {
+  z-index: 300 !important;
+}
 #react-chat-container .wf-swipe-area {
   position: fixed;
   top: 0;
@@ -1909,6 +1924,9 @@
 #react-chat-container .wf-floating-menu {
   position: fixed;
   z-index: 1350;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   min-width: 180px;
   max-width: calc(100vw - 16px);
   padding: 6px;
@@ -2302,6 +2320,13 @@
   max-height: 100dvh;
   border-radius: 0;
   border: none;
+}
+
+/* Contrast themes drop backgrounds and shadows, which mark these states. */
+@media (forced-colors: active) {
+  #react-chat-container .wf-sidebar-row.is-current,
+  #react-chat-container .wf-sidebar-tab.is-active { outline: 2px solid Highlight; outline-offset: -2px; }
+  #react-chat-container .wf-field-control:focus { outline: 2px solid Highlight; }
 }
 
 /* Fingers need more room than a mouse pointer. */

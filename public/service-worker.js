@@ -145,6 +145,18 @@ const networkFirst = async request => {
   }
 };
 
+// Android shows the "answer is ready" notice through this worker.
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const scope = new URL(self.registration.scope);
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const chat = windows.find(client => client.url.startsWith(scope.href));
+    if (chat) await chat.focus();
+    else await self.clients.openWindow(scope.pathname);
+  })());
+});
+
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET') return;
