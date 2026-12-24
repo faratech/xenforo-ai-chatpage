@@ -10,8 +10,11 @@
 import { ChatAPI } from './api';
 import { reportClientEvent } from './telemetry';
 
-export const MAX_TTS_CHUNK_BYTES = 4800;
-export const MAX_TTS_CHUNKS = 3;
+/** Speech takes about 10 ms per character to make and arrives only when all of it is ready. */
+export const MAX_TTS_CHUNK_BYTES = 1200;
+/** Shorter, so the voice starts sooner. It still speaks longer than the next chunk takes to make. */
+const FIRST_TTS_CHUNK_BYTES = 400;
+export const MAX_TTS_CHUNKS = 12;
 
 export const TTS_VOICES = [
   'alloy',
@@ -33,7 +36,7 @@ export type TTSVoice = typeof TTS_VOICES[number];
 
 export interface TTSPreferences {
   voice: TTSVoice;
-  /** Synthesis speed accepted by the audio API. */
+  /** Playback speed. */
   speed: number;
 }
 
@@ -230,48 +233,26 @@ export const splitSpeechChunks = (
   maxBytes: number = MAX_TTS_CHUNK_BYTES,
   maxChunks: number = MAX_TTS_CHUNKS,
 ): string[] => {
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-
-  const sentences = trimmed.match(/[^.!?\n]+[.!?]*[\s]*/g) ?? [trimmed];
   const chunks: string[] = [];
   let current = '';
-
   const flush = () => {
-    const value = current.trim();
-    if (value) chunks.push(value);
+    if (current) chunks.push(current.trim());
     current = '';
   };
 
-  for (const sentence of sentences) {
-    if (chunks.length >= maxChunks) break;
-    if (utf8Length(current + sentence) <= maxBytes) {
-      current += sentence;
-      continue;
-    }
-    flush();
-    if (chunks.length >= maxChunks) break;
-    if (utf8Length(sentence) <= maxBytes) {
-      current = sentence;
-      continue;
-    }
-    for (const part of splitOversizedSentence(sentence, maxBytes)) {
-      if (chunks.length >= maxChunks) break;
-      chunks.push(part);
-    }
+  // A dot ends a sentence only before white space, so that "DISM.exe" and "22.x" are read whole.
+  for (const sentence of text.trim().match(/.+?(?:[.!?](?!\S)|[。！？]|$)\s*/gm) ?? []) {
+    if (utf8Length(current + sentence) > (current && !chunks.length ? Math.min(FIRST_TTS_CHUNK_BYTES, maxBytes) : maxBytes)) flush();
+    if (utf8Length(sentence) > maxBytes) chunks.push(...splitOversizedSentence(sentence, maxBytes));
+    else current += sentence;
   }
-  if (chunks.length < maxChunks) flush();
-
+  flush();
   return chunks.slice(0, maxChunks);
 };
 
 /** Audio Service for ordered TTS playback. */
 export class AudioService {
-  private static currentAudio: HTMLAudioElement | null = null;
-  private static currentRequest: AbortController | null = null;
-  private static currentCleanup: (() => void) | null = null;
-  private static cancelPlayback: (() => void) | null = null;
-  private static generation = 0;
+  private static playback?: AbortController;
   private static muted = false;
   private static pagehideRegistered = false;
   private static preferences?: TTSPreferences;
@@ -297,135 +278,85 @@ export class AudioService {
     window.addEventListener('pagehide', () => this.stop());
   }
 
-  static async playTTS(markdown: string, preferences?: Partial<TTSPreferences>): Promise<void> {
+  /**
+   * Reads the answer out, one chunk after another. `audio` is an element that
+   * was loaded during a tap: Safari refuses a new one by the time speech arrives.
+   */
+  static async playTTS(markdown: string, audio: HTMLAudioElement = new Audio()): Promise<void> {
     this.stop();
     if (this.muted) return;
     this.registerPagehide();
 
-    const text = markdownToSpeechText(markdown);
-    const chunks = splitSpeechChunks(text);
+    const chunks = splitSpeechChunks(markdownToSpeechText(markdown));
     if (!chunks.length) return;
-    const playbackPreferences = normalizeTTSPreferences({
-      ...this.getPreferences(),
-      ...preferences,
+    const { voice, speed } = this.getPreferences();
+    const playback = new AbortController();
+    const { signal } = playback;
+    this.playback = playback;
+    signal.addEventListener('abort', () => {
+      audio.pause();
+      // Removing the attribute does nothing until load() runs. Without it
+      // Chromium keeps fetching a long clip after mute or navigation.
+      audio.removeAttribute('src');
+      audio.load();
     });
+    const request = (chunk: string): Promise<Blob> => {
+      const clip = ChatAPI.requestTTS(chunk, { signal, voice });
+      // Awaited later. Until then a failure must not count as unhandled.
+      clip.catch(() => {});
+      return clip;
+    };
 
-    const generation = this.generation;
     const startedAt = Date.now();
     reportClientEvent('tts_started', { value: chunks.length });
     try {
-      for (const chunk of chunks) {
-        if (generation !== this.generation || this.muted) return;
-        const finished = await this.playChunk(chunk, generation, playbackPreferences);
-        if (!finished) return;
+      let next = request(chunks[0]);
+      for (let index = 1; index <= chunks.length; index += 1) {
+        const clip = await next;
+        if (signal.aborted) return;
+        // One chunk ahead, so the voice does not pause between them.
+        if (index < chunks.length) next = request(chunks[index]);
+        await this.playClip(audio, clip, speed, signal);
+        if (signal.aborted) return;
       }
       reportClientEvent('tts_completed', {
         durationMs: Date.now() - startedAt,
         value: chunks.length,
       });
     } catch (error) {
+      if (signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
       reportClientEvent('tts_failed', {
         durationMs: Date.now() - startedAt,
         errorCode: error instanceof Error ? error.name : 'playback_error',
       });
       throw error;
+    } finally {
+      // Also cancels a chunk that was fetched ahead.
+      playback.abort();
     }
   }
 
-  /**
-   * Fetches and plays one chunk. Resolves true when playback finished
-   * naturally, false when the queue was cancelled. Throws on synthesis
-   * or playback failure after cleaning up, which also stops the queue.
-   */
-  private static async playChunk(
-    text: string,
-    generation: number,
-    preferences: TTSPreferences,
-  ): Promise<boolean> {
-    const controller = new AbortController();
-    this.currentRequest = controller;
-    let releaseAudio: (() => void) | null = null;
-
+  /** Plays one clip to its end, or until the reader stops it. */
+  private static async playClip(audio: HTMLAudioElement, clip: Blob, speed: number, signal: AbortSignal): Promise<void> {
+    const url = URL.createObjectURL(clip);
     try {
-      const audioBlob = await ChatAPI.requestTTS(text, {
-        signal: controller.signal,
-        voice: preferences.voice,
-        speed: preferences.speed,
+      await new Promise<void>((resolve, reject) => {
+        signal.addEventListener('abort', () => resolve());
+        audio.onended = () => resolve();
+        audio.onerror = () => reject(new Error('Audio playback failed'));
+        // Loading a source resets the rate to the default. The speech service has no speed setting.
+        audio.defaultPlaybackRate = speed;
+        audio.src = url;
+        audio.playbackRate = speed;
+        audio.play().catch(reject);
       });
-      if (controller.signal.aborted || this.muted || generation !== this.generation) return false;
-
-      const audioUrl = URL.createObjectURL(audioBlob);
-      if (controller.signal.aborted || this.muted || generation !== this.generation) {
-        URL.revokeObjectURL(audioUrl);
-        return false;
-      }
-
-      const audio = new Audio(audioUrl);
-      let cleaned = false;
-      const cleanup = () => {
-        if (cleaned) return;
-        cleaned = true;
-        URL.revokeObjectURL(audioUrl);
-        if (this.currentAudio === audio) this.currentAudio = null;
-        if (this.currentCleanup === cleanup) this.currentCleanup = null;
-      };
-      releaseAudio = cleanup;
-      this.currentAudio = audio;
-      this.currentCleanup = cleanup;
-
-      const finished = await new Promise<boolean>((resolve, reject) => {
-        const settle = (callback: () => void) => {
-          if (this.cancelPlayback === cancel) this.cancelPlayback = null;
-          callback();
-        };
-        const cancel = () => settle(() => resolve(false));
-        this.cancelPlayback = cancel;
-        audio.addEventListener('ended', () => settle(() => resolve(true)), { once: true });
-        audio.addEventListener('error', () => settle(() => reject(new Error('Audio playback failed'))), { once: true });
-        audio.play().catch((error: unknown) => settle(() => reject(
-          error instanceof Error ? error : new Error('Audio playback failed'),
-        )));
-      });
-
-      cleanup();
-      return finished && generation === this.generation && !this.muted;
-    } catch (error) {
-      releaseAudio?.();
-      if (
-        controller.signal.aborted
-        || generation !== this.generation
-        || (error instanceof Error && error.name === 'AbortError')
-      ) return false;
-      throw error;
     } finally {
-      if (this.currentRequest === controller) this.currentRequest = null;
+      audio.onended = audio.onerror = null;
+      URL.revokeObjectURL(url);
     }
   }
 
   static stop(): void {
-    this.generation += 1;
-
-    if (this.currentRequest) {
-      this.currentRequest.abort();
-      this.currentRequest = null;
-    }
-
-    if (this.currentAudio) {
-      this.currentAudio.pause();
-      // Per spec, removing the src attribute alone does nothing until load()
-      // runs - without it Chromium keeps fetching a long TTS blob in the
-      // background after mute or navigation.
-      this.currentAudio.removeAttribute('src');
-      this.currentAudio.load();
-      this.currentAudio = null;
-    }
-
-    const cancel = this.cancelPlayback;
-    this.cancelPlayback = null;
-    cancel?.();
-
-    const cleanup = this.currentCleanup;
-    this.currentCleanup = null;
-    cleanup?.();
+    this.playback?.abort();
   }
 }

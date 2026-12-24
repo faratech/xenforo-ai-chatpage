@@ -34,6 +34,8 @@ declare global {
      * the object the script swaps in keeps the same push signature.
      */
     adsbygoogle?: Record<string, unknown>[];
+    /** The forum's ad decision. `load` is "none" until it is made, and "withheld" when it is no. */
+    __wfAdGate?: { load?: string; lateDeny?: number };
   }
 }
 export {};

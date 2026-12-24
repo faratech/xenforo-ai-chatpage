@@ -249,6 +249,7 @@ const normalizeConversation = (id: string, value: unknown): Conversation | null 
   if (typeof value.cloudUpdatedAt === 'number' && Number.isFinite(value.cloudUpdatedAt)) {
     conversation.cloudUpdatedAt = value.cloudUpdatedAt;
   }
+  if (typeof value.cloudTitle === 'string') conversation.cloudTitle = value.cloudTitle;
   if (typeof value.cloudReadAt === 'number' && Number.isSafeInteger(value.cloudReadAt)) {
     conversation.cloudReadAt = value.cloudReadAt;
   }
@@ -471,6 +472,7 @@ export const mergeStores = (local: ChatStoreV5, remote: ChatStoreV5): ChatStoreV
       cloudRevision: cloudWinner.cloudRevision,
       clearPending: generation ? contentWinner.clearPending : existing.clearPending && conversation.clearPending,
       cloudUpdatedAt: cloudWinner.cloudUpdatedAt,
+      cloudTitle: cloudWinner.cloudTitle,
       cloudReadAt: Math.max(existing.cloudReadAt ?? 0, conversation.cloudReadAt ?? 0) || undefined,
       cloudSyncedLocalUpdatedAt: cloudWinner.cloudSyncedLocalUpdatedAt === contentWinner.updatedAt
         && contentWinner !== cloudWinner && !sameTranscript(contentWinner, cloudWinner)

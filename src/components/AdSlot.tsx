@@ -29,7 +29,7 @@ const AD_SLOT = '6778196821';
 
 const adsEnabledOnHost = (): boolean => {
   if (typeof document === 'undefined' || typeof window === 'undefined') return false;
-  const gate = (window as Window & { __wfAdGate?: { load?: string; lateDeny?: number } }).__wfAdGate;
+  const gate = window.__wfAdGate;
   return !!document.querySelector('script[src*="adsbygoogle.js"]')
     && gate?.load !== 'error' && gate?.load !== 'withheld' && gate?.lateDeny !== 1;
 };
@@ -168,7 +168,9 @@ export const AdSlot = memo<{ isGuest: boolean }>(({ isGuest }) => {
     return () => { observer.disconnect(); loader?.removeEventListener('error', loaderFailed); window.clearTimeout(timer); };
   }, [show]);
 
-  if (!show) return null;
+  // Until the forum decides (about a second), an empty band keeps the message box from jumping when
+  // the ad arrives. App.css gives the space back when the answer is no, or does not come.
+  if (!show) return !hostLoaderPresent && window.__wfAdGate?.load === 'none' ? <div className="wf-chat-ad" /> : null;
 
   return (
     // `adsense-wrapper` is the host's own contract: js/windowsforum/ads/collapse.js

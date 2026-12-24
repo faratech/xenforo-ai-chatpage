@@ -264,18 +264,17 @@ describe('product capability contracts', () => {
     });
   });
 
-  it('passes selected TTS voice and speed to the audio endpoint', async () => {
+  it('passes the selected voice to the audio endpoint', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new Blob(['audio']), {
       status: 200,
       headers: { 'content-type': 'audio/ogg' },
     })));
 
-    await ChatAPI.requestTTS('hello', { voice: 'marin', speed: 1.2 });
+    await ChatAPI.requestTTS('hello', { voice: 'marin' });
     expect(lastJSONBody()).toEqual({
       text: 'hello',
       expected_identity_id: 'identity_test',
       voice: 'marin',
-      speed: 1.2,
     });
   });
 });

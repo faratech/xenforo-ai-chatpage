@@ -187,3 +187,81 @@ export async function scrollUpWhileStreaming(browser, origin, openPage) {
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 }
+
+/** The page's only way out must leave the shared chat. Chromium keeps the history state when a link leads to the same address. */
+export async function leaveSharedChat(browser, origin, openPage) {
+  const { context, errors } = await prepare(browser, { conversations: histories(3) });
+  try {
+    await context.addInitScript(() => {
+      const send = globalThis.fetch;
+      globalThis.fetch = (url, options) => typeof options?.body === 'string' && options.body.includes('"getConversationShare"')
+        ? Promise.resolve(Response.json({ success: true, share: {
+          id: 'share_1', title: 'A shared chat', created_at: 1, expires_at: Date.now() + 1e9,
+          messages: [{ role: 'user', content: 'Question', createdAt: 1 }, { role: 'assistant', content: 'Answer', createdAt: 2 }],
+        } }))
+        : send(url, options);
+    });
+    const page = await openPage(context);
+    await page.goto(origin + '/pages/ai/#share=' + 'a'.repeat(43));
+    await page.getByRole('heading', { name: 'A shared chat' }).waitFor();
+    await page.getByRole('link', { name: 'Open AI chat' }).click();
+    await page.locator(composer).waitFor();
+    assert.equal(await page.getByRole('heading', { name: 'A shared chat' }).count(), 0);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+}
+
+/** Safari's rule, which Chromium can apply too: a tap allows sound for a few seconds, and speech takes longer to arrive. */
+export async function readAloudLongAfterTap(launch, origin, openPage) {
+  const browser = await launch('chromium', ['--autoplay-policy=user-gesture-required']);
+  try {
+    // The reader taps Read aloud, or has automatic reading on and starts with Regenerate.
+    for (const first of ['Read aloud', 'Regenerate response']) await readsAfter(browser, origin, openPage, first);
+  } finally { await browser.close(); }
+}
+
+async function readsAfter(browser, origin, openPage, first) {
+  const automatic = first !== 'Read aloud';
+  const { context, errors } = await prepare(browser, { conversations: histories(3) });
+  try {
+    await context.addInitScript(automatic => {
+      if (globalThis.location.protocol === 'http:') {
+        globalThis.localStorage.setItem('wf_chat_tts_preferences:v1', JSON.stringify({ voice: 'alloy', speed: 1.5 }));
+        globalThis.localStorage.setItem('chat_mute:v1:guest_lab', String(!automatic));
+      }
+      const send = globalThis.fetch;
+      const play = globalThis.HTMLMediaElement.prototype.play;
+      globalThis.played = [];
+      globalThis.HTMLMediaElement.prototype.play = function () {
+        const started = play.call(this);
+        started.then(() => globalThis.played.push(this.playbackRate), error => globalThis.played.push(error.name));
+        return started;
+      };
+      globalThis.fetch = async (url, options) => {
+        if (!String(url).endsWith('/tts.php')) return send(url, options);
+        await new Promise(resolve => setTimeout(resolve, 5_500));
+        // One second of silence.
+        const wave = new DataView(new ArrayBuffer(8_044));
+        const text = (at, value) => [...value].forEach((letter, i) => wave.setUint8(at + i, letter.charCodeAt(0)));
+        text(0, 'RIFF'); wave.setUint32(4, 8_036, true); text(8, 'WAVEfmt '); wave.setUint32(16, 16, true);
+        wave.setUint16(20, 1, true); wave.setUint16(22, 1, true); wave.setUint32(24, 8_000, true); wave.setUint32(28, 8_000, true);
+        wave.setUint16(32, 1, true); wave.setUint16(34, 8, true); text(36, 'data'); wave.setUint32(40, 8_000, true);
+        for (let i = 44; i < 8_044; i += 1) wave.setUint8(i, 128);
+        return new Response(wave.buffer, { headers: { 'content-type': 'audio/wav' } });
+      };
+    }, automatic);
+    const page = await openPage(context);
+    await page.goto(origin + '/chatpage/?conversation=' + fixtureId(0));
+    const answer = page.locator('[role=log] article').last();
+    if (automatic) await answer.getByRole('button', { name: first }).click();
+    else {
+      await answer.getByRole('button', { name: 'Message actions' }).click();
+      await answer.getByRole('menuitem', { name: first }).click();
+    }
+    await page.waitForFunction(() => globalThis.played.length === 1);
+    assert.deepEqual(await page.evaluate(() => globalThis.played), [1.5], first);
+    await page.waitForFunction(() => globalThis.chatLab.events.some(event => event.event === 'tts_completed'));
+    assert.equal(await page.getByText('could not be read aloud').count(), 0);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+}

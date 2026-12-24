@@ -102,7 +102,8 @@ export const SharedChatView: React.FC<SharedChatViewProps> = ({
             Read-only snapshot{expiresAt ? ` · expires ${new Date(expiresAt).toLocaleDateString()}` : ''}
           </div>
         </div>
-        <a className="wf-btn wf-btn-outlined wf-btn-sm" href="/pages/ai/" style={{ textDecoration: 'none' }}>
+        {/* The "?" matters: Chromium keeps the history state, and the share token in it, for a link to the same address. */}
+        <a className="wf-btn wf-btn-outlined wf-btn-sm" href="/pages/ai/?" style={{ textDecoration: 'none' }}>
           Open AI chat
         </a>
       </div>

@@ -888,6 +888,19 @@ describe('dictation', () => {
     expect(composer()).toHaveValue('error code 0x80070057 after the update on two computers');
   });
 
+  it('keeps the next phrase when an unfinished one arrived in parts', async () => {
+    const recognition = await begin('guest_dictation_parts');
+    const hear = (...results: Array<[string, boolean]>) => act(() => recognition.onresult?.({
+      results: results.map(([transcript, isFinal]) => Object.assign([{ transcript }], { isFinal })),
+    }));
+    hear(['the printer shows', false], [' error code', false]);
+    fireEvent.change(composer(), { target: { value: 'the printer shows error code 0x80070057' } });
+    hear(['the printer shows error code', true]);
+    hear(['the printer shows error code', true], [' after the', false]);
+    hear(['the printer shows error code', true], [' after the update', true]);
+    expect(composer()).toHaveValue('the printer shows error code 0x80070057 after the update');
+  });
+
   it('does not write into a chat opened while dictating', async () => {
     const recognition = await begin();
     recognition.hear('for the first chat');
@@ -1033,6 +1046,61 @@ describe('one chat on two devices', () => {
     device({ updatedAt: 5_000, messages: [...original, row('resent', 'user', 'Try this', 5_000)] });
     open();
     await waitFor(() => expect(uploads().map(upload => upload.messages)).toEqual([['q1', 'a1', 'q2', 'a2', 'resent']]), { timeout: 4000 });
+  });
+
+  it.each([
+    ['the other device', { title: 'Shared chat' }, 'Renamed on the phone', 'Renamed on the phone'],
+    ['this device', { title: 'Renamed here' }, 'Shared chat', 'Renamed here'],
+  ])('keeps the name given on %s, whatever the clocks say', async (_name, local, saved, expected) => {
+    for (const updatedAt of [2_500, 9_000]) {
+      apiMocks.upsertSavedConversation.mockClear();
+      account(record({ revision: 4, updated_at: 4_000, title: saved, messages: [...original, ...phone] }));
+      device({ updatedAt, cloudSyncedLocalUpdatedAt: 2_000, cloudTitle: 'Shared chat', ...local,
+        messages: [...original, row('local', 'user', 'Not saved yet', updatedAt)] });
+      open();
+      await waitFor(() => expect(uploads().map(upload => upload.title)).toEqual([expected]), { timeout: 4000 });
+      cleanup();
+    }
+  });
+
+  it('keeps a name the other device gave while this window stayed open', async () => {
+    account(record());
+    open();
+    await screen.findByText('First answer');
+    await synced();
+    account(record({ revision: 4, updated_at: 4_000, title: 'Renamed on the phone' }));
+    apiMocks.upsertSavedConversation.mockRejectedValueOnce(new APIError('changed', { status: 409, code: 'revision_conflict' }));
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Second answer', annotations: [] });
+    sendText('Second question');
+    await screen.findByText('Second answer');
+    await waitFor(() => expect(uploads().map(upload => upload.title)).toEqual(['Shared chat', 'Renamed on the phone']), { timeout: 5000 });
+  }, 12_000);
+
+  it('does not bring back a failed message that was resent from the other device', async () => {
+    const failed = { ...row('failed', 'user', 'Try this', 2_900), status: 'failed' };
+    account(record({ revision: 4, updated_at: 4_000, messages: [...original, row('resent', 'user', 'Try this', 3_900), phone[1]] }));
+    device({ updatedAt: 9_000, cloudSyncedLocalUpdatedAt: 3_000, messages: [...original, failed, row('local', 'user', 'Not saved yet', 9_000)] });
+    open();
+    await waitFor(() => expect(uploads().map(upload => upload.messages)).toEqual([['q1', 'a1', 'resent', 'a2', 'local']]), { timeout: 4000 });
+  });
+
+  it.each([
+    ['failed on both devices', { ...row('theirs', 'user', 'Try this', 2_950), status: 'failed' }, 2_900],
+    ['was answered there earlier', row('theirs', 'user', 'Try this', 3_500), 8_900],
+  ])('keeps a failed question that %s', async (_name, theirs, failedAt) => {
+    const failed = { ...row('mine', 'user', 'Try this', failedAt), status: 'failed' };
+    account(record({ revision: 4, updated_at: 4_000, messages: [...original, theirs] }));
+    device({ updatedAt: 9_000, cloudSyncedLocalUpdatedAt: 3_000, messages: [...original, failed] });
+    open();
+    await waitFor(() => expect(uploads()[0]?.messages).toContain('mine'), { timeout: 4000 });
+  });
+
+  it('keeps a message that has only just failed here, also when this clock runs slow', async () => {
+    const failed = { ...row('failed', 'user', 'Only here', 2_500), status: 'failed' };
+    account(record({ revision: 4, updated_at: 4_000, messages: [...original, ...phone] }));
+    device({ updatedAt: 2_600, cloudSyncedLocalUpdatedAt: 2_000, messages: [...original, failed] });
+    open();
+    await waitFor(() => expect(uploads().map(upload => upload.messages)).toEqual([['q1', 'a1', 'q2', 'a2', 'failed']]), { timeout: 4000 });
   });
 
   it('keeps messages the other device added after this window last refreshed', async () => {

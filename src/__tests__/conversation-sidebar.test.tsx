@@ -474,6 +474,21 @@ describe('ConversationSidebar library organization', () => {
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 
+  it('leaves search and selection when the rail is collapsed, which hides both', () => {
+    const onSelectConversation = vi.fn();
+    const { container } = render(<Harness conversations={libraryConversations} currentConversationId="recent" onSelectConversation={onSelectConversation} onBulkArchive={vi.fn()} />);
+    const desktop = within(container.querySelector<HTMLElement>('.MuiDrawer-docked')!);
+    const all = desktop.getByRole('list', { name: 'Chat history' }).querySelectorAll('.wf-sidebar-row-btn').length;
+    fireEvent.click(desktop.getByRole('button', { name: 'Select' }));
+    fireEvent.change(desktop.getByRole('searchbox'), { target: { value: 'network' } });
+    fireEvent.click(desktop.getByRole('button', { name: 'Collapse chat history' }));
+    expect(desktop.queryByRole('checkbox')).not.toBeInTheDocument();
+    const rows = desktop.getByRole('list', { name: 'Chat history' }).querySelectorAll('.wf-sidebar-row-btn');
+    expect(rows).toHaveLength(all);
+    fireEvent.click(rows[0]);
+    expect(onSelectConversation).toHaveBeenCalledTimes(1);
+  });
+
   it('supports selection, clear selection, and eligible bulk archive/restore actions', () => {
     const onBulkArchive = vi.fn();
     const onBulkRestore = vi.fn();

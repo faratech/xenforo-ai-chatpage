@@ -543,7 +543,8 @@ function StreamTail({ closed = '', trailing }: { closed?: string; trailing: stri
         const text = block.replace(/^\n+|\n+$/g, '');
         return text && <span key={index} className="wf-streaming-plain">{text}</span>;
       })}
-      <span className="wf-streaming-plain">
+      {/* A new paragraph is a new element. Reusing this one would count as the old text moving. */}
+      <span key={closed.length} className="wf-streaming-plain">
         {trailing}
         <span className="streaming-cursor" aria-hidden="true" />
       </span>
@@ -947,7 +948,9 @@ export const Message = memo<MessageComponentProps>(({ msg,
         return;
       }
       setEditError('');
-      if (onEdit(msg.id, trimmed) === false) {
+      const sent = onEdit(msg.id, trimmed);
+      if (sent === null) return;
+      if (!sent) {
         setEditError('This edit cannot be sent yet. Reconnect or finish the current chat action, then try again.');
         return;
       }

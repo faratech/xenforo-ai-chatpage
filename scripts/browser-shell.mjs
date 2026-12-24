@@ -32,13 +32,22 @@ export async function finishedAnswerStaysPut(browser, origin, openPage) {
           };
         });
         const before = await place();
-        await page.evaluate(() => { globalThis.chatLab.pauseBefore = -1; globalThis.chatLab.resume(); });
+        await page.evaluate(() => {
+          globalThis.shifts = [];
+          // Only Chromium reports layout shifts.
+          new globalThis.PerformanceObserver(list => { for (const entry of list.getEntries()) if (!entry.hadRecentInput) globalThis.shifts.push(entry.value); })
+            .observe({ type: 'layout-shift' });
+          globalThis.chatLab.pauseBefore = -1;
+          globalThis.chatLab.resume();
+        });
         await page.waitForFunction(count => globalThis.chatLab.events.filter(e => e.event === 'chat_completed').length === count, turn);
         await page.waitForTimeout(700);
         const after = await place();
         const label = `${viewport.width}px turn ${turn} ${follow ? 'following' : 'reading the start'}: ${JSON.stringify([before, after])}`;
         if (follow) assert(after.fromEnd <= 2, 'a finished answer lost the end, ' + label);
         else assert(Math.abs(after.top - before.top) <= 2, 'a finished answer moved the reader, ' + label);
+        const shift = await page.evaluate(() => globalThis.shifts.reduce((sum, value) => sum + value, 0));
+        assert(shift < 0.02, `a finished answer counted as a layout shift of ${shift}, ` + label);
       }
       assert.deepEqual(errors, []);
     } finally { await context.close(); }

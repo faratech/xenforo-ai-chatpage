@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { fixtureId, prepare } from './browser-chat-fixture.mjs';
+import { composer, fixtureId, prepare } from './browser-chat-fixture.mjs';
 
 // Answers of very different heights. Rows that have not been near the viewport
 // only have an estimated height, which is what used to move the reader.
@@ -148,6 +148,44 @@ export async function longChatOpensAtOnce(browser, origin, openPage) {
     const target = await settled(page, pane);
     assert.equal(await page.evaluate(() => globalThis.document.activeElement.id), 'wf-message-msg_1_40');
     assert(Math.abs(rowNumber(target) - 40) <= 1, 'a message link must show its message, not ' + target.row);
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+}
+
+/** A chat opens in parts when it has more than 12 messages. A question that takes it past 12 must not start that. */
+export async function askPastTwelve(browser, origin, openPage) {
+  const streaming = Array.from({ length: 70 }, (_, i) =>
+    'Sentence ' + i + ' of the new answer, long enough to fill several lines on the screen in the end. ' + (i % 4 === 3 ? '\n\n' : ''));
+  const { context, errors } = await prepare(browser, {
+    conversations: { [fixtureId(0)]: chat(0, Array.from({ length: 12 }, (_, i) => 3 + i % 4)) },
+    streaming, viewport: { width: 1280, height: 720 },
+  });
+  try {
+    const page = await openPage(context);
+    const pane = page.locator('.chat-messages-container');
+    await page.goto(origin + '/chatpage/');
+    await pane.locator('article p').first().waitFor({ state: 'attached' });
+    await settled(page, pane);
+    await page.locator(composer).fill('The new question');
+    await page.keyboard.press('Enter');
+    const question = page.getByRole('article').filter({ hasText: 'The new question' });
+    await question.waitFor();
+    await page.waitForTimeout(1_200);
+    const top = await question.evaluate(element =>
+      element.getBoundingClientRect().top - element.closest('.chat-messages-container').getBoundingClientRect().top);
+    assert(top >= -2 && top < 80, 'the new question must be at the top, not at ' + top);
+
+    // Read on, and stop there. The answer ends, and the page is left and opened again.
+    await pane.hover();
+    await page.mouse.wheel(0, 300);
+    await page.waitForFunction(() => globalThis.chatLab.events.some(event => event.event === 'chat_completed'), null, { timeout: 15_000 });
+    const { row, offset } = await settled(page, pane);
+    await page.waitForTimeout(400);
+    await page.reload();
+    await pane.locator('article p').first().waitFor({ state: 'attached' });
+    const now = await settled(page, pane);
+    assert.equal(now.row, row, 'the reader must return to the answer');
+    assert(Math.abs(now.offset - offset) <= 2, 'the reader moved ' + (now.offset - offset) + 'px');
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 }

@@ -84,7 +84,7 @@ export async function serve(dist, { compress = true, preload = false, workerTest
     res.writeHead(200, {
       'Content-Type': mime[ext] + (encoded || ext === '.html' ? '; charset=utf-8' : ''),
       'Content-Length': body.length,
-      'Content-Security-Policy': `default-src 'self'; connect-src ${allowed}; img-src 'self' data:; style-src 'self' 'unsafe-inline'; worker-src ${allowed}`,
+      'Content-Security-Policy': `default-src 'self'; connect-src ${allowed}; img-src 'self' data:; media-src blob:; style-src 'self' 'unsafe-inline'; worker-src ${allowed}`,
       ...(workerTest && path === '/chatpage/service-worker.js' ? { 'Service-Worker-Allowed': '/pages/ai/' } : {}),
       'Cache-Control': file.endsWith('.chunk.js') ? 'public, max-age=31536000, immutable' : 'no-cache',
       ...(encoded ? { 'Content-Encoding': 'gzip' } : {}),

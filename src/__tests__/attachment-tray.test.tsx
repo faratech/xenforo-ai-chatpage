@@ -230,6 +230,32 @@ describe('AttachmentTray', () => {
     expect(screen.queryByRole('button', { name: 'Add files' })).not.toBeInTheDocument();
   });
 
+  it('pastes copied spreadsheet cells as text, not as the picture that comes with them', () => {
+    render(<Harness compact />);
+    const picture = new File(['image'], 'image.png', { type: 'image/png' });
+    const pasted = fireEvent.paste(screen.getByRole('textbox', { name: 'Composer text' }), {
+      clipboardData: {
+        types: ['text/plain', 'text/html', 'Files'],
+        items: [{ kind: 'string' }, { kind: 'string' }, { kind: 'file', getAsFile: () => picture }],
+        getData: () => 'A1\tB1',
+      },
+    });
+    expect(pasted).toBe(true); // Not prevented, so the browser inserts the text.
+    expect(apiMocks.uploadChatAttachment).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a picture copied in Firefox, which comes with its address', ['text/plain', 'text/html', 'Files'], 'https://example.com/a.png'],
+    ['a file copied in Finder, which comes with its name', ['text/plain', 'Files'], 'my picture.png'],
+  ])('uploads %s', async (_name, types, text) => {
+    render(<Harness compact />);
+    const picture = new File(['image'], 'image.png', { type: 'image/png' });
+    fireEvent.paste(screen.getByRole('textbox', { name: 'Composer text' }), {
+      clipboardData: { types, items: [{ kind: 'string' }, { kind: 'file', getAsFile: () => picture }], getData: () => text },
+    });
+    await waitFor(() => expect(apiMocks.uploadChatAttachment).toHaveBeenCalledWith(picture, expect.anything()));
+  });
+
   it('accepts paste and drop anywhere in the compact composer', async () => {
     apiMocks.uploadChatAttachment
       .mockResolvedValueOnce({ success: true, attachment: attachment({ name: 'pasted.png', mime: 'image/png' }) })

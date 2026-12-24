@@ -401,6 +401,13 @@ describe('private-use citation tokens', () => {
   // nothing at all, and a stripped one would silently void the test.
   const cite = (payload: string, kind = 'cite') => `\uE200${kind}\uE202${payload}\uE201`;
 
+  it('keeps the address of a link token and leaves out its title', () => {
+    expect(normalizeAssistantMarkup('Up to 365 days. ' + cite('https://learn.microsoft.com/a#b\uE202Update policy', 'link')))
+      .toBe('Up to 365 days.  [learn.microsoft.com](https://learn.microsoft.com/a#b)');
+    expect(normalizeAssistantMarkup('Checks the disk. \uE200[chkdsk](https://learn.microsoft.com/chkdsk)\uE201'))
+      .toBe('Checks the disk. [chkdsk](https://learn.microsoft.com/chkdsk)');
+  });
+
   /**
    * The exact answer that shipped this bug, recovered from the chat answer
    * cache on 2026-08-01. The delimiters render as nothing in a browser, so the
@@ -488,6 +495,13 @@ describe('citation tokens mid-stream', () => {
     const combined = closed + trailing;
     expect(combined).not.toContain('cite');
     expect(combined).toContain('windowsforum.com');
+  });
+});
+
+describe('normalizeAssistantMarkup brackets', () => {
+  it('removes only the full-width brackets around a linked citation', () => {
+    expect(normalizeAssistantMarkup('Use it. 【([github.com](https://github.com/a?x=1))】 Then 【ABC】 restart.'))
+      .toBe('Use it. ([github.com](https://github.com/a?x=1)) Then 【ABC】 restart.');
   });
 });
 

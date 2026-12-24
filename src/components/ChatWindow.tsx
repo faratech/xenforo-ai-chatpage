@@ -122,8 +122,24 @@ const loadSpeechModule = async (): Promise<SpeechModule> => {
   speechModuleCache = await loadLazyModule(() => import('../services/speech'));
   return speechModuleCache;
 };
-const stopAudioIfLoaded = (): void => { speechModuleCache?.AudioService.stop(); };
+/** Counts starts and stops, so that a stop also ends a reading that still waits for the speech code. */
+let reading = 0;
+const stopAudioIfLoaded = (): void => {
+  reading += 1;
+  speechModuleCache?.AudioService.stop();
+};
 const syncAudioMutedIfLoaded = (muted: boolean): void => { speechModuleCache?.AudioService.setMuted(muted); };
+let voiceElement: HTMLAudioElement | undefined;
+/** Call during a tap or key press. Safari only lets an element play later if it was loaded in one. */
+const unlockVoice = (): void => {
+  if (voiceElement) return;
+  voiceElement = new Audio();
+  voiceElement.load();
+};
+/** Guests need a recent security check for these too, but only a question can bring it up. */
+const actionError = (error: unknown, fallback: string): string =>
+  error instanceof APIError && error.code === 'captcha_required'
+    ? 'Send a message to complete the security check, then try again.' : fallback;
 
 const MAX_MESSAGE_BYTES = 4096;
 const PENDING_DELETION_RETRY_MS = 60_000;
@@ -346,6 +362,7 @@ const savedConversationToLocal = (
   clearRevision: saved.clear_revision || undefined,
   clearPending: !!saved.clear_pending,
   cloudUpdatedAt: saved.updated_at,
+  cloudTitle: saved.title,
   cloudSyncedLocalUpdatedAt: saved.updated_at,
   ...(preserveLocalMetadata && local ? localLibraryState(local) : savedMetadata(saved)),
   needsServerResync: !(saved.clear_revision && !saved.messages.length),
@@ -371,13 +388,14 @@ const combineTranscripts = (local: Conversation, saved: SavedConversation): Mess
   const theirs = new Set(saved.messages.map(message => message.id));
   const shared = local.messages.map(message => theirs.has(message.id)).lastIndexOf(true);
   if (shared < 0) return undefined;
+  // A failed message missing here was resent from this device.
+  const kept = saved.messages.filter(message => isTranscriptMessage(message) && (mine.has(message.id)
+    || message.status !== 'failed' || message.timestamp > (local.cloudUpdatedAt ?? 0)));
   return [
-    ...saved.messages
-      // A failed message missing here was resent from this device.
-      .filter(message => isTranscriptMessage(message) && (mine.has(message.id)
-        || message.status !== 'failed' || message.timestamp > (local.cloudUpdatedAt ?? 0)))
-      .map(message => mine.get(message.id) ?? message),
-    ...local.messages.slice(shared + 1),
+    ...kept.map(message => mine.get(message.id) ?? message),
+    // One that failed here and was resent from another device is in the account under a new id.
+    ...local.messages.slice(shared + 1).filter(message => message.status !== 'failed'
+      || !kept.some(other => !mine.has(other.id) && other.rawContent === message.rawContent && other.timestamp > message.timestamp)),
   ];
 };
 
@@ -398,13 +416,15 @@ const mergeSavedRecord = (
     const cloud = {
       cloudRevision: saved.revision,
       cloudUpdatedAt: saved.updated_at,
+      cloudTitle: saved.title,
       ...(!preserve ? savedMetadata(saved) : {}),
     };
     if (local.cloudRevision === saved.revision) return { ...local, ...cloud };
     const newer = local.updatedAt > saved.updated_at;
     const messages = combineTranscripts(local, saved);
     if (messages) {
-      const title = newer ? local.title : saved.title;
+      const renamedHere = local.cloudTitle === undefined ? newer : local.title !== local.cloudTitle;
+      const title = renamedHere ? local.title : saved.title;
       const known = new Set(saved.messages.map(message => message.id));
       if (title !== saved.title || messages.some(message => isTranscriptMessage(message) && !known.has(message.id))) {
         return {
@@ -1742,6 +1762,7 @@ const ChatSession = ({
         ...current,
         cloudRevision: saved.revision,
         cloudUpdatedAt: saved.updated_at,
+        cloudTitle: saved.title,
         cloudSyncedLocalUpdatedAt: unchanged ? submitted.updatedAt : undefined,
         ...(unchanged ? { saveIssue: undefined } : {}),
         ...(!metadataDesiredStateRef.current[saved.id]
@@ -2138,6 +2159,7 @@ const ChatSession = ({
     setInput(inputRef.current);
     setErrorMessage(recoveredDraft === undefined ? ''
       : 'Another tab removed this chat from device history. A new chat is open. Check your draft and reattach any files before sending.');
+    stopAudioIfLoaded();
     setSpeakingMessageId(null);
     setShowExamples(true);
     setAutoFollow(true);
@@ -3302,6 +3324,24 @@ const ChatSession = ({
     void handleClearCommand(clearDialog.id, clearDialog.typed);
   }, [clearDialog, handleClearCommand]);
 
+  const speak = useCallback(async (id: string, content: string, automatic = false) => {
+    setSpeakingMessageId(id);
+    reading += 1;
+    const mine = reading;
+    try {
+      const { AudioService } = await loadSpeechModule();
+      if (mine !== reading) return;
+      // Asking for one answer leaves the "read answers aloud" setting as it is.
+      AudioService.setMuted(automatic && mutedRef.current);
+      await AudioService.playTTS(content, voiceElement);
+    } catch (error) {
+      console.error('TTS playback failed:', error);
+      setErrorMessage(actionError(error, 'This message could not be read aloud. Please try again.'));
+    } finally {
+      setSpeakingMessageId(current => current === id ? null : current);
+    }
+  }, []);
+
   /**
    * Runs one chat turn transactionally: nothing is mutated until validation
    * passes, and branch operations (edit/regenerate/retry) restore the
@@ -3361,6 +3401,8 @@ const ChatSession = ({
     }
     dismissUsage();
 
+    // A turn can take the chat past OPENING_MESSAGES. It is open already.
+    setHydratedConversationId(conversationId);
     startComposer(conversationId);
     const userMessage: Message = {
       id: messageId('_user'),
@@ -3613,16 +3655,7 @@ const ChatSession = ({
       });
       clearActiveTurn(requestId);
       setUsageRefresh(value => value + 1);
-      if (ENV.ENABLE_VOICE && !mutedRef.current) {
-        setSpeakingMessageId(answerId);
-        void loadSpeechModule()
-          .then(({ AudioService }) => {
-            AudioService.setMuted(mutedRef.current || !ENV.ENABLE_VOICE);
-            return AudioService.playTTS(result.text);
-          })
-          .catch(error => console.error('TTS playback failed:', error))
-          .finally(() => setSpeakingMessageId(current => current === answerId ? null : current));
-      }
+      if (ENV.ENABLE_VOICE && !mutedRef.current) void speak(answerId, result.text, true);
     } catch (error) {
       const active = activeTurnRef.current;
       if (!active || active.requestId !== requestId) return;
@@ -3744,6 +3777,7 @@ const ChatSession = ({
     setConversationDraft,
     setInput,
     setTurnElapsedMs,
+    speak,
     startComposer,
     stopListening,
     streamingStore,
@@ -3754,6 +3788,7 @@ const ChatSession = ({
   useEffect(() => { runTurnRef.current = runTurn; }, [runTurn]);
 
   const handleSendMessage = useCallback(async (messageContent: string | null = null) => {
+    if (!mutedRef.current) unlockVoice();
     if (attachmentBusyRef.current) {
       setErrorMessage('Wait for the current file upload to finish before sending.');
       return;
@@ -3823,6 +3858,7 @@ const ChatSession = ({
   }, [cancelPendingCaptcha, captchaAttempt, cleanupTurnstileWidget, dialogs]);
 
   const branchGuard = useCallback((): Conversation | null => {
+    if (!mutedRef.current) unlockVoice();
     if (!optionsReady || activeTurnRef.current || isClearingRef.current || forkInProgressRef.current) return null;
     if (attachmentBusyRef.current) {
       setErrorMessage('Wait for the current file upload to finish before changing this branch.');
@@ -3842,7 +3878,7 @@ const ChatSession = ({
     attachmentIds: string[] = [],
   ) => {
     let source = conversationsRef.current[request.conversationId];
-    if (!source || !branchGuard() || forkInProgressRef.current) return;
+    if (!source || !branchGuard()) return;
     if (Object.keys(conversationsRef.current).length >= maxConversations()) {
       setErrorMessage('History is at its limit. Manage saved chats before creating another branch. Your original chat is unchanged.');
       return;
@@ -3996,11 +4032,13 @@ const ChatSession = ({
       setErrorMessage('You are offline. Reconnect before saving this edit.');
       return false;
     }
+    // A second click on Save.
+    if (forkInProgressRef.current) return null;
     const conversation = branchGuard();
     if (!conversation) return false;
     if (capabilities.features.branches) {
       requestPreservedFork(id, 'edit', newContent);
-      return true;
+      return null;
     }
     const index = conversation.messages.findIndex(message => message.id === id);
     if (index < 0) return false;
@@ -4105,7 +4143,8 @@ const ChatSession = ({
       const recognition = configureSpeechRecognition(new Constructor());
       recognition.onresult = event => {
         if (dictationChatRef.current !== currentConversationIdRef.current) return;
-        dictationHeardRef.current = event.results.length;
+        // Chrome can split an unfinished phrase into several results and replace them with one later.
+        dictationHeardRef.current = Math.min(event.results.length, Array.from(event.results).filter(result => result.isFinal).length + 1);
         const used = dictationUsedRef.current;
         if (used && event.results.length <= used) return;
         const transcript = Array.from(event.results).slice(used).map(result => result[0].transcript).join('').trimStart();
@@ -4148,6 +4187,7 @@ const ChatSession = ({
   }, [setCurrentDraft]);
 
   const toggleMute = useCallback(() => {
+    unlockVoice();
     setIsMuted(previous => {
       const next = !previous;
       try { localStorage.setItem(muteStorageKey(userId), JSON.stringify(next)); } catch { /* optional */ }
@@ -4157,26 +4197,10 @@ const ChatSession = ({
     });
   }, [userId]);
 
-  const handleSpeakMessage = useCallback(async (id: string, content: string) => {
-    if (!ENV.ENABLE_VOICE) return;
-    if (mutedRef.current) {
-      mutedRef.current = false;
-      setIsMuted(false);
-      try { localStorage.setItem(muteStorageKey(userId), 'false'); } catch { /* optional */ }
-      syncAudioMutedIfLoaded(false);
-    }
-    setSpeakingMessageId(id);
-    try {
-      const { AudioService } = await loadSpeechModule();
-      AudioService.setMuted(false);
-      await AudioService.playTTS(content);
-    } catch (error) {
-      console.error('TTS playback failed:', error);
-      setErrorMessage('This message could not be read aloud. Please try again.');
-    } finally {
-      setSpeakingMessageId(current => current === id ? null : current);
-    }
-  }, [userId]);
+  const handleSpeakMessage = useCallback((id: string, content: string) => {
+    unlockVoice();
+    void speak(id, content);
+  }, [speak]);
 
   const handleStopSpeaking = useCallback(() => {
     stopAudioIfLoaded();
@@ -4246,8 +4270,8 @@ const ChatSession = ({
         eventId: message.turnId,
         outcome: rating,
       });
-    } catch {
-      setErrorMessage('Feedback could not be saved. Check your connection and try again.');
+    } catch (error) {
+      setErrorMessage(actionError(error, 'Feedback could not be saved. Check your connection and try again.'));
     } finally {
       setFeedbackPending(previous => {
         const next = { ...previous };
@@ -4754,9 +4778,11 @@ const ChatSession = ({
       syncAutoFollow(pane);
       // The answer's buttons and sources arrive a moment after its text.
       if (following) holdEnd(pane);
+      // The finished answer has another id than the row that was being read.
+      rememberPlace(pane);
     });
     return () => cancelAnimationFrame(frame);
-  }, [holdEnd, isLoading, measureTailSpacer, syncAutoFollow]);
+  }, [holdEnd, isLoading, measureTailSpacer, rememberPlace, syncAutoFollow]);
 
   /**
    * Tail-follow, opt-in. After a turn is anchored the reader sits at the top
@@ -5475,7 +5501,7 @@ const ChatSession = ({
             cannot take 280px (390px on a phone) out of a viewport that no
             longer scrolls. Renders nothing for members or off the embed. */}
         {isGuest && (
-          <React.Suspense fallback={null}>
+          <React.Suspense fallback={window.__wfAdGate?.load === 'none' && <div className="wf-chat-ad" />}>
             <AdSlot isGuest />
           </React.Suspense>
         )}
@@ -5528,7 +5554,7 @@ const ChatSession = ({
                 value={renameTitle}
                 onChange={(event) => setRenameTitle(event.target.value.slice(0, 80))}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' && renameTitle.trim()) confirmRenameConversation();
+                  if (event.key === 'Enter' && event.keyCode !== 229 && renameTitle.trim()) confirmRenameConversation();
                 }}
                 maxLength={80}
                 helperText={`${renameTitle.length} / 80`}

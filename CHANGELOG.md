@@ -12,6 +12,58 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## 2026-12-24 — Read aloud, steady layout, edits and sources
+
+Issues #84 to #102, plus the source links of `89bf35d`.
+
+**Read aloud**
+
+- Safari, and Chrome when it is strict, only play a sound later if `load()` was
+  called on that same audio element during a tap. A new element per clip was
+  refused after every answer (29 of 121 starts). One element is now loaded in
+  the tap (Send, Edit, Retry, Regenerate, Read aloud, the switch) and reused
+  for every clip (#89).
+- The speech service needs about 1 second per 100 characters and sends a clip
+  only when it is complete, so a long clip ran into the time limit. Clips are
+  at most 1,200 bytes, the first one 400, up to 12 of them, and the next one is
+  fetched while one plays. The limit is 40 seconds because `tts.php` answers
+  within 35 (#91).
+- The service ignores the requested speed, so the player sets it (#90).
+- Reading one answer no longer switches on reading for all (#92), and New chat
+  stops the voice (#93).
+
+**Layout**
+
+- Guests: the space for the ad is held while the forum's gate is undecided
+  (`__wfAdGate.load === "none"`). Before, the message box jumped 60 px about a
+  second after it was ready (#101).
+- The question above the newest answer stays rendered. Skipping it for one
+  frame, a side effect of #65, counted as a layout shift of 0.1 or more on a
+  phone. The hidden time under a growing answer counted too (#102).
+- A chat that grows past 12 messages keeps its place (#84), and the reading
+  place survives the end of an answer, whose row gets a new id (#85).
+
+**Text that got lost**
+
+- An edit that cannot be sent keeps the rewritten text (#96). Dictated words
+  after a typed correction are kept (#88).
+- Spreadsheet cells are pasted as text. Excel adds a picture of them. Firefox
+  adds the address to a copied picture, so text without a space or line break
+  does not count (#97).
+- A chat keeps its new name when an older window saves it (#86), and a failed
+  question that was sent again elsewhere no longer comes back (#87).
+
+**Other**
+
+- "Open AI chat" on a shared chat links to `/pages/ai/?`. Chromium keeps the
+  history state, and the share token in it, for a link to the same address (#95).
+- Read aloud and feedback name the security check when that is the reason (#94).
+- Collapsing the chat list ends a search or selection (#98). Enter that confirms
+  a Japanese or Chinese word does nothing else. Safari reports it only as key
+  code 229 (#99).
+- `【(1)】` is shown as a normal source number, and marks that contain addresses
+  keep them (#100).
+
 ## 2026-12-24 — Lost messages, steady scrolling, phones
 
 Issues #48 to #83. An installed app shows one "new version" prompt, because

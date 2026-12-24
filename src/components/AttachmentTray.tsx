@@ -425,10 +425,12 @@ export const AttachmentTray = ({
         .filter(item => item.kind === 'file')
         .map(item => item.getAsFile())
         .filter((file): file is File => file !== null);
-      if (files.length === 0) {
+      const text = event.clipboardData?.getData?.('text/plain') ?? '';
+      // Excel and Word add a picture of the copied cells or text, and the reader wants the text.
+      // Text that is one word is the address of a picture copied in Firefox.
+      if (files.length === 0 || (/\s/.test(text) && event.clipboardData?.types.includes('text/html'))) {
         // Let the browser insert the text normally; uploading never edits it.
         const textarea = event.target;
-        const text = event.clipboardData?.getData?.('text/plain') ?? '';
         if (!(textarea instanceof HTMLTextAreaElement) || !capability || !maxMessageBytes || !text) return;
         const before = textarea.value.slice(0, textarea.selectionStart);
         const after = textarea.value.slice(textarea.selectionEnd);

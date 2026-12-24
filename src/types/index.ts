@@ -84,6 +84,8 @@ export interface Conversation {
   /** A deterministic failure is retried only after the transcript changes. */
   saveIssue?: { code: import('../services/historyLimits').SaveIssue; updatedAt: number };
   cloudUpdatedAt?: number;
+  /** The account's title at cloudRevision. A different local title was typed on this device. */
+  cloudTitle?: string;
   /** Local start time of the last authoritative detail read. Never sent upstream. */
   cloudReadAt?: number;
   /** Local content clock represented by cloudRevision. Draft edits do not affect it. */
@@ -253,7 +255,8 @@ export interface MessageProps {
   userAvatar: string;
   userName: string;
   /** Returns false when another active operation prevents accepting the edit. */
-  onEdit: (messageId: string, newContent: string) => boolean;
+  /** false: refused. null: going into a new branch, which can still fail, so the editor stays open. */
+  onEdit: (messageId: string, newContent: string) => boolean | null;
   onRegenerate: (messageId: string) => void;
   canBranch?: boolean;
   onRetry: (messageId: string) => void;

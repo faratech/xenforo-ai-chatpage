@@ -132,18 +132,19 @@ describe('markdownToSpeechText', () => {
 });
 
 describe('splitSpeechChunks', () => {
-  it('splits a 5,000-byte text at sentence boundaries under the 4,800-byte cap', () => {
+  it('starts with a short chunk and ends every chunk at a sentence', () => {
     const sentence = `${'a'.repeat(97)}. `;
-    const text = sentence.repeat(51); // ~5,049 bytes
-    expect(utf8Length(text)).toBeGreaterThan(5_000);
-
-    const chunks = splitSpeechChunks(text);
-    expect(chunks.length).toBe(2);
+    const chunks = splitSpeechChunks(sentence.repeat(51));
+    expect(chunks.map(utf8Length)).toEqual([395, 1187, 1187, 1187, 1088]);
     for (const chunk of chunks) {
       expect(utf8Length(chunk)).toBeLessThanOrEqual(MAX_TTS_CHUNK_BYTES);
-      // Sentence-bounded: every chunk ends at a sentence terminator.
-      expect(chunk.trimEnd()).toMatch(/\.$/);
+      expect(chunk).toMatch(/\.$/);
     }
+  });
+
+  it('does not cut a long first sentence', () => {
+    const sentence = `${'a'.repeat(900)}.`;
+    expect(splitSpeechChunks(`${sentence} Next one.`)).toEqual([sentence, 'Next one.']);
   });
 
   it('never splits a multibyte character across chunks', () => {
@@ -161,7 +162,7 @@ describe('splitSpeechChunks', () => {
     expect(chunks.join('')).toBe(text.slice(0, chunks.join('').length));
   });
 
-  it('caps the queue at three chunks and drops the remainder', () => {
+  it('caps the queue and drops the remainder', () => {
     const sentence = `${'b'.repeat(4_000)}. `;
     const chunks = splitSpeechChunks(sentence.repeat(6));
     expect(chunks.length).toBe(MAX_TTS_CHUNKS);
@@ -170,51 +171,56 @@ describe('splitSpeechChunks', () => {
   it('returns no chunks for whitespace-only text', () => {
     expect(splitSpeechChunks('   \n  ')).toEqual([]);
   });
+
+  it('never ends a clip inside a file name or a version number', () => {
+    const steps = 'Run DISM.exe first. Then open services.msc and check driver 22.40.1 or later. '.repeat(8);
+    const words = new Set(steps.split(' '));
+    for (let shift = 0; shift < 80; shift += 1) {
+      const text = 'x'.repeat(shift) + ' ' + steps;
+      const spoken = splitSpeechChunks(text).flatMap(chunk => chunk.split(' '));
+      expect(spoken.filter(word => word && !/^x+$/.test(word) && !words.has(word))).toEqual([]);
+    }
+  });
+
+  it('starts with whole sentences when the text has no spaces', () => {
+    const chunks = splitSpeechChunks('简短回答\n\n' + '请先打开设置，然后进入更新页面查看具体的错误代码。'.repeat(12));
+    expect(chunks[0].length).toBeGreaterThan(60);
+    expect(chunks.every(chunk => chunk.endsWith('。'))).toBe(true);
+  });
 });
 
 describe('AudioService queue lifecycle', () => {
-  type AudioHooks = {
-    instances: Array<{ finish: () => void; fail: () => void; pause: ReturnType<typeof vi.fn> }>;
-    createObjectURL: ReturnType<typeof vi.fn>;
-    revokeObjectURL: ReturnType<typeof vi.fn>;
-  };
-
-  let hooks: AudioHooks;
-  let events: string[];
-
-  const installAudioMocks = () => {
-    const instances: AudioHooks['instances'] = [];
-    class MockAudio extends EventTarget {
-      pause = vi.fn();
-      removeAttribute = vi.fn();
-      // Real elements reset their media element (aborting any in-flight
-      // fetch) when load() runs after src removal; AudioService.stop()
-      // relies on that contract.
-      load = vi.fn();
-      constructor(_url: string) {
-        super();
-        const record = {
-          finish: () => this.dispatchEvent(new Event('ended')),
-          fail: () => this.dispatchEvent(new Event('error')),
-          pause: this.pause,
-        };
-        instances.push(record);
-      }
-      play = vi.fn().mockImplementation(() => {
-        events.push(`play:${instances.length}`);
-        return Promise.resolve();
-      });
-    }
-    vi.stubGlobal('Audio', MockAudio);
-    const createObjectURL = vi.fn().mockReturnValue('blob:test-audio');
-    const revokeObjectURL = vi.fn();
-    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
-    hooks = { instances, createObjectURL, revokeObjectURL };
-  };
+  class FakeAudio extends EventTarget {
+    src = '';
+    defaultPlaybackRate = 1;
+    playbackRate = 1;
+    onended: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    pause = vi.fn();
+    removeAttribute = vi.fn();
+    load = vi.fn();
+    play = vi.fn(() => Promise.resolve());
+  }
+  let element: FakeAudio;
+  let requests: string[];
+  let requestTTS: ReturnType<typeof vi.spyOn>;
+  const createObjectURL = vi.fn();
+  const revokeObjectURL = vi.fn();
+  const play = (text: string) => AudioService.playTTS(text, element as unknown as HTMLAudioElement);
+  const clips = (count: number) => vi.waitFor(() => expect(element.play).toHaveBeenCalledTimes(count));
+  /** Each letter becomes a chunk of its own. */
+  const spoken = (letters: string) => [...letters].map(letter => `${letter.repeat(1_100)}. `).join('');
 
   beforeEach(() => {
-    events = [];
-    installAudioMocks();
+    element = new FakeAudio();
+    requests = [];
+    createObjectURL.mockReset().mockImplementation(() => `blob:${createObjectURL.mock.calls.length}`);
+    revokeObjectURL.mockReset();
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
+    requestTTS = vi.spyOn(ChatAPI, 'requestTTS').mockImplementation(text => {
+      requests.push(text.slice(0, 1));
+      return Promise.resolve(new Blob(['audio'], { type: 'audio/ogg' }));
+    });
     AudioService.setMuted(false);
     AudioService.configure(DEFAULT_TTS_PREFERENCES);
   });
@@ -225,143 +231,85 @@ describe('AudioService queue lifecycle', () => {
     vi.unstubAllGlobals();
   });
 
-  const longSentence = (fill: string) => `${fill.repeat(4_000)}. `;
-
-  it('plays chunks strictly in order, one at a time', async () => {
-    const requested: string[] = [];
-    vi.spyOn(ChatAPI, 'requestTTS').mockImplementation(text => {
-      requested.push(text.slice(0, 1));
-      events.push(`request:${requested.length}`);
-      return Promise.resolve(new Blob(['audio'], { type: 'audio/ogg' }));
-    });
-
-    const playback = AudioService.playTTS(`${longSentence('a')}${longSentence('b')}`);
-    await vi.waitFor(() => expect(hooks.instances.length).toBe(1));
-    // The second chunk must not be requested while the first is playing.
-    expect(requested).toEqual(['a']);
-    hooks.instances[0].finish();
-
-    await vi.waitFor(() => expect(hooks.instances.length).toBe(2));
-    expect(requested).toEqual(['a', 'b']);
-    hooks.instances[1].finish();
+  it('plays chunks in order on one element and fetches only the next one ahead', async () => {
+    const playback = play(spoken('abc'));
+    await clips(1);
+    expect(requests).toEqual(['a', 'b']);
+    expect(element.src).toBe('blob:1');
+    element.onended!();
+    await clips(2);
+    expect(requests).toEqual(['a', 'b', 'c']);
+    expect(element.src).toBe('blob:2');
+    element.onended!();
+    await clips(3);
+    element.onended!();
     await playback;
-
-    expect(events).toEqual(['request:1', 'play:1', 'request:2', 'play:2']);
+    expect(requests).toEqual(['a', 'b', 'c']);
+    expect(revokeObjectURL.mock.calls).toEqual([['blob:1'], ['blob:2'], ['blob:3']]);
   });
 
-  it('passes the configured voice and speed to every synthesis request', async () => {
-    const requestTTS = vi.spyOn(ChatAPI, 'requestTTS')
-      .mockResolvedValue(new Blob(['audio'], { type: 'audio/ogg' }));
-    AudioService.configure({ voice: 'cedar', speed: 1.35 });
-
-    const playback = AudioService.playTTS('Speak this sentence.');
-    await vi.waitFor(() => expect(hooks.instances.length).toBe(1));
-    expect(requestTTS).toHaveBeenCalledWith('Speak this sentence.', expect.objectContaining({
-      voice: 'cedar',
-      speed: 1.35,
-      signal: expect.any(AbortSignal),
-    }));
-    hooks.instances[0].finish();
+  it('uses the chosen voice and plays at the chosen speed', async () => {
+    AudioService.configure({ voice: 'cedar', speed: 1.5 });
+    const playback = play('Speak this sentence.');
+    await clips(1);
+    expect(requestTTS).toHaveBeenCalledWith('Speak this sentence.', { voice: 'cedar', signal: expect.any(AbortSignal) });
+    // Loading a source sets the rate back to the default one.
+    expect([element.defaultPlaybackRate, element.playbackRate]).toEqual([1.5, 1.5]);
+    element.onended!();
     await playback;
   });
 
-  it('requests at most three chunks for very long answers', async () => {
-    const requestTTS = vi.spyOn(ChatAPI, 'requestTTS')
-      .mockResolvedValue(new Blob(['audio'], { type: 'audio/ogg' }));
-
-    const playback = AudioService.playTTS(
-      `${longSentence('a')}${longSentence('b')}${longSentence('c')}${longSentence('d')}`
-    );
-    for (let index = 0; index < 3; index += 1) {
-      await vi.waitFor(() => expect(hooks.instances.length).toBe(index + 1));
-      hooks.instances[index].finish();
-    }
+  it.each([
+    ['stopped', () => AudioService.stop()],
+    ['muted', () => AudioService.setMuted(true)],
+  ])('drops the whole queue when %s, with the chunk being fetched', async (_name, halt) => {
+    const playback = play(spoken('abc'));
+    await clips(1);
+    halt();
     await playback;
-
-    expect(requestTTS).toHaveBeenCalledTimes(3);
+    expect(element.pause).toHaveBeenCalled();
+    expect(element.removeAttribute).toHaveBeenCalledWith('src');
+    expect(element.load).toHaveBeenCalled();
+    expect(requestTTS.mock.calls.map((call: unknown[]) => (call[1] as { signal: AbortSignal }).signal.aborted)).toEqual([true, true]);
+    expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+    expect(element.play).toHaveBeenCalledTimes(1);
   });
 
-  it('stops the whole queue on cancellation, not just the playing chunk', async () => {
-    const requestTTS = vi.spyOn(ChatAPI, 'requestTTS')
-      .mockResolvedValue(new Blob(['audio'], { type: 'audio/ogg' }));
-
-    const playback = AudioService.playTTS(`${longSentence('a')}${longSentence('b')}`);
-    await vi.waitFor(() => expect(hooks.instances.length).toBe(1));
-
-    AudioService.stop();
-    await playback;
-
-    expect(hooks.instances[0].pause).toHaveBeenCalled();
-    expect(hooks.revokeObjectURL).toHaveBeenCalledTimes(1);
-    expect(requestTTS).toHaveBeenCalledTimes(1);
+  it('gives way to a newer answer', async () => {
+    const first = play(spoken('ab'));
+    await clips(1);
+    const second = play('Newer answer.');
+    await first;
+    await clips(2);
+    expect(element.src).toBe('blob:2');
+    element.onended!();
+    await second;
+    expect(requests).toEqual(['a', 'b', 'N']);
   });
 
-  it('stops the whole queue when muted mid-playback', async () => {
-    const requestTTS = vi.spyOn(ChatAPI, 'requestTTS')
-      .mockResolvedValue(new Blob(['audio'], { type: 'audio/ogg' }));
-
-    const playback = AudioService.playTTS(`${longSentence('a')}${longSentence('b')}`);
-    await vi.waitFor(() => expect(hooks.instances.length).toBe(1));
-
-    AudioService.setMuted(true);
-    await playback;
-
-    expect(requestTTS).toHaveBeenCalledTimes(1);
-  });
-
-  it('aborts stale synthesis when a new playback starts', async () => {
-    let firstSignal: AbortSignal | undefined;
-    vi.spyOn(ChatAPI, 'requestTTS').mockImplementation((text, options) => {
-      if (text.startsWith('first')) {
-        firstSignal = options?.signal;
-        return new Promise((_resolve, reject) => {
-          options?.signal?.addEventListener('abort', () => {
-            const error = new Error('aborted');
-            error.name = 'AbortError';
-            reject(error);
-          }, { once: true });
-        });
-      }
-      return Promise.resolve(new Blob(['audio'], { type: 'audio/ogg' }));
-    });
-
-    const first = AudioService.playTTS('first request text.');
-    await vi.waitFor(() => expect(firstSignal).toBeDefined());
-    const second = AudioService.playTTS('second request text.');
-    expect(firstSignal?.aborted).toBe(true);
-
-    await vi.waitFor(() => expect(hooks.instances.length).toBe(1));
-    hooks.instances[0].finish();
-    await Promise.all([first, second]);
-    expect(hooks.createObjectURL).toHaveBeenCalledTimes(1);
-  });
-
-  it('cleans up and stops the queue when synthesis fails mid-queue', async () => {
-    const requestTTS = vi.spyOn(ChatAPI, 'requestTTS')
-      .mockImplementationOnce(() => Promise.resolve(new Blob(['audio'], { type: 'audio/ogg' })))
+  it('plays what it has, then reports a later chunk that failed', async () => {
+    requestTTS.mockImplementationOnce(() => Promise.resolve(new Blob(['audio'])))
       .mockImplementationOnce(() => Promise.reject(new Error('synthesis failed')));
-
-    const playback = AudioService.playTTS(
-      `${longSentence('a')}${longSentence('b')}${longSentence('c')}`
-    );
-    await vi.waitFor(() => expect(hooks.instances.length).toBe(1));
-    hooks.instances[0].finish();
-
-    await expect(playback).rejects.toThrow('synthesis failed');
+    const playback = play(spoken('abc'));
+    const outcome = expect(playback).rejects.toThrow('synthesis failed');
+    await clips(1);
+    element.onended!();
+    await outcome;
     expect(requestTTS).toHaveBeenCalledTimes(2);
-    // The first chunk's object URL was released despite the later failure.
-    expect(hooks.revokeObjectURL).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledTimes(1);
   });
 
-  it('cleans up the object URL when playback itself fails', async () => {
-    vi.spyOn(ChatAPI, 'requestTTS')
-      .mockResolvedValue(new Blob(['audio'], { type: 'audio/ogg' }));
-
-    const playback = AudioService.playTTS('short sentence.');
-    await vi.waitFor(() => expect(hooks.instances.length).toBe(1));
-    hooks.instances[0].fail();
-
-    await expect(playback).rejects.toThrow('Audio playback failed');
-    expect(hooks.revokeObjectURL).toHaveBeenCalledTimes(1);
+  it.each([
+    ['the clip is unusable', () => { element.onerror!(); }, 'Audio playback failed'],
+    ['the browser refuses to play', () => {}, 'refused'],
+  ])('cleans up when %s', async (_name, fail, message) => {
+    if (message === 'refused') element.play.mockRejectedValue(new DOMException('refused', 'NotAllowedError'));
+    const playback = play(spoken('ab'));
+    const outcome = expect(playback).rejects.toThrow(message);
+    await clips(1);
+    fail();
+    await outcome;
+    expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+    expect((requestTTS.mock.calls[1][1] as { signal: AbortSignal }).signal.aborted).toBe(true);
   });
 });

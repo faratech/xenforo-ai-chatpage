@@ -4052,7 +4052,7 @@ describe('the relocated forum ad', () => {
     document.querySelectorAll('script[src*="adsbygoogle.js"]').forEach(s => s.remove());
     document.getElementById('wf-ad-breadcrumb')?.remove();
     delete window.adsbygoogle;
-    delete (window as Window & { __wfAdGate?: unknown }).__wfAdGate;
+    delete window.__wfAdGate;
     if (vi.isFakeTimers()) {
       // Removing an iframe queues a shared jsdom render. Losing its timer
       // leaves later streaming tests waiting forever for an animation frame.
@@ -4096,6 +4096,24 @@ describe('the relocated forum ad', () => {
     removeLoader();
   });
 
+  it('holds the space of the ad only while the forum decides', async () => {
+    window.adsbygoogle = { push: vi.fn() } as never;
+    for (const gate of [undefined, { load: 'withheld' }]) {
+      window.__wfAdGate = gate;
+      const view = renderThemed(<AdSlot isGuest />);
+      expect(view.container.querySelector('.wf-chat-ad')).toBeNull();
+      view.unmount();
+    }
+
+    window.__wfAdGate = { load: 'none' };
+    const { container } = renderThemed(<AdSlot isGuest />);
+    expect(container.querySelector('.wf-chat-ad')).toBeEmptyDOMElement();
+    const removeLoader = withAdSenseLoader();
+    await screen.findByLabelText('Advertisement');
+    expect(container.querySelectorAll('.wf-chat-ad')).toHaveLength(1);
+    removeLoader();
+  });
+
   it('reacquires the host hold under StrictMode while enqueueing only once', () => {
     const removeLoader = withAdSenseLoader();
     const push = vi.fn();
@@ -4119,7 +4137,7 @@ describe('the relocated forum ad', () => {
   ])('does not enqueue when the host gate is failed or denied: %j', async gate => {
     const push = vi.fn();
     window.adsbygoogle = { push } as never;
-    (window as Window & { __wfAdGate?: unknown }).__wfAdGate = gate;
+    window.__wfAdGate = gate;
     const removeLoader = withAdSenseLoader();
     renderThemed(<AdSlot isGuest />);
     await act(async () => { await Promise.resolve(); });

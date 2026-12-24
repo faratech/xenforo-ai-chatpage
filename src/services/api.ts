@@ -75,7 +75,7 @@ export const CHAT_FIRST_BYTE_TIMEOUT_MS = 180_000;
 /** Between-chunk inactivity limit once the stream has started. */
 export const READ_INACTIVITY_TIMEOUT_MS = 45_000;
 /** TTS is the one call that used to run unbounded; a stalled worker muted every later reply. */
-export const TTS_REQUEST_TIMEOUT_MS = 20_000;
+export const TTS_REQUEST_TIMEOUT_MS = 40_000;
 /** Uploads have a separate ceiling so a healthy large file is not cut off by JSON bootstrap timing. */
 export const UPLOAD_REQUEST_TIMEOUT_MS = 60_000;
 /** Hard transport ceiling; keeps a malformed/unbounded SSE response out of memory. */
@@ -145,7 +145,6 @@ interface SendMessagePayload {
 export interface TTSRequestOptions {
   signal?: AbortSignal;
   voice?: TTSVoice;
-  speed?: number;
 }
 
 export interface APIErrorOptions {
@@ -345,13 +344,6 @@ function annotationFromSSE(annotation: SSEAnnotation | undefined): Annotation | 
         url: annotation.url,
         ...(typeof annotation.title === 'string' && annotation.title ? { title: annotation.title } : {}),
       };
-    case 'file_citation':
-      if (typeof annotation.filename !== 'string' && typeof annotation.file_id !== 'string') return null;
-      return {
-        type: 'file_citation',
-        ...(typeof annotation.filename === 'string' ? { filename: annotation.filename } : {}),
-        ...(typeof annotation.file_id === 'string' ? { fileId: annotation.file_id } : {}),
-      };
     case 'container_file_citation':
       if (typeof annotation.file_id !== 'string' && typeof annotation.container_id !== 'string') return null;
       return {
@@ -368,7 +360,7 @@ function annotationFromSSE(annotation: SSEAnnotation | undefined): Annotation | 
         ...(typeof annotation.filename === 'string' ? { filename: annotation.filename } : {}),
       };
     default:
-      // Legacy backend events omit the discriminant on file citations.
+      // file_citation. Legacy backend events omit the discriminant.
       if (typeof annotation.filename === 'string' || typeof annotation.file_id === 'string') {
         return {
           type: 'file_citation',
@@ -1559,7 +1551,6 @@ export class ChatAPI {
             text,
             expected_identity_id: this.expectedIdentityId,
             ...(options.voice ? { voice: options.voice } : {}),
-            ...(options.speed === undefined ? {} : { speed: options.speed }),
           }),
           signal: deadline.signal,
         });

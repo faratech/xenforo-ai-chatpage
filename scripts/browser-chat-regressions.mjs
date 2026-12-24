@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { composer, fixtureId, histories, launch, prepare, savedHistories, serve } from './browser-chat-fixture.mjs';
 import {
-  drawerKeyboard, failedSecurityDialog, keyboardSelect, offlineSettings, printedSources, scrollUpWhileStreaming,
+  drawerKeyboard, failedSecurityDialog, keyboardSelect, offlineSettings, printedSources, leaveSharedChat, readAloudLongAfterTap, scrollUpWhileStreaming,
 } from './browser-controls.mjs';
-import { longChatOpensAtOnce, readingPlace } from './browser-reading-place.mjs';
+import { askPastTwelve, longChatOpensAtOnce, readingPlace } from './browser-reading-place.mjs';
 import { finishedAnswerStaysPut, smallScreens, typeOnReturn } from './browser-shell.mjs';
 import { checkChatNavigation } from './browser-ui-navigation.mjs';
 
@@ -1213,10 +1213,11 @@ try {
       await securityCheckRecovery(browser);
       await checkChatNavigation(browser, server.origin, fixturePage);
       await restoreHistory(browser);
-      for (const check of [offlineSettings, failedSecurityDialog, keyboardSelect, drawerKeyboard, printedSources, scrollUpWhileStreaming, readingPlace, longChatOpensAtOnce, finishedAnswerStaysPut, smallScreens, typeOnReturn]) {
+      for (const check of [offlineSettings, failedSecurityDialog, keyboardSelect, drawerKeyboard, printedSources, leaveSharedChat, scrollUpWhileStreaming, readingPlace, longChatOpensAtOnce, askPastTwelve, finishedAnswerStaysPut, smallScreens, typeOnReturn]) {
         await check(browser, server.origin, fixturePage);
       }
-      console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus, history restore, offline dialogs, keyboard controls, printed sources, reader scrolling, reading position, long chats, finished answers, small screens and typing on return passed');
+      if (name === 'chromium') await readAloudLongAfterTap(launch, server.origin, fixturePage);
+      console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus, history restore, offline dialogs, keyboard controls, printed sources, leaving a shared chat, reading aloud, reader scrolling, reading position, long chats, finished answers, small screens and typing on return passed');
     } finally {
       await browser.close();
     }

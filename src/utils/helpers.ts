@@ -78,7 +78,8 @@ const AI_IMAGE_HOST = 'windowsforum.com';
  * as tofu), so an untouched token reaches the reader as the bare word "cite"
  * followed by a raw URL in the middle of a sentence.
  *
- * The payload is one or more URLs. Anything else the model wraps this way
+ * The payload is one or more URLs. A `link` token has the page title after the
+ * address, which the split below leaves out. Anything else wrapped this way
  * (`navlist`, and whatever gets added next) is internal markup that was never
  * meant to be displayed, so it is dropped rather than guessed at.
  */
@@ -89,7 +90,7 @@ const OPEN_CITATION_TOKEN = /\uE200([A-Za-z]*)(?:\uE202([\s\S]*))?$/;
 const RESIDUAL_MARKER = /[\uE200-\uE20F]/g;
 
 const citationTokenToMarkdown = (kind: string, payload: string): string => {
-  if (kind.toLowerCase() !== 'cite' || !payload) return '';
+  if (!/^(?:cite|link)$/i.test(kind) || !payload) return '';
   const links = payload
     .split(/[\uE200-\uE20F\s]+/)
     .map(parseHttpUrl)
@@ -111,9 +112,12 @@ const citationTokenToMarkdown = (kind: string, payload: string): string => {
  * nothing more coming, so whatever arrived is converted as-is.
  */
 export const normalizeAssistantMarkup = (content: string, streaming = false): string => {
+  // Web search sometimes links a citation inside the brackets the model wrote: 【([site](url))】.
+  content = content.replace(/【(\(\[[^\]]+\]\([^)\s]+\)\))】/g, '$1');
+
   // Costs one indexOf on the overwhelming majority of messages, which matters
   // because the streaming path re-runs this every animation frame.
-  if (!content || !content.includes('\uE200')) return content;
+  if (!content.includes('\uE200')) return content;
 
   let normalized = content;
 

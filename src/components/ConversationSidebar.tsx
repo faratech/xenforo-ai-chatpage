@@ -642,7 +642,9 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
       else if (mobile) onClose();
       return;
     }
-    if (!normalizedQuery || !orderedResults.length) return;
+    // While an input method is composing, these keys choose and confirm a word.
+    // 229: the key belongs to an input method. Safari has already ended the composition by then.
+    if (!normalizedQuery || !orderedResults.length || event.keyCode === 229) return;
 
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
@@ -726,7 +728,15 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
           </button>
         ) : (
           <Tooltip title={collapsed ? 'Expand chat history' : 'Collapse chat history'} placement="right">
-            <button type="button" className="wf-icon-btn" onClick={onToggleDesktopCollapsed} aria-label={collapsed ? 'Expand chat history' : 'Collapse chat history'}>
+            <button type="button" className="wf-icon-btn" onClick={() => {
+              // The narrow rail shows neither the search box nor the selection bar, so it must not keep their state.
+              if (!collapsed) {
+                setQuery('');
+                changeLibraryView('all');
+                exitSelectionMode();
+              }
+              onToggleDesktopCollapsed?.();
+            }} aria-label={collapsed ? 'Expand chat history' : 'Collapse chat history'}>
               {collapsed ? <Icon name="sidebar" /> : <Icon name="sidebar" />}
             </button>
           </Tooltip>
