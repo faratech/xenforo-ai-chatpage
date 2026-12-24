@@ -110,7 +110,7 @@ export interface PublicShareAttachment {
  */
 export type PublicShareAnnotation =
   | { type: 'url_citation'; url: string; title?: string }
-  | { type: 'file_citation'; filename?: string };
+  | { type: 'file_citation' | 'container_file_citation' | 'file_path'; filename?: string };
 
 /** Presentation DTO for an immutable public snapshot, never an internal Message. */
 export interface PublicShareMessage {

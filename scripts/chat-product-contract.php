@@ -135,6 +135,52 @@ function wfChatProductNormalizeOpaqueId($value, int $maxBytes = 255): ?string
     return preg_match('/^[A-Za-z0-9_.:-]+$/', $value) === 1 ? $value : null;
 }
 
+/**
+ * A model citation as a reader may see it, or null to leave it out.
+ *
+ * File search cites a file name and nothing else. The v2_*.md files are shards of our own search
+ * index, so their names say nothing to a reader. A thread-<id>-<slug>.md file holds one forum
+ * thread, so it becomes a link to that thread; the address redirects to the canonical one.
+ */
+function wfChatProductReaderCitation(array $annotation): ?array
+{
+    if (($annotation['type'] ?? 'file_citation') !== 'file_citation' || !is_string($annotation['filename'] ?? null)) return $annotation;
+    $filename = trim($annotation['filename']);
+    if (preg_match('/^v2_.*\.md$/isD', $filename) === 1) return null;
+    if (preg_match('/^thread-([1-9]\d{0,9})(?:-(.*))?\.md$/isD', $filename, $match) !== 1) return $annotation;
+    $title = trim(preg_replace('/[-_\s]+/', ' ', $match[2] ?? ''));
+    return [
+        'type' => 'url_citation',
+        'url' => "https://windowsforum.com/threads/{$match[1]}/",
+        'title' => $title !== '' ? ucfirst($title) : "WindowsForum thread {$match[1]}",
+    ];
+}
+
+/**
+ * One event of the answer stream with its citations made readable. Everything else passes through
+ * byte for byte. Returns '' when the event only announced a citation that is left out.
+ */
+function wfChatProductReaderEvent(string $rawEvent): string
+{
+    if (!str_contains($rawEvent, '"filename"')) return $rawEvent;
+    if (preg_match_all('/^data:[ \t]*(.*?)\r?$/m', $rawEvent, $lines) === 0) return $rawEvent;
+    $event = $original = json_decode(implode("\n", $lines[1]), true);
+    if (!is_array($event)) return $rawEvent;
+
+    if (is_array($event['annotation'] ?? null)) {
+        $event['annotation'] = wfChatProductReaderCitation($event['annotation']);
+        if ($event['annotation'] === null) return '';
+    }
+    if (is_array($event['part'] ?? null) && is_array($event['part']['annotations'] ?? null)) {
+        $event['part']['annotations'] = array_values(array_filter(array_map(
+            static fn($item) => is_array($item) ? wfChatProductReaderCitation($item) : $item,
+            $event['part']['annotations']
+        ), static fn($item): bool => $item !== null));
+    }
+    return $event === $original ? $rawEvent
+        : 'data: ' . json_encode($event, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+}
+
 function wfChatProductNormalizeAnnotation($value): ?array
 {
     if (!is_array($value) || !is_string($value['type'] ?? null)) return null;
@@ -385,6 +431,8 @@ function wfChatProductPublicShareMessages($value): array
         if (is_array($message['annotations'] ?? null)) {
             foreach (array_slice($message['annotations'], 0, WF_CHAT_PRODUCT_MAX_ANNOTATIONS) as $annotation) {
                 if (!is_array($annotation)) continue;
+                $annotation = wfChatProductReaderCitation($annotation);
+                if ($annotation === null) continue;
                 $type = $annotation['type'] ?? null;
                 $url = is_string($annotation['url'] ?? null) ? trim($annotation['url']) : '';
                 if ($type === 'url_citation' && $url !== '' && strlen($url) <= 2048
@@ -399,7 +447,9 @@ function wfChatProductPublicShareMessages($value): array
                 if (in_array($type, ['file_citation', 'container_file_citation', 'file_path'], true)) {
                     $filename = wfChatProductCleanText($annotation['filename'] ?? '', 255, false);
                     if ($filename !== null && $filename !== '') {
-                        $annotations[] = ['type' => 'file_citation', 'filename' => $filename];
+                        // A share is cleaned again when it is opened. Without its own type, a file the
+                        // reader made would then pass for one of our index files.
+                        $annotations[] = ['type' => $type, 'filename' => $filename];
                     }
                 }
             }

@@ -14,6 +14,7 @@ import {
   userTextToFragment,
   hasBareCitation,
   normalizeAssistantMarkup,
+  readerAnnotations,
   sanitizeEnhancedHtml,
   splitStreamingMarkdown,
 } from '../utils/helpers';
@@ -690,7 +691,8 @@ export const Message = memo<MessageComponentProps>(({ msg,
   const pendingSourceFocusRef = useRef<number | null>(null);
   const sourceHighlightResetRef = useRef<number | null>(null);
 
-  const hasStructuredAnnotations = Boolean(msg.annotations?.length);
+  const annotations = useMemo(() => readerAnnotations(msg.annotations), [msg.annotations]);
+  const hasStructuredAnnotations = annotations.length > 0;
   const renderedAnswer = useMemo(
     () => {
       if (isStreaming) return { html: '', citations: [] };
@@ -749,7 +751,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
     const merged: Annotation[] = [];
     const positions = new Map<string, number>();
 
-    for (const annotation of [...renderedAnswer.citations, ...(msg.annotations ?? [])]) {
+    for (const annotation of [...renderedAnswer.citations, ...annotations]) {
       const key = sourceIdentity(annotation);
       const existingIndex = positions.get(key);
       if (existingIndex === undefined) {
@@ -771,7 +773,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
     }
 
     return merged;
-  }, [isStreaming, msg.annotations, renderedAnswer.citations]);
+  }, [annotations, isStreaming, renderedAnswer.citations]);
 
   const copyResetRef = useRef<number | null>(null);
   useEffect(() => () => {

@@ -1,7 +1,7 @@
 import { lexer, walkTokens, type Token } from 'marked';
 import { isTranscriptMessage } from './localMessages';
 import type { Annotation, Conversation, Message } from '../types';
-import { canonicalHttpUrlKey, normalizeAssistantMarkup, parseHttpUrl } from '../utils/helpers';
+import { canonicalHttpUrlKey, normalizeAssistantMarkup, parseHttpUrl, readerAnnotations } from '../utils/helpers';
 
 export type ConversationExportFormat = 'markdown' | 'json';
 export type ConversationShareMethod = 'web-share-file' | 'web-share-text' | 'download' | 'cancelled';
@@ -248,7 +248,7 @@ export const conversationToMarkdown = (
   for (const message of conversation.messages) {
     if (!isTranscriptMessage(message)) continue;
     let content = humanReadableMessageContent(message).trim();
-    let annotations = mergeSourceAnnotations([], message.annotations ?? []);
+    let annotations = mergeSourceAnnotations([], readerAnnotations(message.annotations));
     if (message.role === 'ai' && annotations.length) {
       const folded = foldTrailingMarkdownSources(content);
       if (folded.folded) {
@@ -293,7 +293,7 @@ const conversationToJSONRecord = (conversation: Conversation): ConversationJSONR
     raw_content: message.rawContent,
     timestamp: message.timestamp,
     ...(message.status ? { status: message.status } : {}),
-    ...(message.annotations?.length ? { annotations: message.annotations } : {}),
+    ...(readerAnnotations(message.annotations).length ? { annotations: readerAnnotations(message.annotations) } : {}),
     ...(message.responseId ? { response_id: message.responseId } : {}),
     ...(message.turnId ? { turn_id: message.turnId } : {}),
     ...(message.activities?.length ? { activities: message.activities } : {}),

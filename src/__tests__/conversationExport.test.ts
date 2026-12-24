@@ -145,6 +145,26 @@ describe('private conversation exports', () => {
     expect(json.conversation.messages.find(message => message.role === 'ai')?.annotations).toHaveLength(3);
   });
 
+  it('leaves the names of our own index files out of every format', () => {
+    const saved: Conversation = {
+      ...conversation,
+      messages: [{ ...conversation.messages[1], annotations: [
+        { type: 'file_citation', filename: 'v2_threads_386115-386645.md', fileId: 'file_9' },
+        { type: 'file_citation', filename: 'diagnostic.txt', fileId: 'file_1' },
+      ] }],
+    };
+    for (const text of [conversationToMarkdown(saved), conversationToJSON(saved)]) {
+      expect(text).not.toContain('v2_');
+      expect(text).toContain('diagnostic.txt');
+    }
+    const onlyIndexFiles: Conversation = {
+      ...saved,
+      messages: [{ ...saved.messages[0], annotations: saved.messages[0].annotations?.slice(0, 1) }],
+    };
+    expect(conversationToMarkdown(onlyIndexFiles)).not.toContain('### Sources');
+    expect(conversationToJSON(onlyIndexFiles)).not.toContain('"annotations"');
+  });
+
   it('normalizes completed AI citation tokens only in human-readable exports', () => {
     const citationUrl = 'https://windowsforum.com/threads/dns-recovery.123/';
     const rawTokenContent = [

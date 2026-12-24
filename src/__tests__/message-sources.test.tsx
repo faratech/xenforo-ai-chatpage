@@ -58,6 +58,19 @@ describe('unified message sources', () => {
     expect(screen.getByText('guide.pdf')).toBeInTheDocument();
   });
 
+  it('hides the names of our own index files in chats saved earlier', () => {
+    renderMessage('Restart the spooler.', [
+      { type: 'file_citation' as const, filename: 'v2_threads_386115-386645.md' },
+      { type: 'file_citation' as const, filename: 'guide.pdf' },
+    ]);
+    expect(screen.queryByText(/v2_/)).not.toBeInTheDocument();
+    expect(screen.getByText('guide.pdf')).toBeInTheDocument();
+    cleanup();
+
+    renderMessage('Restart the spooler.', [{ type: 'file_citation' as const, filename: 'v2_threads_1-9.md' }]);
+    expect(screen.queryByText('Sources')).not.toBeInTheDocument();
+  });
+
   it('renders inline citation markers as controls that focus and highlight their source', () => {
     renderMessage('See [example.com](https://example.com/docs) for details.');
 

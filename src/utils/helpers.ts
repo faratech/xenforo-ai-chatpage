@@ -1,5 +1,6 @@
 import { Marked } from 'marked';
 import DOMPurify from 'dompurify';
+import type { Annotation } from '../types';
 export { generateConversationId, generateTurnId } from './ids';
 
 interface Citation {
@@ -243,6 +244,14 @@ export const parseHttpUrl = (value: string): URL | null => {
     return null;
   }
 };
+
+/**
+ * Citations a reader can use. The v2_*.md files are shards of the site's own search index. The
+ * server stopped sending their names on 2026-12-24, but chats saved before then still hold them.
+ */
+export const readerAnnotations = (annotations: readonly Annotation[] = []): Annotation[] => annotations.filter(
+  item => item.type !== 'file_citation' || !/^v2_.*\.md$/i.test(item.filename?.trim() ?? ''),
+);
 
 /**
  * Stable identity for source deduplication. Keep navigation pointed at the
