@@ -461,6 +461,25 @@ describe('ChatWindow state ownership', () => {
     expect(await screen.findByLabelText('Type your message')).toHaveValue('Keep this unfinished question');
   });
 
+  it('opens a new chat with the text typed into the forum search box, without sending it', async () => {
+    const user = <ChatWindow userAvatar="/avatar.webp" userName="Guest" userId="guest_ask" />;
+    const first = renderThemed(user);
+    fireEvent.change(await screen.findByLabelText('Type your message'), { target: { value: 'An older draft' } });
+    first.unmount();
+
+    window.history.replaceState(null, '', '/pages/ai/#ask=printer%20offline%20%26%20stuck%20100%25');
+    renderThemed(user);
+    const input = await screen.findByLabelText('Type your message');
+    await waitFor(() => expect(input).toHaveValue('printer offline & stuck 100%'));
+    expect(window.location.hash).toBe('');
+    expect(apiMocks.sendMessage).not.toHaveBeenCalled();
+    await waitFor(() => {
+      const { conversations } = JSON.parse(localStorage.getItem('chat_store:v5:guest_ask')!);
+      expect(Object.values(conversations as Record<string, { draft?: string }>).map(chat => chat.draft).sort())
+        .toEqual(['An older draft', 'printer offline & stuck 100%']);
+    });
+  });
+
   it('flushes a pending draft save when the chat unmounts within the debounce window', async () => {
     const first = renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
     fireEvent.change(await screen.findByLabelText('Type your message'), {

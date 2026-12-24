@@ -188,6 +188,10 @@ const safeMessageQuery = (): string | null => {
   return value && /^[A-Za-z0-9_-]{1,200}$/.test(value) ? value : null;
 };
 
+/** #ask=… holds what a visitor had typed into the forum's search box before choosing Ask WindowsForum. */
+const askTextFromUrl = (): string =>
+  (new URLSearchParams(window.location.hash.replace(/^#/, '')).get('ask') ?? '').trim().slice(0, 500);
+
 const safeShareToken = (): string | null => {
   const url = new URL(window.location.href);
   const stateToken = history.state && typeof history.state === 'object'
@@ -637,10 +641,11 @@ function measureCommittedAnswer(clock: FrameClock, id: string) {
 function useInitialChat(userId: string, welcomeMessage: string) {
   return useMemo(() => {
     const loaded = loadStore(userId);
-    const requestedId = safeConversationQuery();
+    const askText = askTextFromUrl();
+    const requestedId = askText ? null : safeConversationQuery();
     const id = requestedId && loaded.store.conversations[requestedId]
       ? requestedId
-      : loaded.currentId && loaded.store.conversations[loaded.currentId]
+      : !askText && loaded.currentId && loaded.store.conversations[loaded.currentId]
         ? loaded.currentId
       : generateConversationId();
     const conversations = loaded.store.conversations[id]
@@ -657,6 +662,7 @@ function useInitialChat(userId: string, welcomeMessage: string) {
       requestedId,
       scrollPositions: loadScrollPositions(userId),
       messageTarget: safeMessageQuery(),
+      askText,
     };
   }, [userId, welcomeMessage]);
 }
@@ -1506,6 +1512,15 @@ const ChatSession = ({
       flushPendingDraftsToState();
     }, PERSIST_DEBOUNCE_MS);
   }, [flushPendingDraftsToState, messageModule, requestFormatting, setInput, startComposer]);
+
+  // Text from the forum's search box becomes the draft of a new chat. The visitor sends it.
+  const askTextRef = useRef(initialChatState.askText);
+  useEffect(() => {
+    const text = askTextRef.current;
+    if (!text) return;
+    askTextRef.current = '';
+    setCurrentDraft(text);
+  }, [setCurrentDraft]);
 
   const setComposerAttachmentsForConversation = useCallback((
     conversationId: string,
