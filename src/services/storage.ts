@@ -575,7 +575,7 @@ export const loadStore = (userId: string): LoadResult => {
       // path into a crash — then fall through to migration/first-run.
       try {
         localStorage.setItem(keys.corrupt, rawStore);
-        console.warn('Chat history envelope was unreadable; quarantined it for inspection.');
+        console.warn('Unreadable chat history was quarantined.');
       } catch { /* best effort */ }
     }
     let currentId = localStorage.getItem(keys.current) ?? localStorage.getItem(keys.legacyCurrentV4);
@@ -645,7 +645,7 @@ export const loadStore = (userId: string): LoadResult => {
         } catch { /* non-fatal: saveStore rewrites it */ }
         removeSupersededKeys();
       } else {
-        console.warn('Local chat storage is full; legacy chat history kept in place for a later migration retry.');
+        console.warn('Local chat storage is full; legacy chat history stays for a later retry.');
       }
     }
 

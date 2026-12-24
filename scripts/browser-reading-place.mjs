@@ -90,6 +90,78 @@ export async function readingPlace(browser, origin, openPage) {
   }
 }
 
+/** Going back to a chat while another one is still being answered must open it where it was left. */
+export async function placeKeptWhileAnswering(browser, origin, openPage) {
+  const { context, errors } = await prepare(browser, {
+    conversations: { [fixtureId(0)]: chat(0, [1, 2]), [fixtureId(1)]: chat(1, Array(12).fill(4)) },
+    viewport: { width: 1280, height: 720 },
+    streaming: Array.from({ length: 80 }, (_, i) => 'Sentence ' + i + ' of the new answer. '),
+  });
+  try {
+    const page = await openPage(context);
+    const pane = page.locator('.chat-messages-container');
+    const select = async number => {
+      await page.getByRole('button', { name: new RegExp('^Reading ' + number) }).last().click();
+      await page.locator('#wf-message-msg_' + number + '_1 p').first().waitFor({ state: 'attached' });
+    };
+    await page.goto(origin + '/chatpage/');
+    await pane.locator('article p').first().waitFor({ state: 'attached' });
+    await select(1);
+    await settled(page, pane);
+    await pane.hover();
+    for (let i = 0; i < 3; i += 1) { await page.mouse.wheel(0, -350); await page.waitForTimeout(60); }
+    const left = await settled(page, pane);
+    await page.waitForTimeout(350);
+    await select(0);
+    await page.locator(composer).fill('A question in the other chat');
+    await page.locator(composer).press('Enter');
+    await page.getByText('Sentence 1 of the new answer.').first().waitFor();
+    await select(1);
+    const now = await settled(page, pane);
+    assert.equal(now.row, left.row, 'the reading place was lost while another chat was answered');
+    assert(Math.abs(now.offset - left.offset) <= 2, 'the reading place moved ' + (now.offset - left.offset) + 'px');
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+}
+
+/** Edit and Regenerate open a branch. Its question must stay at the top while the answer is written, like any other. */
+export async function branchQuestionStaysPut(browser, origin, openPage) {
+  for (const how of ['Edit', 'Regenerate']) {
+    const { context, errors } = await prepare(browser, {
+      conversations: { [fixtureId(0)]: chat(0, Array(8).fill(4)) },
+      viewport: { width: 1280, height: 720 },
+      streaming: Array.from({ length: 90 }, (_, i) => 'Sentence ' + i + ' of the new answer, long enough to fill the screen in the end. '
+        + (i % 4 === 3 ? '\n\n' : '')),
+    });
+    try {
+      const page = await openPage(context);
+      const pane = page.locator('.chat-messages-container');
+      await page.goto(origin + '/chatpage/');
+      await pane.locator('article p').first().waitFor({ state: 'attached' });
+      await settled(page, pane);
+      const row = page.locator('#wf-message-msg_0_' + (how === 'Edit' ? 6 : 7));
+      await row.scrollIntoViewIfNeeded();
+      await row.hover();
+      if (how === 'Edit') {
+        await row.getByRole('button', { name: 'Message actions' }).click();
+        await page.getByRole('menuitem', { name: 'Edit message' }).click();
+        await row.locator('textarea').fill('The new question');
+        await row.getByRole('button', { name: 'Save' }).click();
+      } else await row.getByRole('button', { name: 'Regenerate response' }).click();
+      const question = pane.locator('article', { hasText: how === 'Edit' ? 'The new question' : 'Question 6' }).last();
+      await page.getByText('Sentence 1 of the new answer').first().waitFor();
+      const seen = [];
+      for (let i = 0; i < 4; i += 1) {
+        await page.waitForTimeout(500);
+        seen.push(await question.evaluate(element => Math.round(element.getBoundingClientRect().top
+          - element.closest('.chat-messages-container').getBoundingClientRect().top)));
+      }
+      assert(seen.every(top => Math.abs(top) <= 2), how + ' let its question scroll away: ' + seen);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  }
+}
+
 /** Opening a long chat mounts the rows on screen first, wherever it opens. */
 export async function longChatOpensAtOnce(browser, origin, openPage) {
   const { context, errors } = await prepare(browser, {

@@ -827,7 +827,10 @@ describe('dictation', () => {
     abort = vi.fn();
     constructor() { FakeRecognition.current = this; }
     hear(...phrases: string[]) {
-      act(() => this.onresult?.({ results: phrases.map(transcript => [{ transcript }]) }));
+      // A browser starts the next phrase only once the one before it is final.
+      act(() => this.onresult?.({
+        results: phrases.map((transcript, at) => Object.assign([{ transcript }], { isFinal: at < phrases.length - 1 })),
+      }));
     }
   }
   const begin = async (user = 'guest_dictation') => {
@@ -901,6 +904,29 @@ describe('dictation', () => {
     expect(composer()).toHaveValue('the printer shows error code 0x80070057 after the update');
   });
 
+  it.each<[string, Array<[string, boolean]>, string, Array<Array<[string, boolean]>>, string]>([
+    ['in two parts', [['my printer', false], [' shows an error', false]], 'My printer shows an error',
+      [[['my printer shows', false], [' an error', false]], [['my printer shows an error', true]]], 'My printer shows an error'],
+    ['that splits afterwards', [['my printer', false]], 'My printer',
+      [[['my', false], [' printer shows', false]], [['my printer shows', true]]], 'My printer'],
+    ['after a finished one', [['hello', true], [' my printer', false], [' is off', false]], 'Hello my printer is off',
+      [[['hello', true], [' my printer is', false], [' off', false]], [['hello', true], [' my printer is off', true]],
+        [['hello', true], [' my printer is off', true], [' again', true]]], 'Hello my printer is off again'],
+  ])('does not repeat words typed over during a phrase %s', async (_name, first, typed, later, expected) => {
+    const recognition = await begin('guest_dictation_over');
+    const hear = (results: Array<[string, boolean]>) => act(() => recognition.onresult?.({
+      results: results.map(([transcript, isFinal]) => Object.assign([{ transcript }], { isFinal })),
+    }));
+    hear(first);
+    fireEvent.change(composer(), { target: { value: typed } });
+    later.slice(0, 2).forEach(results => {
+      hear(results);
+      expect(composer()).toHaveValue(typed);
+    });
+    later.slice(2).forEach(hear);
+    expect(composer()).toHaveValue(expected);
+  });
+
   it('does not write into a chat opened while dictating', async () => {
     const recognition = await begin();
     recognition.hear('for the first chat');
@@ -948,6 +974,52 @@ describe('retrying an earlier failed message', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('could not be read aloud');
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(screen.getByLabelText('Retry message')).toBeInTheDocument();
+  });
+});
+
+describe('the name of a chat', () => {
+  const rename = async (from: string, to: string) => {
+    fireEvent.click(await screen.findByLabelText('Actions for ' + from));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    const box = within(await screen.findByRole('dialog')).getByRole('textbox');
+    fireEvent.change(box, { target: { value: to } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  };
+  const names = (user: string) => Object.values(readStore(user).conversations).map(chat => chat.title);
+
+  it('stays when it was given before the first question', async () => {
+    await bootWithExchange('guest_named');
+    fireEvent.click(screen.getAllByRole('button', { name: /New chat/i })[0]);
+    await rename('New Chat', 'Printer project');
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Second answer', annotations: [] });
+    sendText('Why is it offline?');
+    await screen.findByText('Second answer');
+    await waitFor(() => expect(names('guest_named').sort()).toEqual(['First question', 'Printer project']));
+  });
+
+  it('stays when the first question failed and is sent again', async () => {
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="guest_named_retry" />);
+    await screen.findByPlaceholderText(/Describe the problem|Reply/);
+    apiMocks.sendMessage.mockRejectedValueOnce(new APIError('Server error.', { status: 500, retryable: false }));
+    sendText('Failed question');
+    const retry = await screen.findByLabelText('Retry message');
+    await rename('Failed question', 'Printer project');
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Answer at last', annotations: [] });
+    fireEvent.click(retry);
+    await screen.findByText('Answer at last');
+    await waitFor(() => expect(names('guest_named_retry')).toEqual(['Printer project']));
+  });
+
+  it('follows an edited first question', async () => {
+    await bootWithExchange('guest_named_edit');
+    fireEvent.click(within(screen.getByRole('article', { name: 'Member message' })).getByRole('button', { name: 'Message actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit message' }));
+    fireEvent.change(screen.getByLabelText('Edit message'), { target: { value: 'A better question' } });
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Second answer', annotations: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Second answer');
+    await waitFor(() => expect(names('guest_named_edit')).toContain('A better question'));
   });
 });
 
@@ -1082,6 +1154,23 @@ describe('one chat on two devices', () => {
     device({ updatedAt: 9_000, cloudSyncedLocalUpdatedAt: 3_000, messages: [...original, failed, row('local', 'user', 'Not saved yet', 9_000)] });
     open();
     await waitFor(() => expect(uploads().map(upload => upload.messages)).toEqual([['q1', 'a1', 'resent', 'a2', 'local']]), { timeout: 4000 });
+  });
+
+  it('takes over the copy another tab saved when neither is newer, so the tabs do not answer each other forever', async () => {
+    account(record());
+    device({});
+    open();
+    await synced();
+    const other = readStore('42');
+    other.conversations.conv_shared.needsServerResync = true;
+    const saved = JSON.stringify(other);
+    localStorage.setItem('chat_store:v5:42', saved);
+    const write = vi.spyOn(Storage.prototype, 'setItem');
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'chat_store:v5:42', newValue: saved })); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 700)); });
+    expect(readStore('42').conversations.conv_shared.needsServerResync).toBe(true);
+    expect(write.mock.calls.filter(([key]) => key === 'chat_store:v5:42').length).toBeLessThan(2);
+    write.mockRestore();
   });
 
   it.each([

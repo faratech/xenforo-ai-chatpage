@@ -3124,17 +3124,18 @@ const ChatSession = ({
       const trimmed = (id: string) => isLocallyTrimmed(conversationsRef.current[id], remote.trimmed[id]);
       // Merge against the LATEST state, not the passive ref, so a just-enqueued
       // in-flight update (e.g. a completed AI reply) is not clobbered. The
-      // canonical no-op write guard lets this merged state be persisted safely
-      // without reviving the old cross-tab ping-pong.
+      // canonical no-op write guard lets this merged state be persisted safely.
+      // The stored copy goes first, so it wins when neither is newer. If each
+      // tab kept its own, any difference made two tabs rewrite it forever.
       setConversations(previous => {
-        const merged = mergeStores({
+        const merged = mergeStores(remote, {
           version: 5,
           conversations: previous,
           tombstones: tombstonesRef.current,
           explicitDeletions: explicitDeletionsRef.current,
           pendingServerDeletions: pendingDeletionsRef.current,
           trimmed: {},
-        }, remote);
+        });
         explicitDeletionsRef.current = merged.explicitDeletions ?? {};
         tombstonesRef.current = merged.tombstones;
         pendingDeletionsRef.current = merged.pendingServerDeletions;
@@ -3421,7 +3422,8 @@ const ChatSession = ({
         ...previous,
         [conversationId]: {
           ...conversation,
-          title: isFirstQuestion && !conversation.clearRevision
+          // A name the reader gave stays, also on a retry. An edited question names its branch.
+          title: isFirstQuestion && (conversation.title === 'New Chat' || (params.baseMessages && params.kind !== 'retry'))
             ? transcriptTitle(content, 50)
             : conversation.title,
           messages: [...baseMessages, userMessage],
@@ -4143,17 +4145,18 @@ const ChatSession = ({
       const recognition = configureSpeechRecognition(new Constructor());
       recognition.onresult = event => {
         if (dictationChatRef.current !== currentConversationIdRef.current) return;
+        const results = Array.from(event.results);
         // Chrome can split an unfinished phrase into several results and replace them with one later.
-        dictationHeardRef.current = Math.min(event.results.length, Array.from(event.results).filter(result => result.isFinal).length + 1);
+        // Count them as one, and add nothing until a phrase that was typed over is finished.
+        const heard = dictationHeardRef.current = Math.min(results.length, results.filter(result => result.isFinal).length + 1);
         const used = dictationUsedRef.current;
-        if (used && event.results.length <= used) return;
-        const transcript = Array.from(event.results).slice(used).map(result => result[0].transcript).join('').trimStart();
+        if (heard <= used) return;
+        const transcript = results.slice(used).map(result => result[0].transcript).join('').trimStart();
         const prefix = dictationPrefixRef.current;
         setCurrentDraft(`${prefix}${prefix && transcript ? ' ' : ''}${transcript}`);
       };
       recognition.onerror = event => {
         if (dictationChatRef.current === null) return;
-        console.error('Speech recognition error:', event.error);
         keepListeningRef.current = false;
         setIsListening(false);
         setErrorMessage(`Voice input stopped: ${event.error}.`);
@@ -4525,8 +4528,8 @@ const ChatSession = ({
   const measureTailSpacer = useCallback(() => {
     const pane = messagesContainerRef.current;
     const spacer = tailSpacerRef.current;
-    if (!pane || !spacer || !reserveAnswerSpaceRef.current) return;
-    const anchor = turnAnchorRef.current;
+    if (!pane || !spacer) return;
+    const anchor = reserveAnswerSpaceRef.current && turnAnchorRef.current;
     if (!anchor) {
       spacer.style.height = '0px';
       return;
@@ -4686,14 +4689,17 @@ const ChatSession = ({
       heldPosition.current?.cancel();
       anchoredConversationRef.current = currentConversationId;
       lastAnchoredMessageIdRef.current = lastUserMessageId ?? null;
+      // A branch made by Edit or Regenerate opens with its question already asked.
+      const turn = activeTurnRef.current;
+      const asking = turn?.conversationId === currentConversationId;
       // A resize after restoring a finished transcript must not reserve
       // another viewport for the answer that is already on screen.
-      reserveAnswerSpaceRef.current = false;
-      if (tailSpacerRef.current) tailSpacerRef.current.style.height = '0px';
+      reserveAnswerSpaceRef.current = asking;
+      measureTailSpacer();
       const focusApproach = pendingApproachFocusRef.current === currentConversationId;
       pendingApproachFocusRef.current = null;
       if (focusTranscriptTarget(pane)) return;
-      const place = scrollPositionsRef.current[currentConversationId];
+      const place = asking ? [turn.userMessageId, 0] as const : scrollPositionsRef.current[currentConversationId];
       const row = place && document.getElementById(MESSAGE_ROW_ID + place[0]);
       if (row && pane.contains(row)) {
         holdRow(pane, row, place[1]);
@@ -4777,7 +4783,8 @@ const ChatSession = ({
       measureTailSpacer();
       syncAutoFollow(pane);
       // The answer's buttons and sources arrive a moment after its text.
-      if (following) holdEnd(pane);
+      // Leaving for another chat ends the turn too, and that chat may be opening at a saved place.
+      if (following && heldPosition.current?.end !== false) holdEnd(pane);
       // The finished answer has another id than the row that was being read.
       rememberPlace(pane);
     });

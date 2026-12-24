@@ -12,6 +12,29 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## 2026-12-25 — Two open tabs come to rest
+
+Issues #103 to #107.
+
+- After a question, two tabs of one browser saved the history to each other
+  without end, 300 to 1,000 times a second, with up to 45% of the main thread in
+  each. The tab that asked kept `needsServerResync: false`, the other read that
+  as "not set", and the guard against needless writes compares text. When
+  neither copy is newer, a tab now takes over the stored one, so two tabs always
+  end up with the same text (#103).
+- Voice input: an unfinished phrase that arrives in several parts counts as one,
+  and nothing is added until a phrase that was typed over is finished (#104).
+- Leaving a chat ends its turn. Keeping the end of a finished answer in view
+  then ran in the chat that was just opened and replaced its saved place (#105).
+- The first question only replaces the default name of a chat. A branch made by
+  editing the first question is still named after it (#106).
+- A branch made by Edit or Regenerate counted as a finished chat being opened,
+  so the page followed the end of its answer. Its question now stays at the top
+  (#107).
+- Forum page: the first paint waits for `#root` (`<link rel="expect">` in
+  `_page_node.313`). The styles that turn the page into the chat are far down in
+  the body, so on a slow connection the plain forum page could show first.
+
 ## 2026-12-24 — Read aloud, steady layout, edits and sources
 
 Issues #84 to #102, plus the source links of `89bf35d`.

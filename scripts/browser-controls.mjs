@@ -211,6 +211,39 @@ export async function leaveSharedChat(browser, origin, openPage) {
   } finally { await context.close(); }
 }
 
+/** Two open tabs share one history. After a question both must come to rest, not answer each other's saves forever. */
+export async function twoTabsComeToRest(browser, origin, openPage) {
+  for (const member of [false, true]) {
+    const { context, errors } = await prepare(browser, { conversations: histories(5, 3), member });
+    try {
+      await context.addInitScript(() => {
+        globalThis.writes = 0;
+        const write = Storage.prototype.setItem;
+        Storage.prototype.setItem = function setItem(key, value) {
+          if (key.startsWith('chat_store')) globalThis.writes++;
+          write.call(this, key, value);
+        };
+      });
+      const tabs = [await openPage(context), await openPage(context)];
+      for (const tab of tabs) {
+        await tab.goto(origin + '/chatpage/');
+        await tab.locator(composer).waitFor();
+      }
+      await tabs[1].locator(composer).fill('A question from one of two tabs');
+      await tabs[1].locator(composer).press('Enter');
+      await tabs[1].waitForFunction(() => globalThis.chatLab.events.some(e => e.event === 'chat_completed'));
+      await tabs[0].getByText('A question from one of two tabs').first().waitFor({ state: 'attached' });
+      await tabs[1].waitForTimeout(2000);
+      const count = () => Promise.all(tabs.map(tab => tab.evaluate(() => globalThis.writes)));
+      const before = await count();
+      await tabs[1].waitForTimeout(1500);
+      const writes = (await count()).map((total, i) => total - before[i]);
+      assert(writes.every(n => n <= 1), `two idle tabs of a ${member ? 'member' : 'guest'} keep saving: ${writes}`);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  }
+}
+
 /** Safari's rule, which Chromium can apply too: a tap allows sound for a few seconds, and speech takes longer to arrive. */
 export async function readAloudLongAfterTap(launch, origin, openPage) {
   const browser = await launch('chromium', ['--autoplay-policy=user-gesture-required']);
