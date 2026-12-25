@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Message } from '../types';
-import { accountMessages, historyLimit, saveMatches, transcriptTitle } from '../services/historyLimits';
+import { accountMessages, historyLimit, saveMatches, storableText, transcriptTitle } from '../services/historyLimits';
 
 const row = (rawContent: string, id = 'a'): Message => ({ id, role: 'ai', timestamp: 1234567890000, rawContent });
 
@@ -47,14 +47,22 @@ describe('saved transcript limits', () => {
   });
 });
 
+it('keeps line breaks and tabs, and drops what the account refuses', () => {
+  expect(storableText('one\vtwo\fthree\r\nfour\tfive')).toBe('one\ntwo\nthree\r\nfour\tfive');
+  expect(storableText('\u001b[31mERROR\u001b[0m\u0000\u007f 漢 🌍')).toBe('[31mERROR[0m 漢 🌍');
+});
+
 describe('citations and work steps as the account stores them', () => {
   const annotations = (...list: NonNullable<Message['annotations']>) => (
     accountMessages([{ ...row('Answer'), annotations: list }])[0].annotations
   );
 
-  it('leaves messages without metadata, and message text, untouched', () => {
+  it('cleans control characters out of older and unfinished messages, and changes nothing else', () => {
     const plain = row(' answer\n');
-    expect(accountMessages([plain])[0]).toBe(plain);
+    expect(accountMessages([plain])[0]).toEqual(plain);
+    const stuck = { ...row('\u001b[31mred\vnext'), status: 'stopped' as const };
+    expect(accountMessages([stuck])[0].rawContent).toBe('[31mred\nnext');
+    expect(stuck.rawContent).toBe('\u001b[31mred\vnext');
     expect(accountMessages([{ ...plain, annotations: [{ type: 'url_citation', url: 'https://example.com' }] }])[0].rawContent)
       .toBe(' answer\n');
   });

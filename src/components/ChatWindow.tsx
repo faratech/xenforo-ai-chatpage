@@ -29,7 +29,7 @@ import { TurnInProgress } from './turnState';
 import { InputArea } from './InputArea';
 import { UsagePanel, type UsageResult } from './UsagePanel';
 import { isTranscriptMessage, latestAnswer } from '../services/localMessages';
-import { accountMessages, historyLimit, isSaveIssue, sameTranscript, saveMatches, saveWarning, transcriptTitle } from '../services/historyLimits';
+import { accountMessages, historyLimit, isSaveIssue, sameTranscript, saveMatches, saveWarning, storableText, transcriptTitle } from '../services/historyLimits';
 import type { ConversationExportOutcome } from './ExportConversationDialog';
 import { generateConversationId, generateTurnId } from '../utils/ids';
 import {
@@ -342,6 +342,10 @@ const localLibraryState = (local: Conversation) => ({
   archivedAt: local.archivedAt,
 });
 
+// The device that got the last answer left the server's conversation in step with
+// this transcript, so the chat goes on there with all its messages and files.
+const lacksLastAnswer = (last?: Message) => !!last && (last.role !== 'ai' || (last.status ?? 'complete') !== 'complete');
+
 const savedConversationToLocal = (
   saved: SavedConversation,
   local?: Conversation,
@@ -365,7 +369,7 @@ const savedConversationToLocal = (
   cloudTitle: saved.title,
   cloudSyncedLocalUpdatedAt: saved.updated_at,
   ...(preserveLocalMetadata && local ? localLibraryState(local) : savedMetadata(saved)),
-  needsServerResync: !(saved.clear_revision && !saved.messages.length),
+  needsServerResync: lacksLastAnswer(saved.messages.slice(-1)[0]),
   ...(saved.lineage ? { lineage: saved.lineage } : local?.lineage ? { lineage: local.lineage } : {}),
 });
 
@@ -388,9 +392,11 @@ const combineTranscripts = (local: Conversation, saved: SavedConversation): Mess
   const theirs = new Set(saved.messages.map(message => message.id));
   const shared = local.messages.map(message => theirs.has(message.id)).lastIndexOf(true);
   if (shared < 0) return undefined;
-  // A failed message missing here was resent from this device.
+  // A failed message is dropped only when this device has sent its text again. Its
+  // time says nothing: a phone that was offline may add an older one later.
   const kept = saved.messages.filter(message => isTranscriptMessage(message) && (mine.has(message.id)
-    || message.status !== 'failed' || message.timestamp > (local.cloudUpdatedAt ?? 0)));
+    || message.status !== 'failed' || !local.messages.some(other => other.status !== 'failed'
+      && other.rawContent === message.rawContent && other.timestamp > message.timestamp)));
   return [
     ...kept.map(message => mine.get(message.id) ?? message),
     // One that failed here and was resent from another device is in the account under a new id.
@@ -573,18 +579,6 @@ const SYNC_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
 const formatSyncTime = (timestamp: number): string => SYNC_TIME_FORMATTER.format(timestamp);
 
 /**
- * The steps of the turn that just landed, kept in memory so the trail does not
- * blink out at the instant the answer commits. Only ever the most recent turn:
- * this is a display aid in addition to the durable activity metadata attached
- * to the committed assistant message.
- */
-interface CompletedTrail {
-  messageId: string;
-  activities: StreamActivity[];
-  durationMs: number;
-}
-
-/**
  * One step row. Shared by the pre-answer panel and the expanded trail so the two
  * cannot drift apart.
  */
@@ -625,17 +619,21 @@ const ActivitySteps: React.FC<{ activities: StreamActivity[] }> = ({ activities 
   </>
 );
 
+// The finished answer mounts a new list. It stays as the reader left it.
+const openTrails = new Set<string>();
+
 /**
  * What the assistant did, once it has started answering. Collapsed by default:
  * the steps mattered while the user was waiting on them, and are context
  * afterwards. Before this existed the whole strip vanished on the first text
  * delta, taking the record of what was searched with it.
  */
-const ActivityTrail: React.FC<{ activities: StreamActivity[]; durationMs?: number }> = ({
+const ActivityTrail: React.FC<{ id: string; activities: StreamActivity[]; durationMs?: number }> = ({
+  id,
   activities,
   durationMs,
 }) => {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(() => openTrails.has(id));
   if (!activities.length) return null;
 
   return (
@@ -644,7 +642,10 @@ const ActivityTrail: React.FC<{ activities: StreamActivity[]; durationMs?: numbe
         <button
           type="button"
           className="wf-activity-toggle"
-          onClick={() => setExpanded(open => !open)}
+          onClick={() => {
+            if (!openTrails.delete(id)) openTrails.add(id);
+            setExpanded(!expanded);
+          }}
           aria-expanded={expanded}
         >
           <Icon
@@ -722,6 +723,31 @@ interface PendingCaptchaTurn {
 }
 
 type FrameClock = Pick<ActiveTurn, 'turnId' | 'startedAt' | 'firstFrameMs'>;
+
+// The row keeps its id when the answer is stored, and with it the reader's
+// place and the open list of steps.
+const answerRowId = (turn: ActiveTurn): string => turn.requestId + '_stream';
+
+/** What stays of an answer that did not reach its end. */
+const unfinishedAnswer = (turn: ActiveTurn, status: 'stopped' | 'interrupted' = 'stopped'): Message => ({
+  id: answerRowId(turn),
+  role: 'ai',
+  rawContent: `${turn.partialText.trimEnd()}\n\n_${status === 'stopped' ? 'Generation stopped' : 'Response interrupted'}._`,
+  timestamp: Date.now(),
+  status,
+  annotations: turn.annotations,
+  turnId: turn.turnId,
+  activities: turn.activities,
+  details: turn.details,
+});
+
+/** Takes back this turn alone: another tab may have gone on with the chat. */
+const undoTurn = (chat: Conversation, { rollbackMessages = [], rollbackTitle, userMessageId }: ActiveTurn): Partial<Conversation> => ({
+  needsServerResync: true,
+  messages: [...rollbackMessages, ...chat.messages.filter(message => message.id !== userMessageId
+    && !rollbackMessages.some(({ id }) => id === message.id))],
+  title: rollbackTitle ?? chat.title,
+});
 
 // A fast reply can finish before the streaming row is committed. Both row
 // types use the same one-shot check, without putting answer text in telemetry.
@@ -815,6 +841,7 @@ interface StreamingTurnViewProps {
   messagesContainerRef: React.RefObject<HTMLDivElement | null>;
   skipNextAutoFollowRef: React.RefObject<boolean>;
   armProgrammaticScrollGuard: (pane: HTMLElement) => void;
+  keepPlace: () => void;
 }
 
 /**
@@ -834,6 +861,7 @@ const StreamingTurnView = memo<StreamingTurnViewProps>(({
   messagesContainerRef,
   skipNextAutoFollowRef,
   armProgrammaticScrollGuard,
+  keepPlace,
 }) => {
   const { streamingState, activities, turnElapsedMs } = useSyncExternalStore(
     store.subscribe,
@@ -844,6 +872,10 @@ const StreamingTurnView = memo<StreamingTurnViewProps>(({
     : null;
   const hasActiveStep = activities.some(activity => activity.state === 'active');
   const showElapsed = turnElapsedMs >= ELAPSED_HINT_AFTER_MS;
+
+  // The steps fold into one line when the answer starts.
+  const answering = !!visibleStreamingMessage;
+  useLayoutEffect(keepPlace, [answering, keepPlace]);
 
   useLayoutEffect(() => {
     const turn = activeTurnRef.current;
@@ -872,7 +904,7 @@ const StreamingTurnView = memo<StreamingTurnViewProps>(({
   if (visibleStreamingMessage) {
     return (
       <div aria-live="off">
-        <ActivityTrail activities={activities} durationMs={turnElapsedMs} />
+        <ActivityTrail id={visibleStreamingMessage.id} activities={activities} durationMs={turnElapsedMs} />
         <MessageComponent
           msg={visibleStreamingMessage}
           userAvatar={userAvatar}
@@ -1021,11 +1053,6 @@ const ChatSession = ({
   const isClearing = !!busyAction;
   const initialDraft = initialChatState.conversations[initialChatState.currentId]?.draft ?? '';
   const [inputStore] = useState(() => createExternalStore<string>(initialDraft));
-  const setStreamingState = useCallback((next: { conversationId: string; message: Message } | null) => {
-    const current = streamingStore.getSnapshot();
-    if (current.streamingState === next) return;
-    streamingStore.set({ ...current, streamingState: next });
-  }, [streamingStore]);
   const setActivities = useCallback((next: StreamActivity[]) => {
     const current = streamingStore.getSnapshot();
     if (current.activities === next) return;
@@ -1055,7 +1082,8 @@ const ChatSession = ({
   });
   // Streaming activities & elapsed time live in streamingStore so updates
   // re-render only StreamingTurnView instead of ChatSession.
-  const [completedTrail, setCompletedTrail] = useState<CompletedTrail | null>(null);
+  /** How long the newest answer of this visit took. It is not stored with the chat. */
+  const [lastDuration, setLastDuration] = useState<{ messageId: string; durationMs: number }>();
   const [captchaAttempt, setCaptchaAttempt] = useState<PendingCaptchaTurn>();
   const [captchaNotice, setCaptchaNotice] = useState('');
   const captchaMessageId = captchaAttempt?.userMessageId;
@@ -1756,7 +1784,10 @@ const ChatSession = ({
     setCloudLastSuccessfulAt(Date.now());
     const applySave = (current: Conversation): Conversation => {
       if ((current.clearRevision ?? 0) !== (submitted.clearRevision ?? 0)
-        || (current.cloudRevision ?? 0) > saved.revision) return current;
+        || (current.cloudRevision ?? 0) > saved.revision
+        // A newer copy from another tab has replaced the one that was sent. It was built on
+        // an older account copy and can lack messages, so the next save combines the two.
+        || (current.cloudRevision ?? 0) < (submitted.cloudRevision ?? 0)) return current;
       const unchanged = current.updatedAt === submitted.updatedAt && sameTranscript(submitted, current);
       return {
         ...current,
@@ -1769,22 +1800,14 @@ const ChatSession = ({
           && saved.metadata_revision >= (current.metadataRevision ?? 0) ? savedMetadata(saved) : {}),
       };
     };
-    const currentRef = conversationsRef.current[saved.id];
-    if (currentRef) {
-      conversationsRef.current = {
-        ...conversationsRef.current,
-        [saved.id]: applySave(currentRef),
-      };
-    }
+    const apply = (chats: ConversationMap): ConversationMap => {
+      const current = chats[saved.id];
+      return current ? { ...chats, [saved.id]: applySave(current) } : chats;
+    };
+    conversationsRef.current = apply(conversationsRef.current);
     setConversations(previous => {
-      const current = previous[saved.id];
-      if (!current) return previous;
-      const next = {
-        ...previous,
-        [saved.id]: applySave(current),
-      };
-      conversationsRef.current = next;
-      return next;
+      conversationsRef.current = apply(previous);
+      return conversationsRef.current;
     });
   }, []);
 
@@ -1875,7 +1898,7 @@ const ChatSession = ({
         cancelAnimationFrame(streamingFrameRef.current);
         streamingFrameRef.current = null;
       }
-      setStreamingState(null);
+      streamingStore.set(INITIAL_STREAMING_SNAPSHOT);
       setActiveRequestId(null);
       stopAudioIfLoaded();
       setSpeakingMessageId(null);
@@ -1918,7 +1941,7 @@ const ChatSession = ({
     });
     if (announce) setAnnouncement('A chat deleted from your account on another device was removed here too.');
     return true;
-  }, [cancelPendingCaptcha, setInput, setStreamingState, welcomeMessage]);
+  }, [cancelPendingCaptcha, setInput, streamingStore, welcomeMessage]);
 
   const syncConversationToCloud = useCallback(async (
     conversationId: string,
@@ -2057,11 +2080,9 @@ const ChatSession = ({
     activeTurnRef.current = null;
     cancelStreamingFrame();
     setActiveRequestId(null);
-    setStreamingState(null);
-    setActivities([]);
-    setTurnElapsedMs(0);
+    streamingStore.set(INITIAL_STREAMING_SNAPSHOT);
     return true;
-  }, [cancelStreamingFrame, setActivities, setStreamingState, setTurnElapsedMs]);
+  }, [cancelStreamingFrame, streamingStore]);
 
   const abortActiveTurn = useCallback((persistPartial: boolean) => {
     const turn = activeTurnRef.current;
@@ -2079,40 +2100,25 @@ const ChatSession = ({
       if (persistPartial && (turn.partialText.trim() || !turn.rollbackMessages)) {
         updateConversationById(turn.conversationId, conversation => ({
           needsServerResync: true,
-          messages: [...conversation.messages, {
-            id: messageId('_stopped'),
-            role: 'ai' as const,
-            rawContent: `${turn.partialText.trimEnd()}\n\n_Generation stopped._`,
-            timestamp: Date.now(),
-            status: 'stopped' as const,
-            annotations: turn.annotations,
-            turnId: turn.turnId,
-            activities: turn.activities,
-            details: turn.details,
-          }],
+          messages: [...conversation.messages, unfinishedAnswer(turn)],
         }));
       } else if (turn.rollbackMessages) {
         // A branch operation aborted before any output: restore the original
         // branch rather than leaving it truncated (the contract for
         // edit/regenerate/retry).
-        updateConversationById(turn.conversationId, () => ({
-          needsServerResync: true,
-          messages: turn.rollbackMessages,
-          ...(turn.rollbackTitle !== undefined ? { title: turn.rollbackTitle } : {}),
-        }));
+        updateConversationById(turn.conversationId, conversation => undoTurn(conversation, turn));
       } else {
         updateConversationById(turn.conversationId, () => ({ needsServerResync: true }));
       }
     }
     setActiveRequestId(null);
-    setStreamingState(null);
-    setActivities([]);
+    streamingStore.set(INITIAL_STREAMING_SNAPSHOT);
     if (persistPartial && turn.activities.some(activity => activity.label === 'Working in managed Windows')) {
       setErrorMessage('The response stream stopped. The Windows task may still be running. Ask for its status or cancellation before starting it again.');
     }
     stopAudioIfLoaded();
     setSpeakingMessageId(null);
-  }, [cancelStreamingFrame, setActivities, setStreamingState, updateConversationById]);
+  }, [cancelStreamingFrame, streamingStore, updateConversationById]);
 
   /** The Stop button: the browser still delivers the last words it heard. */
   const finishListening = useCallback(() => {
@@ -2724,10 +2730,8 @@ const ChatSession = ({
     setAttachmentBusy(false);
     setFeedbackByMessage({});
     setFeedbackPending({});
-    setStreamingState(null);
+    streamingStore.set(INITIAL_STREAMING_SNAPSHOT);
     setActiveRequestId(null);
-    setActivities([]);
-    setCompletedTrail(null);
     setSpeakingMessageId(null);
     setRenameConversationId(null);
     setDeleteConversationId(null);
@@ -2770,7 +2774,7 @@ const ChatSession = ({
     }
 
     setAnnouncement('Saved AI chat data was deleted. History is empty.');
-  }, [abortActiveTurn, cancelPendingCaptcha, quiesceCloudSync, setActivities, setInput, setStreamingState, stopListening, userId, welcomeMessage]);
+  }, [abortActiveTurn, cancelPendingCaptcha, quiesceCloudSync, setInput, stopListening, streamingStore, userId, welcomeMessage]);
 
   /**
    * Member bootstrap: hydrate the newest cloud records, resolve each local/cloud
@@ -3350,7 +3354,7 @@ const ChatSession = ({
    */
   const runTurn = useCallback(async (params: TurnParams) => {
     const startedAt = performance.now();
-    const content = params.content.trim();
+    const content = storableText(params.content).trim();
     if (!content || activeTurnRef.current || isClearingRef.current) return;
     if (!isOnlineRef.current) {
       setErrorMessage('You are offline. Your draft is saved and can be sent after you reconnect.');
@@ -3377,7 +3381,10 @@ const ChatSession = ({
     }
     const draftRevision = params.draftRevision ?? draftRevisionRef.current;
     const consumeDraft = params.kind === 'send' && draftRevision === draftRevisionRef.current;
-    const baseMessages = params.baseMessages ?? existingConversation.messages;
+    // The same question sent again replaces the copy that was "Not sent".
+    const lastMessage = existingConversation.messages.slice(-1)[0];
+    const baseMessages = params.baseMessages ?? (lastMessage?.status === 'failed' && lastMessage.rawContent === content
+      ? existingConversation.messages.slice(0, -1) : existingConversation.messages);
     const turnAttachments = params.attachments ?? [];
     const resetConversation = Boolean(params.forceReset || existingConversation.needsServerResync);
     // ChatAPI sends only the availability flag on resume. Keep the same
@@ -3423,7 +3430,7 @@ const ChatSession = ({
         [conversationId]: {
           ...conversation,
           // A name the reader gave stays, also on a retry. An edited question names its branch.
-          title: isFirstQuestion && (conversation.title === 'New Chat' || (params.baseMessages && params.kind !== 'retry'))
+          title: isFirstQuestion && (conversation.title === 'New Chat' || (params.baseMessages && params.kind !== 'retry' && (!params.captchaToken || params.rollbackMessages)))
             ? transcriptTitle(content, 50)
             : conversation.title,
           messages: [...baseMessages, userMessage],
@@ -3459,9 +3466,6 @@ const ChatSession = ({
     };
     activeTurnRef.current = turn;
     setActiveRequestId(requestId);
-    // The previous turn's trail belongs to the previous answer.
-    setCompletedTrail(null);
-    setTurnElapsedMs(0);
 
     const scheduleStreamingUpdate = (immediate: boolean) => {
       if (streamingFrameRef.current !== null) {
@@ -3477,7 +3481,7 @@ const ChatSession = ({
           ? {
             conversationId,
             message: {
-              id: `${requestId}_stream`,
+              id: answerRowId(turn),
               role: 'ai' as const,
               rawContent: active.partialText,
               timestamp: active.startedWallTime,
@@ -3494,14 +3498,6 @@ const ChatSession = ({
       };
       if (immediate) publish();
       else streamingFrameRef.current = requestAnimationFrame(publish);
-    };
-
-    const restoreBranch = () => {
-      if (!params.rollbackMessages || !conversationsRef.current[conversationId]) return;
-      updateConversationById(conversationId, () => ({
-        messages: params.rollbackMessages,
-        ...(params.rollbackTitle !== undefined ? { title: params.rollbackTitle } : {}),
-      }));
     };
 
     let dispatchedMs: number | undefined;
@@ -3586,7 +3582,9 @@ const ChatSession = ({
           // Wait longer each time, so a server that names no wait at all
           // cannot be asked in a tight loop.
           const retryDelayMs = Math.max(requestedDelayMs, attempt * RETRY_BACKOFF_MS);
-          if (attempt > 0 && (!waitNamed || performance.now() - startedAt + retryDelayMs > RETRY_WINDOW_MS)) throw error;
+          // Say so at once when the wait is longer than anyone would watch a spinner.
+          if (retryDelayMs > RETRY_WINDOW_MS
+            || (attempt > 0 && (!waitNamed || performance.now() - startedAt + retryDelayMs > RETRY_WINDOW_MS))) throw error;
           if (activeTurnRef.current?.requestId !== requestId) throw error;
           await sleep(retryDelayMs);
           if (activeTurnRef.current?.requestId !== requestId || controller.signal.aborted) throw error;
@@ -3615,7 +3613,7 @@ const ChatSession = ({
           outcome: params.kind,
         });
       }
-      const answerId = messageId('_ai');
+      const answerId = answerRowId(turn);
       const completedMs = performance.now() - turn.startedAt;
       lastAnswerFrame.current = {
         conversation: conversationId, message: answerId, turnId: turn.turnId,
@@ -3623,7 +3621,6 @@ const ChatSession = ({
         visibleAtEnd: document.visibilityState === 'visible',
       };
       setOutcomeFor(answerId);
-      const steps = activeTurnRef.current?.activities ?? [];
       updateConversationById(conversationId, conversation => ({
         messages: [...conversation.messages, {
           id: answerId,
@@ -3634,19 +3631,15 @@ const ChatSession = ({
           annotations: result.annotations,
           responseId: result.responseId,
           turnId: turn.turnId,
-          activities: steps,
-          details: normalizeResponseDetails(result.details ?? activeTurnRef.current?.details),
+          activities: turn.activities,
+          details: normalizeResponseDetails(result.details ?? turn.details),
         }],
         needsServerResync: false,
       }));
       setAnnouncement(assistantCompletionAnnouncement(result.text));
       announceCompletedConversation();
       clearSentAttachments(conversationId, turnAttachments);
-      // Hand the steps to the answer before clearActiveTurn drops them, so the
-      // trail does not blink out at the moment the answer lands.
-      setCompletedTrail(steps.length
-        ? { messageId: answerId, activities: steps, durationMs: performance.now() - turn.startedAt }
-        : null);
+      setLastDuration({ messageId: answerId, durationMs: completedMs });
       reportChatLifecycle('chat_completed', {
         eventId: turn.turnId,
         durationMs: completedMs,
@@ -3677,7 +3670,7 @@ const ChatSession = ({
         // Keep a retryable row through cancel, navigation and reload, even
         // when the composer is already holding a different question.
         if (params.rollbackMessages) {
-          restoreBranch();
+          updateConversationById(conversationId, conversation => undoTurn(conversation, turn));
         } else {
           updateMessage(conversationId, userMessage.id, { status: 'failed' });
         }
@@ -3707,17 +3700,7 @@ const ChatSession = ({
         if (partialText.trim() && conversationsRef.current[conversationId]) {
           updateConversationById(conversationId, conversation => ({
             needsServerResync: true,
-            messages: [...conversation.messages, {
-              id: messageId('_stopped'),
-              role: 'ai' as const,
-              rawContent: `${partialText.trimEnd()}\n\n_Generation stopped._`,
-              timestamp: Date.now(),
-              status: 'stopped' as const,
-              annotations,
-              turnId: turn.turnId,
-              activities: active.activities,
-            details: active.details,
-            }],
+            messages: [...conversation.messages, unfinishedAnswer({ ...active, partialText, annotations })],
           }));
         }
         reportChatLifecycle('chat_stopped', {
@@ -3732,25 +3715,11 @@ const ChatSession = ({
       if (params.rollbackMessages) {
         // Branch operation failed: the original branch is restored intact.
         // The server may have consumed the turn, so flag a resync.
-        updateConversationById(conversationId, () => ({
-          messages: params.rollbackMessages,
-          ...(params.rollbackTitle !== undefined ? { title: params.rollbackTitle } : {}),
-          needsServerResync: true,
-        }));
+        updateConversationById(conversationId, conversation => undoTurn(conversation, turn));
       } else if (partialText.trim()) {
         updateConversationById(conversationId, conversation => ({
           needsServerResync: true,
-          messages: [...conversation.messages, {
-            id: messageId('_interrupted'),
-            role: 'ai' as const,
-            rawContent: `${partialText.trimEnd()}\n\n_Response interrupted._`,
-            timestamp: Date.now(),
-            status: 'interrupted' as const,
-            annotations,
-            turnId: turn.turnId,
-            activities: active.activities,
-            details: active.details,
-          }],
+          messages: [...conversation.messages, unfinishedAnswer({ ...active, partialText, annotations }, 'interrupted')],
         }));
       } else {
         updateMessage(conversationId, userMessage.id, { status: 'failed', turnId: turn.turnId });
@@ -3778,7 +3747,6 @@ const ChatSession = ({
     setActivities,
     setConversationDraft,
     setInput,
-    setTurnElapsedMs,
     speak,
     startComposer,
     stopListening,
@@ -3920,7 +3888,7 @@ const ChatSession = ({
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
-        fork = savedConversationToLocal(result.conversation);
+        fork = { ...savedConversationToLocal(result.conversation), needsServerResync: true };
         clonedAttachments = result.attachments?.map(item => item.attachment) ?? [];
       }
       const next = { ...conversationsRef.current, [fork.id]: fork };
@@ -4017,7 +3985,6 @@ const ChatSession = ({
     setCurrentConversationId(id);
     inputRef.current = '';
     setInput('');
-    setChatMenuAnchor(null);
     setErrorMessage('');
     setShowExamples(false);
     setAutoFollow(true);
@@ -4218,10 +4185,7 @@ const ChatSession = ({
     });
   }, [userId]);
 
-  const handleExportConversation = useCallback(() => {
-    setChatMenuAnchor(null);
-    setExportConversationOpen(true);
-  }, []);
+  const handleExportConversation = useCallback(() => setExportConversationOpen(true), []);
 
   const handleConversationExportCompleted = useCallback((outcome: ConversationExportOutcome) => {
     reportConversationExport(outcome.format, outcome.delivery, outcome.messageCount);
@@ -4246,7 +4210,6 @@ const ChatSession = ({
   }, []);
 
   const handlePrintConversation = useCallback(() => {
-    setChatMenuAnchor(null);
     requestAnimationFrame(() => window.print());
   }, []);
 
@@ -4307,12 +4270,10 @@ const ChatSession = ({
   }, []);
 
   const handleMenuUsage = useCallback(() => {
-    setChatMenuAnchor(null);
     void handleUsageCommand(currentConversationIdRef.current, { clearComposer: false });
   }, [handleUsageCommand]);
 
   const handleMenuClear = useCallback(() => {
-    setChatMenuAnchor(null);
     requestClearConversation(currentConversationIdRef.current);
   }, [requestClearConversation]);
 
@@ -4460,7 +4421,7 @@ const ChatSession = ({
     // which measures the same as following the end. The browser also moves the
     // pane itself when text shrinks. Only a reader at the end of a longer answer
     // asks to follow it.
-    if (top > lastScrollTopRef.current && !programmaticScrollRef.current) headingDownRef.current = true;
+    if (top > lastScrollTopRef.current && !programmaticScrollRef.current && !held) headingDownRef.current = true;
     const undecided = activeTurnRef.current !== null
       && (!!tailSpacerRef.current?.offsetHeight || !headingDownRef.current);
     lastScrollTopRef.current = top;
@@ -4480,9 +4441,10 @@ const ChatSession = ({
     rememberPlace(element);
   }, [rememberPlace, syncAutoFollow]);
 
-  /** The wheel arrives before the scroll it causes, and a frame may fall between. */
-  const handleWheel = useCallback((event: React.WheelEvent<HTMLElement>) => {
-    if (event.deltaY >= 0 || event.ctrlKey || !activeTurnRef.current || event.currentTarget.scrollTop <= 0) return;
+  /** The wheel or key arrives before the scroll it causes, and a frame may fall between. */
+  const handleScrollUp = useCallback((event: React.WheelEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>) => {
+    const up = 'deltaY' in event ? event.deltaY < 0 : /Up$|Home/.test(event.key) || (event.shiftKey && event.key === ' ');
+    if (!up || event.ctrlKey || !activeTurnRef.current || event.currentTarget.scrollTop <= 0) return;
     headingDownRef.current = false;
     flushSync(() => setAutoFollow(false));
   }, []);
@@ -4541,6 +4503,14 @@ const ChatSession = ({
     const next = Math.max(0, Math.round(pane.clientHeight - belowAnchor));
     if (next !== current) spacer.style.height = `${next}px`;
   }, []);
+
+  /** A transcript that gets shorter moves the pane up before there is new space below. */
+  const keepPlace = useCallback(() => {
+    const top = lastScrollTopRef.current;
+    measureTailSpacer();
+    const pane = messagesContainerRef.current;
+    if (pane && reserveAnswerSpaceRef.current && pane.scrollTop < top) pane.scrollTop = top;
+  }, [measureTailSpacer]);
 
   /**
    * Rows take their real height as they come near the viewport, which moves
@@ -4742,7 +4712,8 @@ const ChatSession = ({
     // is how the reader opts back into following.
     setAutoFollow(false);
     if (reduceMotion) {
-      pane.scrollTop = top;
+      // Rows above are still taking their real height, as they do for a chat that opens.
+      holdRow(pane, anchor, 0);
       return;
     }
     armProgrammaticScrollGuard(pane);
@@ -4828,31 +4799,13 @@ const ChatSession = ({
       // before any output restores its original messages rather than leaving
       // the prior answer truncated on disk.
       const conversation = conversationsRef.current[active.conversationId];
-      const hasPartial = active.partialText.trim().length > 0;
-      const restored = !hasPartial && active.rollbackMessages
-        ? {
-          ...conversation,
-          messages: active.rollbackMessages,
-          ...(active.rollbackTitle !== undefined ? { title: active.rollbackTitle } : {}),
-          needsServerResync: true,
-          updatedAt: Math.max(Date.now(), conversation.updatedAt + 1),
-        }
-        : {
-          ...conversation,
-          needsServerResync: true,
-          updatedAt: Math.max(Date.now(), conversation.updatedAt + 1),
-          messages: [...conversation.messages, {
-            id: messageId('_stopped'),
-            role: 'ai' as const,
-            rawContent: `${active.partialText.trimEnd()}\n\n_Generation stopped._`,
-            timestamp: Date.now(),
-            status: 'stopped' as const,
-            annotations: active.annotations,
-            turnId: active.turnId,
-            activities: active.activities,
-            details: active.details,
-          }],
-        };
+      const restored = {
+        ...conversation,
+        needsServerResync: true,
+        ...(!active.partialText.trim() && active.rollbackMessages ? undoTurn(conversation, active)
+          : { messages: [...conversation.messages, unfinishedAnswer(active)] }),
+        updatedAt: Math.max(Date.now(), conversation.updatedAt + 1),
+      };
       saveStore(userId, {
         version: 5,
         conversations: {
@@ -5222,31 +5175,16 @@ const ChatSession = ({
               canBranch={!(capabilities.features.branches && !lastUserMessageId)}
               hasCloudRevision={Boolean(currentConversation.cloudRevision)}
               hasTranscript={!isNewChat}
-              onRename={() => {
-                setChatMenuAnchor(null);
-                requestRenameConversation(currentConversationIdRef.current);
-              }}
+              onRename={() => requestRenameConversation(currentConversationIdRef.current)}
               onBranch={handleBranchConversation}
-              onShareLinks={() => {
-                setChatMenuAnchor(null);
-                setShareLinksOpen(true);
-              }}
+              onShareLinks={() => setShareLinksOpen(true)}
               onExport={handleExportConversation}
               onPrint={handlePrintConversation}
               onUsage={handleMenuUsage}
-              onPreferences={() => {
-                setChatMenuAnchor(null);
-                setPreferencesOpen(true);
-              }}
-              onAccountData={() => {
-                setChatMenuAnchor(null);
-                setAccountDataOpen(true);
-              }}
+              onPreferences={() => setPreferencesOpen(true)}
+              onAccountData={() => setAccountDataOpen(true)}
               onClear={handleMenuClear}
-              onDelete={() => {
-                setChatMenuAnchor(null);
-                requestDeleteConversation(currentConversationIdRef.current);
-              }}
+              onDelete={() => requestDeleteConversation(currentConversationIdRef.current)}
             />
           </>
         )}
@@ -5258,7 +5196,8 @@ const ChatSession = ({
           role="region"
           tabIndex={isNewChat ? -1 : 0}
           onScroll={handleScroll}
-          onWheel={handleWheel}
+          onWheel={handleScrollUp}
+          onKeyDown={handleScrollUp}
         >
           <div ref={transcriptContentRef}>
             {currentConversation.lineage && (
@@ -5290,14 +5229,11 @@ const ChatSession = ({
                         {/* Where a new turn is scrolled to. Zero-height, so it costs
                             the transcript nothing when no turn is in flight. */}
                         {isLastUser && <div ref={turnAnchorRef} aria-hidden data-wf-turn-anchor style={{ height: 0 }} />}
-                        {completedTrail?.messageId === message.id ? (
-                          <ActivityTrail
-                            activities={completedTrail.activities}
-                            durationMs={completedTrail.durationMs}
-                          />
-                        ) : Boolean(message.activities?.length) && (
-                          <ActivityTrail activities={message.activities ?? []} />
-                        )}
+                        <ActivityTrail
+                          id={message.id}
+                          activities={message.activities ?? []}
+                          durationMs={lastDuration?.messageId === message.id ? lastDuration.durationMs : undefined}
+                        />
                         <MessageComponent
                           msg={message}
                           userAvatar={userAvatar}
@@ -5360,6 +5296,7 @@ const ChatSession = ({
                 autoFollow={autoFollow}
                 messagesContainerRef={messagesContainerRef}
                 skipNextAutoFollowRef={skipNextAutoFollowRef}
+                keepPlace={keepPlace}
                 armProgrammaticScrollGuard={armProgrammaticScrollGuard}
               />
 

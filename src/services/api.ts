@@ -19,7 +19,7 @@ import type {
 import { generateTurnId } from '../utils/ids';
 import type { TTSVoice } from './speech';
 import {
-  normalizeCapabilities, normalizeChatContext, normalizeEvidence,
+  normalizeCapabilities, normalizeEvidence,
   type ChatCapabilities, type ChatResponseDetails,
 } from './supportContracts';
 export type { ChatCapabilities, ChatResponseDetails } from './supportContracts';
@@ -650,9 +650,12 @@ export class ChatAPI {
     if (captchaToken) payload.captcha_token = captchaToken;
     if (conversationId) payload.client_conversation_id = conversationId;
     if (options.clearRevision) payload.clear_revision = options.clearRevision;
-    if (resetConversation) payload.reset_conversation = true;
+    // A turn that brings the history starts over on every attempt. Without the
+    // reset, a resend would continue the conversation that a failed attempt made.
+    const startsOver = resetConversation || includeHistory;
+    if (startsOver) payload.reset_conversation = true;
     if (history?.length) {
-      if (resetConversation || includeHistory) payload.history = history;
+      if (startsOver) payload.history = history;
       else payload.has_local_history = true;
     }
     if (attachmentIds?.length) {
@@ -922,11 +925,6 @@ export class ChatAPI {
       }
 
       switch (eventType) {
-        case 'chat.context': {
-          const context = normalizeChatContext(parsedData.context);
-          if (context) { details = { ...details, context }; onDetails?.(details); }
-          break;
-        }
         case 'chat.evidence': {
           const incoming = normalizeEvidence(parsedData.evidence);
           const merged = new Map((details.evidence ?? []).map(item => [item.id, item]));

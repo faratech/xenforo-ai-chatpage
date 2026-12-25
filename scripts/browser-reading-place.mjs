@@ -26,6 +26,8 @@ const place = pane => pane.evaluate(element => {
   };
 });
 const settled = async (page, pane) => {
+  // Playwright's WebKit calls a new page offline for its first two seconds, and Enter does nothing then.
+  await page.waitForFunction(() => globalThis.navigator.onLine);
   let last = '';
   for (let same = 0; same < 4;) {
     await page.waitForTimeout(80);
@@ -258,6 +260,122 @@ export async function askPastTwelve(browser, origin, openPage) {
     const now = await settled(page, pane);
     assert.equal(now.row, row, 'the reader must return to the answer');
     assert(Math.abs(now.offset - offset) <= 2, 'the reader moved ' + (now.offset - offset) + 'px');
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+}
+
+/**
+ * Without animations the jump to a new question is a plain scroll, which once
+ * counted as the reader heading for the end. PageUp must win against following.
+ */
+export async function reducedMotionQuestion(browser, origin, openPage) {
+  const { context, errors } = await prepare(browser, {
+    conversations: { [fixtureId(0)]: chat(0, Array(8).fill(4)) },
+    streaming: Array.from({ length: 260 }, (_, i) => 'Sentence ' + i + ' of the new answer, long enough to fill the screen in the end. '
+      + (i % 4 === 3 ? '\n\n' : '')),
+    viewport: { width: 1280, height: 720 },
+  });
+  try {
+    const page = await openPage(context);
+    const pane = page.locator('.chat-messages-container');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(origin + '/chatpage/');
+    await pane.locator('article p').first().waitFor({ state: 'attached' });
+    await settled(page, pane);
+    await page.locator(composer).fill('The new question');
+    await page.keyboard.press('Enter');
+    const question = pane.locator('article', { hasText: 'The new question' }).last();
+    await page.getByText('Sentence 1 of the new answer').first().waitFor();
+    const seen = [];
+    for (let i = 0; i < 8; i += 1) {
+      await page.waitForTimeout(400);
+      seen.push(await question.evaluate(element => Math.round(element.getBoundingClientRect().top
+        - element.closest('.chat-messages-container').getBoundingClientRect().top)));
+    }
+    assert(seen.every(top => Math.abs(top) <= 2), 'the question scrolled away: ' + seen);
+
+    for (let i = 0; i < 3; i += 1) {
+      await page.getByRole('button', { name: 'Jump to latest' }).click();
+      await page.waitForTimeout(600);
+      assert((await place(pane)).fromEnd <= 4, 'the page must follow the answer after a jump to its end');
+      await page.keyboard.press('PageUp');
+      await page.waitForTimeout(600);
+      assert((await place(pane)).fromEnd > 60, 'PageUp was undone at try ' + i);
+    }
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+}
+
+/** The list of steps folds when the answer starts and stays as the reader left it when the answer is finished.
+ * Neither may move the page, and a reload in between must come back to the same line. */
+export async function stepsDoNotMoveThePage(browser, origin, openPage) {
+  const { context, errors } = await prepare(browser, {
+    conversations: { [fixtureId(0)]: chat(0, Array(6).fill(3)) },
+    streaming: Array.from({ length: 90 }, (_, i) => 'Sentence ' + i + ' of the new answer, long enough to fill the screen in the end. '
+      + (i % 4 === 3 ? '\n\n' : '')),
+    viewport: { width: 390, height: 844 },
+  });
+  try {
+    await context.addInitScript(() => {
+      const answer = globalThis.fetch;
+      globalThis.fetch = async (url, options) => {
+        const request = typeof options?.body === 'string' ? JSON.parse(options.body) : {};
+        if (!request.message || request.action) return answer(url, options);
+        const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+        return new Response(new ReadableStream({ async start(controller) {
+          const put = event => controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(event) + '\n\n'));
+          for (let i = 0; i < 5; i += 1) {
+            const item = { id: 'step_' + i, type: i % 2 ? 'web_search_call' : 'reasoning' };
+            put({ type: 'response.output_item.added', item });
+            await pause(250);
+            put({ type: 'response.output_item.done', item });
+          }
+          await pause(900);
+          const reader = (await answer(url, options)).body.getReader();
+          for (let part; !(part = await reader.read()).done;) controller.enqueue(part.value);
+          controller.close();
+        } }), { headers: { 'content-type': 'text/event-stream' } });
+      };
+    });
+    const page = await openPage(context);
+    const pane = page.locator('.chat-messages-container');
+    await page.goto(origin + '/chatpage/');
+    await pane.locator('article p').first().waitFor({ state: 'attached' });
+    await settled(page, pane);
+    await page.locator(composer).fill('The new question');
+    await page.locator(composer).press('Enter');
+    const question = pane.locator('article', { hasText: 'The new question' }).last();
+    const top = locator => locator.evaluate(element => Math.round(element.getBoundingClientRect().top
+      - element.closest('.chat-messages-container').getBoundingClientRect().top));
+    await page.locator('.wf-waiting-panel').waitFor();
+    await page.waitForTimeout(1600);
+    assert(Math.abs(await top(question)) <= 2, 'the question must be at the top while the assistant works');
+    await page.getByText('Sentence 1 of the new answer').first().waitFor();
+    await page.waitForTimeout(300);
+    assert(Math.abs(await top(question)) <= 2, 'the question moved ' + await top(question) + 'px when the steps folded');
+
+    const steps = page.getByRole('button', { name: /5 steps/ });
+    await steps.click();
+    const line = page.getByText('Sentence 1 of the new answer').first();
+    await page.waitForTimeout(300);
+    const before = await top(line);
+    await page.getByLabel('Stop generation').waitFor({ state: 'detached', timeout: 30_000 });
+    await page.waitForTimeout(400);
+    assert.equal(await steps.getAttribute('aria-expanded'), 'true', 'the open list of steps was closed');
+    assert(Math.abs(await top(line) - before) <= 2, 'the end of the answer moved the page ' + (await top(line) - before) + 'px');
+
+    await page.locator(composer).fill('The next question');
+    await page.locator(composer).press('Enter');
+    await page.getByText('Sentence 30 of the new answer').nth(1).waitFor();
+    await pane.hover();
+    await page.mouse.wheel(0, 260);
+    const left = await settled(page, pane);
+    await page.waitForTimeout(350);
+    await page.reload();
+    await pane.locator('article p').first().waitFor({ state: 'attached' });
+    const now = await settled(page, pane);
+    assert.equal(now.row, left.row, 'a reload during the answer lost the reading place');
+    assert(Math.abs(now.offset - left.offset) <= 2, 'a reload during the answer moved the page ' + (now.offset - left.offset) + 'px');
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 }

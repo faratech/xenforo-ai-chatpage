@@ -475,6 +475,12 @@
   outline-offset: 2px;
 }
 
+/* The box around these two fields shows the focus. The forum outlines every
+   focused field with !important, which drew a square frame inside that box. */
+#react-chat-container#react-chat-container :is(.wf-composer-textarea, .wf-sidebar-search-input):focus-visible {
+  outline: 0 !important;
+}
+
 #react-chat-container .wf-message-permalink-target {
   border-radius: 12px;
   outline: 2px solid var(--wf-focus-ring);
@@ -554,6 +560,27 @@
     min-height: 0 !important;
     overflow: visible !important;
   }
+  /* The forum hides every "google-anno" block on paper, and the chat's root is
+     one. Its page also has a fixed height, which prints only the first sheet. */
+  :is(html, body, .p-pageWrapper, .p-body, .p-body-inner, .p-body-content, .p-body-pageContent):has(#react-chat-container) {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  #XF #root:has(#react-chat-container) {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+  }
+  /* Paper cannot scroll sideways: a long command would lose its end. */
+  #react-chat-container#react-chat-container .wf-code-block :is(pre, pre *) {
+    overflow: visible !important;
+    overflow-wrap: anywhere !important;
+    white-space: pre-wrap !important;
+  }
+  #react-chat-container .wf-code-actions { display: none !important; }
   #react-chat-container .wf-assistant-bubble,
   #react-chat-container .wf-user-bubble {
     color: #000 !important;
@@ -1016,6 +1043,7 @@
   gap: 4px;
   padding: 0 8px 8px;
 }
+#react-chat-container .wf-composer-row [aria-label='Attached files'] { padding-top: 8px; }
 #react-chat-container .wf-composer-field {
   flex: 1 0 100%;
   min-width: 0;
@@ -1040,7 +1068,6 @@
   color: var(--wf-muted);
   opacity: 1;
 }
-#react-chat-container .wf-composer-textarea:focus-visible { outline: 0; }
 #react-chat-container .wf-composer-textarea.is-native-sizing {
   field-sizing: content;
   min-height: 1lh;
@@ -1726,7 +1753,6 @@
   font: inherit;
   font-size: 14px;
 }
-#react-chat-container .wf-sidebar-search-input:focus-visible { outline: 0; }
 #react-chat-container .wf-sidebar-search-input::-webkit-search-cancel-button { display: none; }
 #react-chat-container .wf-sidebar-search-input::placeholder { color: var(--wf-text); opacity: 1; }
 #react-chat-container .wf-sidebar-controls {
@@ -2334,6 +2360,7 @@
   #react-chat-container .wf-sidebar-row.is-current,
   #react-chat-container .wf-sidebar-tab.is-active { outline: 2px solid Highlight; outline-offset: -2px; }
   #react-chat-container .wf-field-control:focus { outline: 2px solid Highlight; }
+  #react-chat-container#react-chat-container .wf-composer-textarea:focus-visible { outline: 2px solid Highlight !important; }
 }
 
 /* Fingers need more room than a mouse pointer. */

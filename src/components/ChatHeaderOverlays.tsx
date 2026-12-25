@@ -221,6 +221,12 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
       tabIndex={-1}
       style={{ top: pos.top, left: pos.left, minWidth: 216 }}
       onKeyDown={moveMenuFocus}
+      onClick={(event) => {
+        if (!(event.target as Element).closest('button')) return;
+        // A dialog opened by the item returns the focus to what has it now.
+        anchorEl.focus();
+        onClose();
+      }}
     >
       {hasTranscript && (
         <>

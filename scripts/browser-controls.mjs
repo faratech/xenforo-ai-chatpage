@@ -153,6 +153,38 @@ export async function printedSources(browser, origin, openPage) {
   } finally { await context.close(); }
 }
 
+/** The forum's own rules hid the chat on paper and drew a frame inside the message box. */
+export async function forumStyles(browser, origin, openPage) {
+  const conversations = histories(14);
+  const rows = Object.values(conversations)[0].messages;
+  rows[rows.length - 1].rawContent += '\n\n```powershell\n' + 'Get-WinEvent -LogName System | '.repeat(12) + '\n```';
+  const { context, errors } = await prepare(browser, { conversations });
+  try {
+    const page = await openPage(context);
+    await page.setViewportSize({ width: 900, height: 700 });
+    await page.goto(origin + '/pages/ai/?conversation=' + fixtureId(0));
+    const outline = target => target.evaluate(e => { e.focus(); return globalThis.getComputedStyle(e).outlineStyle; });
+    await page.locator('.wf-code-block pre').last().waitFor();
+    await page.waitForFunction(count => globalThis.document.querySelectorAll('[role=log] article').length >= count, rows.length);
+    assert.equal(await outline(page.locator(composer)), 'none', 'the message box marks the focus on its own border');
+    await page.keyboard.press('Tab');
+    assert.notEqual(await page.evaluate(() => globalThis.getComputedStyle(globalThis.document.activeElement).outlineStyle), 'none');
+    await page.emulateMedia({ media: 'print' });
+    const paper = await page.evaluate(() => {
+      const { document } = globalThis;
+      const articles = [...document.querySelectorAll('[role=log] article')].map(e => e.getBoundingClientRect());
+      const code = [...document.querySelectorAll('.wf-code-block pre')].at(-1);
+      return { shown: articles.filter(box => box.height > 0).length, all: articles.length,
+        end: articles.at(-1).bottom + globalThis.scrollY, height: document.documentElement.scrollHeight,
+        hiddenCode: code.scrollWidth - code.clientWidth };
+    });
+    assert.ok(paper.all >= rows.length && paper.shown === paper.all, 'every message must print: ' + JSON.stringify(paper));
+    assert.ok(paper.height >= paper.end - 1 && paper.height > 1000, 'the page must be as long as the chat: ' + JSON.stringify(paper));
+    assert.ok(paper.hiddenCode <= 1, 'a long command must wrap on paper: ' + JSON.stringify(paper));
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+}
+
 /** A reader who scrolls up must not be pulled back by the answer still arriving. */
 export async function scrollUpWhileStreaming(browser, origin, openPage) {
   const lines = Array.from({ length: 600 }, (_, i) => 'Line ' + i + ' of a long answer about Windows Update.\n\n');

@@ -450,11 +450,12 @@ export const mergeStores = (local: ChatStoreV5, remote: ChatStoreV5): ChatStoreV
     const draftWinner = (conversation.draftUpdatedAt ?? 0) > (existing.draftUpdatedAt ?? 0)
       ? conversation
       : existing;
-    const cloudWinner = generation !== 0 ? contentWinner : (conversation.cloudRevision ?? 0) > (existing.cloudRevision ?? 0)
-      ? conversation
-      : existing;
     const metadataWinner = selectMetadataWinner(existing, conversation);
     const otherContent = contentWinner === existing ? conversation : existing;
+    // A transcript keeps the account revision it was built on. With a newer one
+    // the account would accept a save that lacks another device's messages.
+    const cloudWinner = !generation && (otherContent.cloudRevision ?? 0) > (contentWinner.cloudRevision ?? 0)
+      && sameTranscript(otherContent, contentWinner) ? otherContent : contentWinner;
     const answer = latestAnswer(contentWinner.messages);
     const result = contentWinner.localOutcome ?? (!generation && latestAnswer(otherContent.messages)?.rawContent === answer?.rawContent
       ? otherContent.localOutcome : undefined);
@@ -474,9 +475,7 @@ export const mergeStores = (local: ChatStoreV5, remote: ChatStoreV5): ChatStoreV
       cloudUpdatedAt: cloudWinner.cloudUpdatedAt,
       cloudTitle: cloudWinner.cloudTitle,
       cloudReadAt: Math.max(existing.cloudReadAt ?? 0, conversation.cloudReadAt ?? 0) || undefined,
-      cloudSyncedLocalUpdatedAt: cloudWinner.cloudSyncedLocalUpdatedAt === contentWinner.updatedAt
-        && contentWinner !== cloudWinner && !sameTranscript(contentWinner, cloudWinner)
-        ? undefined : cloudWinner.cloudSyncedLocalUpdatedAt,
+      cloudSyncedLocalUpdatedAt: cloudWinner.cloudSyncedLocalUpdatedAt,
       pinnedAt: metadataWinner.pinnedAt,
       archivedAt: metadataWinner.archivedAt,
       metadataRevision: metadataWinner.metadataRevision,

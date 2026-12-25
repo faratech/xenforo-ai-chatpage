@@ -184,14 +184,16 @@ export default defineConfig(({ command, mode }) => {
               // shell first choice of shared code, then the composer. Menus,
               // rich text and the rest of MUI can arrive independently.
               { name: 'app', priority: 10, test: /\/src\/index\.tsx$/ },
-              { name: 'ChatWindow', priority: 5, test: /\/src\/components\/ChatWindow\.tsx$/ },
+              // Message and the menus share the menu keys. In Message, the menus
+              // would make an empty chat download the rich text renderer.
+              { name: 'ChatWindow', priority: 5, test: /\/src\/(components\/ChatWindow\.tsx|utils\/menuFocus\.ts)$/ },
               // A forum worker can claim the page between a modulepreload
               // and its import. Ship Markdown with its lazy renderer so
               // WebKit never downloads the parser twice during that handoff.
               { name: 'Message', test: /\/src\/(?:components\/Message\.tsx|utils\/helpers\.ts)$/ },
               {
                 name: 'panels',
-                test: /\/src\/(components\/(chatPanels\.ts|ConversationSidebar\.tsx|ChatHeaderOverlays\.tsx)|utils\/menuFocus\.ts)$/,
+                test: /\/src\/components\/(chatPanels\.ts|ConversationSidebar\.tsx|ChatHeaderOverlays\.tsx)$/,
                 includeDependenciesRecursively: false,
               },
               // The file picker and every modal dialog share these primitives. Keep

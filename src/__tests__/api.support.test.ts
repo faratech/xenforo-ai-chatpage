@@ -35,7 +35,7 @@ describe('turn details and branches', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(Array.from({ length: Math.ceil(frames.length / 13) }, (_, index) => frames.slice(index * 13, index * 13 + 13)))));
     const result = await ChatAPI.sendMessage('Help', { onDetails, onActivity });
     expect(result.text).toBe('The answer');
-    expect(result.details).toMatchObject({ context: { mode: 'chat', history_items: 2 }, evidence: [{ id: 'ev_1' }] });
+    expect(result.details).toEqual({ evidence: [expect.objectContaining({ id: 'ev_1' })] });
     expect(onDetails).toHaveBeenCalled();
     expect(onActivity).toHaveBeenLastCalledWith(expect.arrayContaining([expect.objectContaining({ id: 'tool_1', state: 'failed' })]));
     expect(JSON.stringify(onActivity.mock.calls)).not.toContain('private raw error');
@@ -84,6 +84,7 @@ describe('turn details and branches', () => {
     expect(requests[0]).not.toHaveProperty('history');
     expect(requests[1]!.history).toEqual(history);
     expect(requests[2]!.history).toEqual(history);
+    expect(requests.map(request => request.reset_conversation)).toEqual([undefined, true, true]);
     expect(vi.mocked(fetch).mock.calls.map(call => new Headers(call[1]?.headers).get('X-WF-Turn-Id'))).toEqual(Array(3).fill(options.turnId));
   });
 

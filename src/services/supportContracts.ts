@@ -44,18 +44,7 @@ export interface ChatEvidence {
   attachment_id?: string;
 }
 
-export interface ChatContext {
-  mode: 'chat';
-  included_attachment_ids: string[];
-  history_items: number;
-  history_limit: number;
-  history_item_bytes: number;
-  recovery_used?: boolean;
-  history_truncated?: boolean;
-}
-
 export interface ChatResponseDetails {
-  context?: ChatContext;
   evidence?: ChatEvidence[];
 }
 
@@ -100,25 +89,10 @@ export const normalizeEvidence = (value: unknown): ChatEvidence[] => {
   });
 };
 
-export const normalizeChatContext = (value: unknown): ChatContext | undefined => {
-  if (!record(value) || value.mode !== 'chat') return undefined;
-  if (!integer(value.history_items, 250) || !integer(value.history_limit, 250) || !integer(value.history_item_bytes, 32768)) return undefined;
-  return {
-    mode: 'chat',
-    included_attachment_ids: Array.isArray(value.included_attachment_ids) ? value.included_attachment_ids.map(id).filter((v): v is string => Boolean(v)).slice(0, 8) : [],
-    history_items: value.history_items, history_limit: value.history_limit, history_item_bytes: value.history_item_bytes,
-    ...(typeof value.recovery_used === 'boolean' ? { recovery_used: value.recovery_used } : {}),
-    ...(typeof value.history_truncated === 'boolean' ? { history_truncated: value.history_truncated } : {}),
-  };
-};
-
 export const normalizeResponseDetails = (value: unknown): ChatResponseDetails | undefined => {
   if (!record(value)) return undefined;
-  const context = normalizeChatContext(value.context);
   const evidence = normalizeEvidence(value.evidence);
-  return context || evidence.length ? {
-    ...(context ? { context } : {}), ...(evidence.length ? { evidence } : {}),
-  } : undefined;
+  return evidence.length ? { evidence } : undefined;
 };
 
 export const normalizeCapabilities = (value: unknown): ChatCapabilities => {

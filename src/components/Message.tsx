@@ -19,6 +19,7 @@ import {
   splitStreamingMarkdown,
 } from '../utils/helpers';
 import { ASSISTANT_NAME } from '../config/brand';
+import { focusFirstMenuItem, moveMenuFocus } from '../utils/menuFocus';
 import { loadOptionalModule } from '../services/lazyImport';
 const MessageOverlays = lazy(() => loadOptionalModule(async () => {
   const module = await import('./MessageOverlays');
@@ -664,6 +665,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
       menu.style.transform = `translateX(${shift}px)`;
     };
     fit();
+    focusFirstMenuItem(menu);
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
     observer?.observe(pane);
     return () => observer?.disconnect();
@@ -964,7 +966,6 @@ export const Message = memo<MessageComponentProps>(({ msg,
 
   const handleCopyPermalink = useCallback(async () => {
     if (!onCopyPermalink) return;
-    setActionsMenuAnchor(null);
     try {
       await onCopyPermalink(msg.id);
       setActionAnnouncement('Link to message copied.');
@@ -1079,7 +1080,18 @@ export const Message = memo<MessageComponentProps>(({ msg,
             </button>
           </Tooltip>
           {actionsMenuAnchor && (
-            <div id={actionsMenuId} role="menu" aria-label="Message actions" className="wf-msg-menu">
+            <div
+              id={actionsMenuId}
+              role="menu"
+              aria-label="Message actions"
+              className="wf-msg-menu"
+              onKeyDown={moveMenuFocus}
+              onClick={(event) => {
+                if (!(event.target as Element).closest('button')) return;
+                setActionsMenuAnchor(null);
+                actionsButtonRef.current?.focus();
+              }}
+            >
               {onCopyPermalink && (
                 <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={() => { void handleCopyPermalink(); }}>
                   <Icon name="link" />
@@ -1091,11 +1103,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
                   <div className="wf-menu-divider" role="separator" />
                   {(['resolved', 'unresolved'] as const).map(outcome => (
                     <button key={outcome} type="button" role="menuitem" className="wf-msg-menu-item"
-                      onClick={() => {
-                        setActionsMenuAnchor(null);
-                        actionsButtonRef.current?.focus();
-                        onOutcome(msg.id, outcome);
-                      }}>
+                      onClick={() => onOutcome(msg.id, outcome)}>
                       {outcome === 'resolved' ? 'Solved my problem' : 'Still unresolved'}
                     </button>
                   ))}
@@ -1103,7 +1111,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
                 </>
               )}
               {isUser && (isLastUserMessage || canBranch) && !isBusy && (
-                <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={() => { setActionsMenuAnchor(null); handleEdit(); }}>
+                <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={handleEdit}>
                   <Icon name="edit" />
                   <span>Edit message</span>
                 </button>
@@ -1114,7 +1122,6 @@ export const Message = memo<MessageComponentProps>(({ msg,
                   role="menuitem"
                   className="wf-msg-menu-item"
                   onClick={() => {
-                    setActionsMenuAnchor(null);
                     if (isSpeaking) onStopSpeaking?.();
                     else void onSpeak(msg.id, msg.rawContent);
                   }}

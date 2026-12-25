@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { composer, fixtureId, histories, launch, prepare, savedHistories, serve } from './browser-chat-fixture.mjs';
 import {
-  drawerKeyboard, failedSecurityDialog, keyboardSelect, offlineSettings, printedSources, leaveSharedChat, readAloudLongAfterTap, scrollUpWhileStreaming, twoTabsComeToRest,
+  drawerKeyboard, failedSecurityDialog, keyboardSelect, offlineSettings, forumStyles, printedSources, leaveSharedChat, readAloudLongAfterTap, scrollUpWhileStreaming, twoTabsComeToRest,
 } from './browser-controls.mjs';
-import { askPastTwelve, branchQuestionStaysPut, longChatOpensAtOnce, placeKeptWhileAnswering, readingPlace } from './browser-reading-place.mjs';
+import { askPastTwelve, branchQuestionStaysPut, longChatOpensAtOnce, placeKeptWhileAnswering, readingPlace, reducedMotionQuestion, stepsDoNotMoveThePage } from './browser-reading-place.mjs';
 import { finishedAnswerStaysPut, smallScreens, typeOnReturn } from './browser-shell.mjs';
 import { checkChatNavigation } from './browser-ui-navigation.mjs';
 
@@ -668,7 +668,7 @@ async function restoreProvider(browser) {
     assert.equal(recover.id, fixtureId(0));
     assert.equal(resume.id, recover.id);
     assert.equal(resume.turn, recover.turn);
-    assert(!recover.reset);
+    assert.equal(recover.reset, true, 'the history starts the conversation over, so the server sends its files again');
     assert.deepEqual(recover.history, saved[0].messages.map(msg => ({
       role: msg.role === 'ai' ? 'assistant' : 'user', content: msg.rawContent,
     })));
@@ -1213,11 +1213,11 @@ try {
       await securityCheckRecovery(browser);
       await checkChatNavigation(browser, server.origin, fixturePage);
       await restoreHistory(browser);
-      for (const check of [offlineSettings, failedSecurityDialog, keyboardSelect, drawerKeyboard, printedSources, leaveSharedChat, scrollUpWhileStreaming, twoTabsComeToRest, readingPlace, placeKeptWhileAnswering, branchQuestionStaysPut, longChatOpensAtOnce, askPastTwelve, finishedAnswerStaysPut, smallScreens, typeOnReturn]) {
+      for (const check of [offlineSettings, failedSecurityDialog, keyboardSelect, drawerKeyboard, forumStyles, printedSources, leaveSharedChat, scrollUpWhileStreaming, twoTabsComeToRest, readingPlace, placeKeptWhileAnswering, branchQuestionStaysPut, longChatOpensAtOnce, askPastTwelve, reducedMotionQuestion, stepsDoNotMoveThePage, finishedAnswerStaysPut, smallScreens, typeOnReturn]) {
         await check(browser, server.origin, fixturePage);
       }
       if (name === 'chromium') await readAloudLongAfterTap(launch, server.origin, fixturePage);
-      console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus, history restore, offline dialogs, keyboard controls, printed sources, leaving a shared chat, reading aloud, reader scrolling, two tabs at rest, reading position, long chats, finished answers, small screens and typing on return passed');
+      console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus, history restore, offline dialogs, keyboard controls, forum styles, printed sources, leaving a shared chat, reading aloud, reader scrolling, two tabs at rest, reading position, long chats, finished answers, small screens and typing on return passed');
     } finally {
       await browser.close();
     }

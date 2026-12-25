@@ -600,15 +600,17 @@ const MARKDOWN_PURIFY_CONFIG = {
 const plainTextParagraph = (text: string): string => `<p class="wf-plain-text">${escapeHtml(text)}</p>`;
 
 const USER_FENCE = /^ {0,3}(`{3,})([^`\n]*)\n([\s\S]*?)^ {0,3}\1`*[ \t]*$/gm;
-const USER_URL = /https?:\/\/[^\s<>"]+/gi;
+const USER_URL = /https?:\/\/(?:(?!\[\/)[^\s<>"`“”])+/gi;
 
 const linkUserText = (text: string): string => {
   let html = '';
   let from = 0;
   for (const match of text.matchAll(USER_URL)) {
     let url = match[0].replace(/[.,;:!?'*_~]+$/, '');
-    // "(see https://example.com)": the bracket belongs to the sentence.
-    while (url.endsWith(')') && url.split(')').length > url.split('(').length) url = url.slice(0, -1).replace(/[.,;:!?]+$/, '');
+    // "(see https://example.com)" and "[https://example.com]": the bracket belongs to the sentence.
+    for (const [open, close] of ['()', '[]']) {
+      while (url.endsWith(close) && url.split(close).length > url.split(open).length) url = url.slice(0, -1).replace(/[.,;:!?]+$/, '');
+    }
     if (!parseHttpUrl(url)) continue;
     html += `${escapeHtml(text.slice(from, match.index))}<a ${linkAttributes(url)}>${escapeHtml(url)}</a>`;
     from = match.index + url.length;

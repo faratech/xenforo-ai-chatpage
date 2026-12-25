@@ -14,8 +14,10 @@ export function serializeConversationHistory(messages: readonly Message[]): Chat
   if (!messages.some(message => message.role === 'user')) return [];
   const history: ChatMessageHistoryItem[] = [];
   let buffer: Uint8Array | undefined;
-  for (let i = messages.length - 1; i >= 0 && history.length < HISTORY_CONTEXT_ITEMS; i--) {
+  for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
+    // The server seeds the last 20 messages, but sends the files of all of them again.
+    if (history.length >= HISTORY_CONTEXT_ITEMS && !message.attachments) continue;
     if (message.status === 'failed' || message.status === 'sending' || !isTranscriptMessage(message)) continue;
     const text = message.rawContent.trim();
     if (i === 0 && message.role === 'ai' && text.startsWith('Welcome to WindowsForum.com')) continue;
@@ -31,7 +33,7 @@ export function serializeConversationHistory(messages: readonly Message[]): Chat
         content = content.slice(0, read) + HISTORY_TRUNCATION_MARKER;
       }
     }
-    history.push({ role: message.role === 'ai' ? 'assistant' : 'user', content });
+    history.push({ role: message.role === 'ai' ? 'assistant' : 'user', content, attachments: message.attachments });
   }
   return history.reverse();
 }

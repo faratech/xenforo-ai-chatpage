@@ -82,6 +82,7 @@ import {
 } from '../services/api';
 import { ChatWindow } from '../components/ChatWindow';
 import { Message } from '../components/Message';
+import { NativeDialog } from '../components/NativeDialog';
 
 // jsdom evaluates CSS at 1024 px. Match the sidebar tests by raising md for
 // the mobile case so the CSS and mocked media query select the same drawer.
@@ -661,6 +662,142 @@ describe('interrupted-turn resynchronization', () => {
     expect(options.history).toContainEqual({ role: 'assistant', content: 'Partial answer' });
     expect(options.history).toContainEqual({ role: 'user', content: 'Interrupted question' });
   });
+
+  it('sends the files of earlier messages with the history of a chat opened on another device', async () => {
+    const attachments = [{ id: `att_${'a'.repeat(32)}`, name: 'setupact.log', mime: 'text/plain', size: 9 }];
+    localStorage.setItem('chat_store:v5:member_files', JSON.stringify({
+      version: 5, tombstones: {}, pendingServerDeletions: {}, trimmed: {},
+      conversations: { conv_files: {
+        id: 'conv_files', title: 'Setup log', createdAt: 1, updatedAt: 2, needsServerResync: true,
+        messages: [
+          { id: 'q1', role: 'user', rawContent: 'What is wrong here?', timestamp: 1, status: 'complete', attachments },
+          { id: 'a1', role: 'ai', rawContent: 'Line 900 fails.', timestamp: 2, status: 'complete' },
+        ],
+      } },
+    }));
+    localStorage.setItem('current_conversation_id:v5:member_files', 'conv_files');
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="member_files" />);
+    await screen.findByText('Line 900 fails.');
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'It is a driver.', annotations: [] });
+    sendText('What does line 900 say?');
+    await screen.findByText('It is a driver.');
+    const options = apiMocks.sendMessage.mock.lastCall?.[1];
+    expect(options).toMatchObject({ resetConversation: true, attachmentIds: [] });
+    expect(options.history[0]).toEqual({ role: 'user', content: 'What is wrong here?', attachments });
+  });
+
+  it('sends and stores a pasted text without the characters the account refuses', async () => {
+    renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+    await screen.findByPlaceholderText(/Describe the problem|Reply/);
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Try\u0000 this.', annotations: [] });
+    sendText('No boot\u000bblue screen \u001b[31mERROR');
+    await screen.findByText('Try this.');
+    expect(apiMocks.sendMessage.mock.lastCall?.[0]).toBe('No boot\nblue screen [31mERROR');
+    await waitFor(() => expect(apiMocks.upsertSavedConversation.mock.lastCall?.[0].messages.slice(-2)
+      .map((message: { rawContent: string }) => message.rawContent))
+      .toEqual(['No boot\nblue screen [31mERROR', 'Try this.']), { timeout: 4000 });
+  });
+
+  it('starts a branch over on the server at once, which has no conversation for it yet', async () => {
+    apiMocks.getChatCapabilities.mockResolvedValue({ success: true, version: 1, features: { diagnostics: false, branches: true }, limits: {} });
+    await bootWithExchange();
+    apiMocks.forkConversation.mockImplementation(async ({ sourceConversationId }) => ({
+      success: true, attachments: [], conversation: {
+        ...apiMocks.upsertSavedConversation.mock.lastCall![0], id: `${sourceConversationId}_branch`, title: 'Branch',
+        revision: 1, metadata_revision: 0, pinned_at: null, archived_at: null, created_at: Date.now(), updated_at: Date.now(),
+      },
+    }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chat actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Branch to new chat' }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText(/Created an alternate approach/).length).toBeGreaterThan(0), { timeout: 4000 });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Another way', annotations: [] });
+    sendText('Try another way');
+    await screen.findByText('Another way');
+    expect(apiMocks.sendMessage.mock.lastCall?.[1]).toMatchObject({ resetConversation: true });
+  });
+});
+
+describe('menus and dialogs from the keyboard', () => {
+  it.each(['Rename', 'Export conversation', 'Chat settings', 'Account data', 'Clear messages', 'Delete chat'])(
+    'returns the focus to Chat actions after %s', async item => {
+      await bootWithExchange();
+      const button = screen.getByRole('button', { name: 'Chat actions' });
+      fireEvent.click(button);
+      fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+      await screen.findByRole('dialog');
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(button).toHaveFocus();
+    });
+
+  it('goes to the messages when nothing had the focus before the dialog', () => {
+    const dialog = (open: boolean) => (
+      <>
+        <div role="region" className="chat-messages-container" tabIndex={0} />
+        <NativeDialog open={open} aria-label="Security check"><button type="button">Cancel</button></NativeDialog>
+      </>
+    );
+    const { rerender } = render(dialog(false));
+    expect(document.body).toHaveFocus();
+    rerender(dialog(true));
+    expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
+    rerender(dialog(false));
+    expect(screen.getByRole('region')).toHaveFocus();
+  });
+
+  it('moves through the message menu with the arrow keys', async () => {
+    await bootWithExchange();
+    const button = screen.getAllByRole('button', { name: 'Message actions' }).slice(-1)[0];
+    fireEvent.click(button);
+    const items = screen.getAllByRole('menuitem');
+    expect(items.length).toBeGreaterThan(1);
+    expect(items[0]).toHaveFocus();
+    fireEvent.keyDown(items[0], { key: 'ArrowDown' });
+    expect(items[1]).toHaveFocus();
+    fireEvent.keyDown(items[1], { key: 'Home' });
+    expect(items[0]).toHaveFocus();
+    fireEvent.keyDown(items[0], { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+  });
+});
+
+describe('a question that was not sent', () => {
+  it('is replaced when the same question is sent again', async () => {
+    await bootWithExchange();
+    const refused = new APIError('Refused', { status: 400, code: 'refused', retryable: false });
+    apiMocks.sendMessage.mockRejectedValueOnce(refused);
+    sendText('Second question');
+    await screen.findByText(/Not sent/);
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Second answer', annotations: [] });
+    sendText('Second question');
+    await screen.findByText('Second answer');
+    expect(messageParagraphs('Second question')).toHaveLength(1);
+    expect(screen.queryByText(/Not sent/)).not.toBeInTheDocument();
+    expect(messageParagraphs('First answer')).toHaveLength(1);
+  });
+
+  it('stays when another question follows', async () => {
+    await bootWithExchange();
+    apiMocks.sendMessage.mockRejectedValueOnce(new APIError('Refused', { status: 400, code: 'refused', retryable: false }));
+    sendText('Second question');
+    await screen.findByText(/Not sent/);
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Third answer', annotations: [] });
+    sendText('Third question');
+    await screen.findByText('Third answer');
+    expect(messageParagraphs('Second question')).toHaveLength(1);
+  });
+
+  it('is reported at once when the wait would be long', async () => {
+    await bootWithExchange();
+    apiMocks.sendMessage.mockRejectedValueOnce(new APIError('Busy', { status: 429, code: 'upstream_http_error', retryable: true, retryAfterMs: 900_000 }));
+    sendText('Second question');
+    await screen.findByText(/Not sent/);
+    expect(apiMocks.sendMessage).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('composer work', () => {
@@ -977,6 +1114,40 @@ describe('retrying an earlier failed message', () => {
   });
 });
 
+describe('a Retry that comes to nothing', () => {
+  it.each(['fails', 'is stopped', 'is cut off by a reload'])('keeps what another tab added meanwhile when it %s', async how => {
+    await bootWithExchange('42');
+    apiMocks.sendMessage.mockRejectedValueOnce(new APIError('Server error.', { status: 500, retryable: false }));
+    sendText('Failed question');
+    const retry = await screen.findByLabelText('Retry message');
+    let fail!: (error: Error) => void;
+    apiMocks.sendMessage.mockImplementationOnce((_message: string, options: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
+      fail = reject;
+      options.signal.addEventListener('abort', () => reject(new StreamCancelledError('cancelled', '')), { once: true });
+    }));
+    fireEvent.click(retry);
+    await screen.findByLabelText('Stop generation');
+    await waitFor(() => expect(Object.values(readStore('42').conversations)[0].messages.some(message => message.status === 'failed')).toBe(false));
+    const key = 'chat_store:v5:42';
+    const store = readStore('42');
+    const chat = Object.values(store.conversations)[0];
+    const later = Date.now() + 1000;
+    chat.messages.push({ id: 'msg_other_tab', role: 'user', rawContent: 'Asked in the other tab', timestamp: later, status: 'complete' });
+    chat.updatedAt = later;
+    const newValue = JSON.stringify(store);
+    localStorage.setItem(key, newValue);
+    await act(async () => { window.dispatchEvent(new StorageEvent('storage', { key, newValue })); });
+    await screen.findByText('Asked in the other tab');
+    if (how === 'fails') await act(async () => { fail(new APIError('Server error.', { status: 500, retryable: false })); });
+    else if (how === 'is stopped') fireEvent.click(screen.getByLabelText('Stop generation'));
+    else fireEvent(window, new Event('pagehide'));
+    await waitFor(() => expect(texts()).toEqual(['First question', 'First answer', 'Failed question', 'Asked in the other tab']));
+    expect(Object.values(readStore('42').conversations)[0].messages.filter(message => message.status === 'failed')).toHaveLength(1);
+  });
+  const texts = () => Object.values(readStore('42').conversations)[0].messages.slice(-4).map(message => message.rawContent)
+    .filter(text => !text.startsWith('Hello') && !text.startsWith('Welcome'));
+});
+
 describe('the name of a chat', () => {
   const rename = async (from: string, to: string) => {
     fireEvent.click(await screen.findByLabelText('Actions for ' + from));
@@ -1011,15 +1182,81 @@ describe('the name of a chat', () => {
     await waitFor(() => expect(names('guest_named_retry')).toEqual(['Printer project']));
   });
 
-  it('follows an edited first question', async () => {
+  it('stays when the first question needs a security check', async () => {
+    let solved!: (token: string) => void;
+    window.turnstile = { render: vi.fn((_selector, config) => { solved = config.callback; return 'widget-named'; }), reset: vi.fn(), remove: vi.fn() };
+    await bootWithExchange('guest_named_check');
+    fireEvent.click(screen.getAllByRole('button', { name: /New chat/i })[0]);
+    await rename('New Chat', 'Printer project');
+    apiMocks.sendMessage.mockRejectedValueOnce(new CaptchaRequiredError())
+      .mockResolvedValueOnce({ text: 'Second answer', annotations: [] });
+    sendText('Why is it offline?');
+    await waitFor(() => expect(solved).toBeTypeOf('function'));
+    await act(async () => { solved('token'); });
+    await screen.findByText('Second answer');
+    await waitFor(() => expect(names('guest_named_check').sort()).toEqual(['First question', 'Printer project']));
+  });
+
+  it.each([false, true])('follows an edited first question (security check: %s)', async check => {
+    let solved!: (token: string) => void;
+    window.turnstile = { render: vi.fn((_selector, config) => { solved = config.callback; return 'widget-edit'; }), reset: vi.fn(), remove: vi.fn() };
     await bootWithExchange('guest_named_edit');
     fireEvent.click(within(screen.getByRole('article', { name: 'Member message' })).getByRole('button', { name: 'Message actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Edit message' }));
     fireEvent.change(screen.getByLabelText('Edit message'), { target: { value: 'A better question' } });
+    if (check) apiMocks.sendMessage.mockRejectedValueOnce(new CaptchaRequiredError());
     apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Second answer', annotations: [] });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    if (check) {
+      await waitFor(() => expect(solved).toBeTypeOf('function'));
+      await act(async () => { solved('token'); });
+    }
     await screen.findByText('Second answer');
     await waitFor(() => expect(names('guest_named_edit')).toContain('A better question'));
+  });
+});
+
+describe('an answer that is being written', () => {
+  type Options = { onChunk: (text: string, annotations: []) => void; onActivity: (steps: { id: string; label: string; state: string }[]) => void };
+  const begin = async () => {
+    await bootWithExchange('42');
+    let finish!: () => void;
+    apiMocks.sendMessage.mockImplementationOnce((_content: string, options: Options) => {
+      options.onActivity([{ id: 'a', label: 'Searching WindowsForum', state: 'done' }]);
+      options.onChunk('First half', []);
+      return new Promise(resolve => { finish = () => resolve({ text: 'First half and the rest', annotations: [] }); });
+    });
+    sendText('Second question');
+    const row = (await screen.findByText('First half')).closest('article')!.id;
+    return { row, finish: () => act(async () => { finish(); }) };
+  };
+  const rows = () => Object.values(readStore('42').conversations)[0].messages.map(message => 'wf-message-' + message.id);
+
+  // The reader's place in the chat is kept under the name of the row.
+  it('keeps the name of its row when it is finished', async () => {
+    const { row, finish } = await begin();
+    await finish();
+    expect((await screen.findByText('First half and the rest')).closest('article')!.id).toBe(row);
+    await waitFor(() => expect(rows().slice(-1)).toEqual([row]));
+  });
+
+  it.each(['stopped', 'cut off by a reload'])('keeps the name of its row when it is %s', async how => {
+    const { row } = await begin();
+    if (how === 'stopped') fireEvent.click(screen.getByLabelText('Stop generation'));
+    else fireEvent(window, new Event('pagehide'));
+    await waitFor(() => expect(rows().slice(-1)).toEqual([row]));
+  });
+
+  it('leaves the list of steps open when it is finished', async () => {
+    const { finish } = await begin();
+    const steps = () => screen.getByRole('button', { name: /1 step/ });
+    fireEvent.click(steps());
+    expect(steps()).toHaveAttribute('aria-expanded', 'true');
+    await finish();
+    await screen.findByText('First half and the rest');
+    expect(steps()).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(steps());
+    expect(steps()).toHaveAttribute('aria-expanded', 'false');
   });
 });
 
@@ -1120,6 +1357,15 @@ describe('one chat on two devices', () => {
     await waitFor(() => expect(uploads().map(upload => upload.messages)).toEqual([['q1', 'a1', 'q2', 'a2', 'resent']]), { timeout: 4000 });
   });
 
+  it('keeps a question that failed on the other device, also when it is older than this copy', async () => {
+    const failed = { ...row('failed', 'user', 'My long question from the phone', 2_900), status: 'failed' };
+    account(record({ revision: 4, updated_at: 4_000, messages: [...original, failed] }));
+    device({ updatedAt: 5_000, messages: [...original, row('local', 'user', 'Another question', 5_000)] });
+    open();
+    await waitFor(() => expect(uploads().map(upload => upload.messages)).toEqual([['q1', 'a1', 'failed', 'local']]), { timeout: 4000 });
+    expect(screen.getByText('My long question from the phone')).toBeInTheDocument();
+  });
+
   it.each([
     ['the other device', { title: 'Shared chat' }, 'Renamed on the phone', 'Renamed on the phone'],
     ['this device', { title: 'Renamed here' }, 'Shared chat', 'Renamed here'],
@@ -1174,14 +1420,15 @@ describe('one chat on two devices', () => {
   });
 
   it.each([
-    ['failed on both devices', { ...row('theirs', 'user', 'Try this', 2_950), status: 'failed' }, 2_900],
-    ['was answered there earlier', row('theirs', 'user', 'Try this', 3_500), 8_900],
-  ])('keeps a failed question that %s', async (_name, theirs, failedAt) => {
+    ['failed on both devices', { ...row('theirs', 'user', 'Try this', 2_950), status: 'failed' }, 2_900, ['theirs']],
+    ['was answered there earlier', row('theirs', 'user', 'Try this', 3_500), 8_900, ['theirs', 'mine']],
+  ])('keeps a failed question that %s once', async (_name, theirs, failedAt, kept) => {
     const failed = { ...row('mine', 'user', 'Try this', failedAt), status: 'failed' };
     account(record({ revision: 4, updated_at: 4_000, messages: [...original, theirs] }));
     device({ updatedAt: 9_000, cloudSyncedLocalUpdatedAt: 3_000, messages: [...original, failed] });
     open();
-    await waitFor(() => expect(uploads()[0]?.messages).toContain('mine'), { timeout: 4000 });
+    await waitFor(() => expect(readStore('42').conversations.conv_shared.messages.map(message => message.id)).toEqual(['q1', 'a1', ...kept]), { timeout: 4000 });
+    expect(readStore('42').conversations.conv_shared.messages.slice(-1)[0]).toMatchObject({ rawContent: 'Try this', status: 'failed' });
   });
 
   it('keeps a message that has only just failed here, also when this clock runs slow', async () => {
@@ -1191,6 +1438,51 @@ describe('one chat on two devices', () => {
     open();
     await waitFor(() => expect(uploads().map(upload => upload.messages)).toEqual([['q1', 'a1', 'q2', 'a2', 'failed']]), { timeout: 4000 });
   });
+
+  it('does not take a save of its own as proof for the copy that another tab wrote meanwhile', async () => {
+    // This tab sends both questions. Before the account answers, the other tab, which has
+    // not seen the phone's question, finishes an answer and its newer copy arrives here.
+    const now = Date.now();
+    const desktop = [row('q3', 'user', 'Asked on the desktop', now - 2_000)];
+    account(record({ revision: 4, updated_at: now - 5_000, messages: [...original, ...phone] }));
+    device({ updatedAt: now - 2_000, messages: [...original, ...desktop] });
+    const save = apiMocks.upsertSavedConversation.getMockImplementation()!;
+    let accept!: () => void;
+    apiMocks.upsertSavedConversation.mockImplementationOnce((...args: unknown[]) => new Promise(resolve => { accept = () => resolve(save(...args)); }));
+    open();
+    await waitFor(() => expect(uploads()).toEqual([{ revision: 4, title: 'Shared chat', messages: ['q1', 'a1', 'q2', 'a2', 'q3'] }]), { timeout: 4000 });
+    account(record({ revision: 5, updated_at: now, messages: [...original, ...phone, ...desktop] }));
+    apiMocks.upsertSavedConversation.mockRejectedValueOnce(new APIError('changed', { status: 409, code: 'revision_conflict' }));
+    const store = readStore('42');
+    Object.assign(store.conversations.conv_shared, {
+      cloudRevision: 3, updatedAt: now + 1_000, messages: [...original, ...desktop, row('a3', 'ai', 'Answered on the desktop', now)],
+    });
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'chat_store:v5:42', newValue: JSON.stringify(store) })); });
+    await act(async () => { accept(); });
+    await waitFor(() => expect(uploads().slice(-1)[0].messages).toEqual(['q1', 'a1', 'q2', 'a2', 'q3', 'a3']), { timeout: 6000 });
+    expect(await screen.findByText('Answered on the phone')).toBeInTheDocument();
+    expect(screen.getByText('Answered on the desktop')).toBeInTheDocument();
+  }, 12_000);
+
+  it('does not bring back an answer that was replaced while its save was on the way', async () => {
+    const now = Date.now();
+    account(record());
+    device({ updatedAt: now - 2_000, messages: [...original, row('q3', 'user', 'Second question', now - 3_000), row('a3', 'ai', 'Old answer', now - 2_000)] });
+    const save = apiMocks.upsertSavedConversation.getMockImplementation()!;
+    let accept!: () => void;
+    apiMocks.upsertSavedConversation.mockImplementationOnce((...args: unknown[]) => new Promise(resolve => { accept = () => resolve(save(...args)); }));
+    open();
+    await waitFor(() => expect(uploads()).toHaveLength(1), { timeout: 4000 });
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'New answer', annotations: [] });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Regenerate response' }).slice(-1)[0]);
+    await screen.findByText('New answer');
+    await act(async () => { accept(); });
+    await waitFor(() => expect(uploads()).toHaveLength(2), { timeout: 4000 });
+    expect(uploads()[1].revision).toBe(4);
+    expect(uploads()[1].messages).not.toContain('a3');
+    await synced();
+    expect(screen.queryByText('Old answer')).toBeNull();
+  }, 12_000);
 
   it('keeps messages the other device added after this window last refreshed', async () => {
     const now = Date.now();

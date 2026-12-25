@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_CHAT_CAPABILITIES, normalizeCapabilities, normalizeChatContext,
+  DEFAULT_CHAT_CAPABILITIES, normalizeCapabilities,
   normalizeEvidence, normalizeLineage, normalizeResponseDetails,
 } from '../services/supportContracts';
 
@@ -31,11 +31,9 @@ describe('public support presentation contracts', () => {
     expect(result.limits.max_total_text_bytes).toBe(64);
   });
 
-  it('rejects malformed recovery context and incomplete branch lineage', () => {
-    expect(normalizeChatContext({ mode: 'chat', history_items: 2, history_limit: 250, history_item_bytes: 32768, raw_prompt: 'private' })).toEqual({ mode: 'chat', history_items: 2, history_limit: 250, history_item_bytes: 32768, included_attachment_ids: [] });
-    expect(normalizeChatContext({ mode: 'chat', history_items: Infinity })).toBeUndefined();
+  it('rejects incomplete branch lineage and the technical context of a reply', () => {
     expect(normalizeLineage({ parent_conversation_id: 'conv_1', fork_message_id: 'message_1' })).toBeUndefined();
     expect(normalizeLineage({ parent_conversation_id: 'conv_1', fork_message_id: 'message_1', family_id: 'conv_1', raw: 'private' })).toEqual({ parent_conversation_id: 'conv_1', fork_message_id: 'message_1', family_id: 'conv_1' });
-    expect(normalizeResponseDetails({ raw: 'private' })).toBeUndefined();
+    expect(normalizeResponseDetails({ raw: 'private', context: { mode: 'chat', history_items: 2 } })).toBeUndefined();
   });
 });

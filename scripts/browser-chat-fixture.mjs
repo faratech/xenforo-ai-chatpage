@@ -65,7 +65,10 @@ export async function serve(dist, { compress = true, preload = false, workerTest
             + '#react-chat-container .wf-app{height:auto}'
             // Forum-wide rules that reach into the app, restated by hand.
             + 'svg{fill:currentColor}button,input,select,textarea{font-family:serif}a{text-decoration:none}'
+            + '#XF[data-wf-shell="4.1"] :is(a,button,input,select,textarea,summary,[tabindex]):focus-visible{outline:3px solid #9f1d35!important;outline-offset:3px}'
+            + '@media print{div[class*="google-anno"]{display:none!important}}'
             + '</style></head>')
+          .replace(/<html/, '<html id="XF" data-wf-shell="4.1"')
           .replace('<body>', '<body><header class="p-header" style="height:70px"></header>')
         );
       }

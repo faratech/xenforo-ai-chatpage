@@ -715,6 +715,13 @@ describe('a question as it was typed', () => {
     ]);
   });
 
+  it.each([['`', '`'], ['[', ']'], ['(', ')'], ['**', '**'], ['“', '”'], ['[url]', '[/url]']])('leaves %s and %s around a web address out of the link', (before, after) => {
+    const text = `Is ${before}https://example.com/a?x[]=1${after} safe?`;
+    const host = render(text);
+    expect(host.textContent).toBe(text);
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('https://example.com/a?x[]=1');
+  });
+
   it('formats a closed code block and nothing else', () => {
     const host = render('Why does this fail?\r\n\r\n```powershell\r\nGet-Item "C:\\{x}"\r\n  <# ~~~ #>\r\n```\r\nThanks\n```\nnever closed');
     expect(host.querySelector('pre > code.language-powershell')?.textContent).toBe('Get-Item "C:\\{x}"\n  <# ~~~ #>\n');

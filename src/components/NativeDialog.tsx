@@ -38,7 +38,6 @@ export const NativeDialog: React.FC<NativeDialogProps> = ({
   children,
 }) => {
   const surfaceRef = useRef<HTMLDivElement | null>(null);
-  const returnFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
 
   useEffect(() => {
@@ -48,7 +47,6 @@ export const NativeDialog: React.FC<NativeDialogProps> = ({
   useEffect(() => {
     if (!open) return;
     const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    returnFocusRef.current = prev;
 
     const surface = surfaceRef.current;
     if (surface) {
@@ -93,13 +91,13 @@ export const NativeDialog: React.FC<NativeDialogProps> = ({
     document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      const target = returnFocusRef.current;
-      returnFocusRef.current = null;
       const active = document.activeElement;
-      const focusWasInsideOrBody = !active || active === document.body || surface?.contains(active);
-      if (target && target.isConnected && focusWasInsideOrBody) {
-        target.focus();
-      }
+      if (active && active !== document.body && !surface?.contains(active)) return;
+      // The security check opens after Send was disabled, which drops the focus.
+      // The messages get it then: the message box would open a phone's keyboard.
+      const target = prev !== document.body && prev?.isConnected ? prev
+        : document.querySelector<HTMLElement>('.chat-messages-container');
+      target?.focus();
     };
   }, [open]);
 

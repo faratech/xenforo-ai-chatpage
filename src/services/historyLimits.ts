@@ -16,9 +16,12 @@ export const isSaveIssue = (code: unknown): code is SaveIssue =>
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+/** The account refuses a message with a control character, and with it every later save of the chat. */
+export const storableText = (text: string): string => text.replace(/[\v\f]/g, '\n').replace(/[^\P{Cc}\t\n\r]/gu, '');
+
 /** wfChatProductCleanText: no controls, trimmed, cut to a UTF-8 byte limit. */
 function accountText(value: string, maxBytes: number, multiline = false): string {
-  const text = (multiline ? value.replace(/[^\P{Cc}\t\n\r]/gu, '') : value.replace(/\p{Cc}+/gu, ' ')).trim();
+  const text = (multiline ? storableText(value) : value.replace(/\p{Cc}+/gu, ' ')).trim();
   const bytes = encoder.encode(text);
   if (bytes.length <= maxBytes) return text;
   let end = maxBytes;
@@ -63,17 +66,15 @@ function accountActivity(item: StreamActivity): StreamActivity | null {
 /**
  * Citations and work steps come from the provider. The account refuses a
  * message over a malformed one, on every retry, and rewrites an overlong one so
- * that the save cannot be confirmed. Send them in the form it stores. The local
- * copy and all message text stay as they are.
+ * that the save cannot be confirmed. Send them in the form it stores. Message
+ * text only loses control characters. The local copy stays as it is.
  */
-export const accountMessages = (messages: readonly Message[]): Message[] => messages.map(message => {
-  if (!message.annotations?.length && !message.activities?.length) return message;
-  return {
-    ...message,
-    annotations: message.annotations?.map(accountAnnotation).filter(item => item !== null).slice(0, 20),
-    activities: message.activities?.map(accountActivity).filter(item => item !== null).slice(0, 20),
-  };
-});
+export const accountMessages = (messages: readonly Message[]): Message[] => messages.map(message => ({
+  ...message,
+  rawContent: storableText(message.rawContent),
+  annotations: message.annotations?.map(accountAnnotation).filter(item => item !== null).slice(0, 20),
+  activities: message.activities?.map(accountActivity).filter(item => item !== null).slice(0, 20),
+}));
 
 /** PHP strips controls from titles. Keep the full message unchanged and do
  * not split a UTF-16 pair in the generated single-line label. */

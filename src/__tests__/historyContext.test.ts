@@ -25,6 +25,19 @@ describe('turn context for reset and same-turn history recovery', () => {
     expect(serializeConversationHistory([row('Assistant only', 'ai')])).toEqual([]);
   });
 
+  it('names the files of every message, also of those before the last 20', () => {
+    const file = (id: string) => ({ id, name: `${id}.log`, mime: 'text/plain', size: 1 });
+    const failed = { ...row('Lost', 'user', 'failed'), attachments: [file('lost')] };
+    const history = serializeConversationHistory([
+      { ...row('What does this log say?'), attachments: [file('old')] }, row('An answer', 'ai'), failed,
+      ...Array.from({ length: 19 }, (_, index) => row(String(index))), { ...row('And this one?'), attachments: [file('new')] },
+    ]);
+    expect(history).toHaveLength(21);
+    expect(history.filter(item => item.attachments).map(item => [item.content, item.attachments])).toEqual([
+      ['What does this log say?', [file('old')]], ['And this one?', [file('new')]],
+    ]);
+  });
+
   it('keeps exactly 4,000 bytes and only truncates on complete Unicode code points', () => {
     const limit = '🌍'.repeat(1_000);
     const prefix = 'x'.repeat(3_986);

@@ -12,6 +12,72 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## 2026-12-25 — Files and long chats survive a change of device
+
+Issues #108 to #127.
+
+- A chat opened on another device started over on the server from its last 20
+  messages, without their files. If its last answer is complete, the server's
+  conversation matches the transcript, so the chat now simply goes on there. If
+  the server no longer has it, the existing `history_required` answer makes the
+  page send the history (#108).
+- After a stopped or failed answer the chat still has to start over. The history
+  now names the files of every message, also of those before the last 20, and the
+  server sends the ones that still exist again (#108).
+- A pasted vertical tab, form feed or terminal colour code kept a chat from being
+  saved to the account from then on. Such characters are now cleaned out when the
+  text is sent and in every message on its way to the account, so chats that were
+  stuck are saved again (#109).
+- A resend that carries the history always starts the server's conversation over.
+  Before, an automatic second attempt left out the flag, and with it the files.
+- Printing from the forum page gave an empty sheet. The forum hides everything
+  whose class contains `google-anno` on paper, and the chat's root has such a
+  class to keep ad scripts out. Its wrappers also cut the page at the height of
+  the window (#110). Long commands wrap on paper (#111).
+- The forum's focus rule, which is `!important`, drew a square frame inside the
+  message box and the chat search (#112). The browser fixture now carries both
+  forum rules, whose absence hid these faults.
+- The chat and message menus close in one place and give the focus back to their
+  button, so dialogs return there too. "Branch to new chat" left the menu open,
+  and closing a dialog lost the focus (#113, #114). The message menu follows the
+  arrow keys (#115).
+- A wait that the server names and that exceeds the 30 seconds for automatic
+  retries is reported at once instead of showing "Thinking…" for all of it. This
+  is a precaution: the server has not been seen to name such a wait (#116).
+- Sending the text of a failed last question again replaces it (#117).
+- File labels no longer touch the upper border of the message box (#118).
+- A question that could not be sent on one device disappeared when another device
+  continued the chat, if it was older than that device's last saved copy. It is now
+  dropped only when its text has been sent again (#119).
+- With reduced motion, the jump to a new question counted as the reader scrolling
+  down, and the page followed the end of the answer (#120). In Firefox a frame of
+  the answer could undo PageUp, which now stops following at once, as the wheel
+  does (#121).
+- `main.js` takes over an identity request that the forum page may have sent from its
+  head, before the stylesheets hold up the parser (#122). The head script follows in a
+  release of its own: next to an older `main.js`, which sends its own request, a new
+  guest would get two identities.
+- With a chat open in two tabs, a save could remove messages that another device had
+  added. `mergeStores` gave the transcript of one copy the newer account revision of
+  the other, so the account took a save that lacked them. A transcript now keeps the
+  revision it was built on; the save is refused and both copies are combined. In the
+  same way, the reply to a save no longer counts for a copy that another tab wrote
+  while the save was on its way and that was built on an older revision (#123).
+- Taking back a retry, edit or regenerated answer takes back that turn alone. It used
+  to restore the whole earlier list, without what another tab had asked since (#124).
+- An answer keeps one id from its first word until it is stored, whether it is
+  finished, stopped or cut off. The reading place and the open list of steps are kept
+  under that id, so both survive (#125, #126).
+- The question no longer drops when the list of steps folds. The space below it is
+  measured in the same frame, before the browser moves the pane (#126).
+- The security check no longer replaces a name the reader gave the chat, and a link
+  in a question ends before a closing backtick, bracket, curly quote or `[/url]` (#127).
+- The menu keys, which the message menu now uses too, are bundled with the chat
+  window. In the Message chunk they made every empty chat download the rich text
+  renderer; the startup limit in `verify-dist.mjs` refuses such a build.
+- Removed the technical context record of a reply (`chat.context`). It was read,
+  stored and exported, but nothing ever showed it.
+
 ## 2026-12-25 — Two open tabs come to rest
 
 Issues #103 to #107.

@@ -2260,6 +2260,22 @@ describe('authenticated history, feedback, and sharing', () => {
     });
   });
 
+  it.each([['complete', undefined], ['stopped', true]] as const)(
+    'continues a chat from another device whose last answer is %s', async (status, resetConversation) => {
+      const [question, answer] = savedConversation().messages;
+      mockCloudList(savedConversation({ messages: [question, { ...answer, status }] }));
+      renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
+      await screen.findByText('Cloud answer');
+      apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Continued', annotations: [] });
+      fireEvent.change(screen.getByLabelText('Type your message'), { target: { value: 'And then?' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+      await screen.findByText('Continued');
+      const options = apiMocks.sendMessage.mock.lastCall?.[1];
+      expect(options.resetConversation).toBe(resetConversation);
+      // Ready for a server that no longer has the conversation.
+      expect(options.history).toHaveLength(2);
+    });
+
   it('fetches a partial local transcript even with identical content and metadata revisions', async () => {
     const remote = savedConversation();
     mockCloudList(remote);

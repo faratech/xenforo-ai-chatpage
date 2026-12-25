@@ -419,11 +419,28 @@ describe('tombstones', () => {
       { ...emptyStore(), conversations: { c: saved } },
     ).conversations.c;
     expect(merged.title).toBe('New title');
-    expect(merged.cloudRevision).toBe(3);
+    expect(merged.cloudRevision).toBe(2);
     expect(merged.cloudSyncedLocalUpdatedAt).toBeUndefined();
   });
 
-  it('merges draft and transcript clocks independently across tabs', () => {
+  it('takes a newer revision only for the same transcript', () => {
+    // Revision 3 also holds a question from the reader's phone. With that number on
+    // this copy, the account would accept a save that lacks the question.
+    const message = (id: string, timestamp: number) => ({ id, role: 'user' as const, rawContent: id, timestamp, status: 'complete' as const });
+    const answered = conversation('c', 3000, { messages: [message('a', 1), message('desktop', 3)], cloudRevision: 2 });
+    const refreshed = conversation('c', 2000, { messages: [message('a', 1), message('phone', 2)], cloudRevision: 3, cloudSyncedLocalUpdatedAt: 2000 });
+    const merge = (local: typeof answered, remote: typeof answered) => mergeStores(
+      { ...emptyStore(), conversations: { c: local } }, { ...emptyStore(), conversations: { c: remote } },
+    ).conversations.c;
+    for (const merged of [merge(answered, refreshed), merge(refreshed, answered)]) {
+      expect(merged.messages.map(({ id }) => id)).toEqual(['a', 'desktop']);
+      expect(merged.cloudRevision).toBe(2);
+    }
+    expect(merge(answered, { ...answered, cloudRevision: 3, cloudSyncedLocalUpdatedAt: 3000 }))
+      .toMatchObject({ cloudRevision: 3, cloudSyncedLocalUpdatedAt: 3000 });
+  });
+
+  it('merges the draft independently, and keeps the revision with its transcript', () => {
     const localConversation = conversation('conv_a', 1_000, {
       title: 'older transcript',
       draft: 'newer local draft',
@@ -450,9 +467,9 @@ describe('tombstones', () => {
     expect(merged.conversations.conv_a.draft).toBe('newer local draft');
     expect(merged.conversations.conv_a.draftUpdatedAt).toBe(4_000);
     expect(merged.conversations.conv_a).toMatchObject({
-      cloudRevision: 8,
-      cloudUpdatedAt: 3_500,
-      cloudSyncedLocalUpdatedAt: 1_000,
+      cloudRevision: 4,
+      cloudUpdatedAt: 3_000,
+      cloudSyncedLocalUpdatedAt: 3_000,
     });
   });
 

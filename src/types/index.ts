@@ -185,6 +185,8 @@ export interface StreamingResponse {
 export interface ChatMessageHistoryItem {
   role: 'user' | 'assistant';
   content: string;
+  /** A reset starts a new provider conversation, which needs these files again. */
+  attachments?: MessageAttachment[];
 }
 
 export interface ErrorResponse {
