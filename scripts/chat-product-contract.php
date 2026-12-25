@@ -138,15 +138,16 @@ function wfChatProductNormalizeOpaqueId($value, int $maxBytes = 255): ?string
 /**
  * A model citation as a reader may see it, or null to leave it out.
  *
- * File search cites a file name and nothing else. The v2_*.md files are shards of our own search
- * index, so their names say nothing to a reader. A thread-<id>-<slug>.md file holds one forum
- * thread, so it becomes a link to that thread; the address redirects to the canonical one.
+ * File search cites a file name and nothing else. A thread-<id>-<slug>.md file holds one forum
+ * thread, so it becomes a link to that thread; the address redirects to the canonical one. The
+ * wf-*.md files hold the forum list and the recent activity, and v2_*.md were shards of the search
+ * index until 2026-12-25, so their names say nothing to a reader.
  */
 function wfChatProductReaderCitation(array $annotation): ?array
 {
     if (($annotation['type'] ?? 'file_citation') !== 'file_citation' || !is_string($annotation['filename'] ?? null)) return $annotation;
     $filename = trim($annotation['filename']);
-    if (preg_match('/^v2_.*\.md$/isD', $filename) === 1) return null;
+    if (preg_match('/^(?:v2_.*|wf-(?:forums|nodes|recent-activity))\.md$/isD', $filename) === 1) return null;
     if (preg_match('/^thread-([1-9]\d{0,9})(?:-(.*))?\.md$/isD', $filename, $match) !== 1) return $annotation;
     $title = trim(preg_replace('/[-_\s]+/', ' ', $match[2] ?? ''));
     return [
