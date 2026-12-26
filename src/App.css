@@ -676,6 +676,12 @@
   font-size: 14px;
   line-height: 1.5;
 }
+@media (min-width: 600px) {
+  #react-chat-container .wf-greeting {
+    min-height: 96px;
+    box-sizing: border-box;
+  }
+}
 #react-chat-container .wf-greeting p {
   margin: 0;
   color: var(--wf-text);
