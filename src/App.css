@@ -690,7 +690,7 @@
   margin-top: 6px;
   text-wrap: balance;
 }
-#react-chat-container .wf-greeting a { color: var(--wf-primary); white-space: nowrap; }
+#react-chat-container .wf-greeting a { color: var(--wf-primary); white-space: nowrap; text-decoration: underline; text-underline-offset: 2px; }
 #react-chat-container .wf-starters {
   display: flex;
   flex-wrap: wrap;
