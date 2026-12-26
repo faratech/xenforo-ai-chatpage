@@ -941,7 +941,7 @@ describe('ChatWindow state ownership', () => {
 
     const status = await screen.findByLabelText('History status: Sync paused');
     fireEvent.click(status);
-    expect(await screen.findByText('Cloud history is unavailable. Chats remain safe on this device.')).toBeInTheDocument();
+    expect(await screen.findByText('Retry cloud sync. Changes stay on this device.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry sync now' }));
 
     await waitFor(() => expect(apiMocks.listSavedConversations).toHaveBeenCalledTimes(2));
@@ -2463,8 +2463,9 @@ describe('authenticated history, feedback, and sharing', () => {
       version: 5,
       conversations: {
         conv_cloud: {
-          id: 'conv_cloud', title: 'Newer local', createdAt: 1_000, updatedAt: 4_000,
-          messages: [{ id: 'local_user', role: 'user', rawContent: 'Local edit', timestamp: 4_000 }],
+          id: 'conv_cloud', title: 'Cloud chat', createdAt: 1_000, updatedAt: 4_000,
+          cloudRevision: 3, cloudSyncedLocalUpdatedAt: 3_000,
+          messages: [{ id: 'cloud_user', role: 'user', rawContent: 'Local edit', timestamp: 4_000 }],
         },
       },
       tombstones: {},
@@ -2475,7 +2476,7 @@ describe('authenticated history, feedback, and sharing', () => {
     const concurrentRemote = savedConversation({
       revision: 4,
       updated_at: 5_000,
-      messages: [{ id: 'remote_user', role: 'user', rawContent: 'Concurrent cloud edit', timestamp: 5_000 }],
+      messages: [{ id: 'cloud_user', role: 'user', rawContent: 'Concurrent cloud edit', timestamp: 5_000 }],
     });
     mockCloudList(olderRemote);
     apiMocks.getSavedConversation

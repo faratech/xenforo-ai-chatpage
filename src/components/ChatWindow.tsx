@@ -384,26 +384,26 @@ const savedMetadata = (saved: SavedConversationSummary): Pick<Conversation,
 
 /**
  * This device and another one both added to a chat. Keep every message: the
- * account's transcript first, then what only this device has. The point where
- * the two copies part is found by message id, because device clocks disagree.
+ * account's transcript first, then independent turns identified by message ID.
  */
 const combineTranscripts = (local: Conversation, saved: SavedConversation): Message[] | undefined => {
   const mine = new Map(local.messages.map(message => [message.id, message]));
   const theirs = new Set(saved.messages.map(message => message.id));
-  const shared = local.messages.map(message => theirs.has(message.id)).lastIndexOf(true);
-  if (shared < 0) return undefined;
+  if (!saved.messages.some(message => mine.has(message.id))) return undefined;
   // A failed message is dropped only when this device has sent its text again. Its
   // time says nothing: a phone that was offline may add an older one later.
   const kept = saved.messages.filter(message => isTranscriptMessage(message) && (mine.has(message.id)
     || message.status !== 'failed' || !local.messages.some(other => other.status !== 'failed'
       && other.rawContent === message.rawContent && other.timestamp > message.timestamp)));
-  return [
-    ...kept.map(message => mine.get(message.id) ?? message),
+  return kept.map(message => mine.get(message.id) ?? message).concat(
     // One that failed here and was resent from another device is in the account under a new id.
-    ...local.messages.slice(shared + 1).filter(message => message.status !== 'failed'
-      || !kept.some(other => !mine.has(other.id) && other.rawContent === message.rawContent && other.timestamp > message.timestamp)),
-  ];
+    local.messages.filter(message => !theirs.has(message.id) && isTranscriptMessage(message)
+      && (message.status !== 'failed'
+        || !kept.some(other => !mine.has(other.id) && other.rawContent === message.rawContent && other.timestamp > message.timestamp))),
+  );
 };
+
+const HISTORY_RETRY = 'Retry cloud sync. Changes stay on this device.';
 
 const mergeSavedRecord = (
   saved: SavedConversation,
@@ -442,6 +442,8 @@ const mergeSavedRecord = (
           needsServerResync: true,
         };
       }
+    } else if (saved.messages.length && cloudSyncable(local)) {
+      return { ...local, saveIssue: { code: 'save_mismatch', updatedAt: local.updatedAt } };
     } else if (newer) return { ...local, ...cloud };
   }
   // The copy on disk is merged by updatedAt, so the account's copy must be newer.
@@ -1780,15 +1782,20 @@ const ChatSession = ({
     });
   }, []);
 
-  const recordCloudSave = useCallback((saved: SavedConversation, submitted: Conversation) => {
+  const externalTranscriptVersion = useRef<Record<string, number>>({});
+  const recordCloudSave = useCallback((saved: SavedConversation, submitted: Conversation, submittedVersion: number) => {
     setCloudLastSuccessfulAt(Date.now());
     const applySave = (current: Conversation): Conversation => {
-      if ((current.clearRevision ?? 0) !== (submitted.clearRevision ?? 0)
+      const matches = sameTranscript(submitted, current);
+      if (current.clearPending || (current.clearRevision ?? 0) !== (submitted.clearRevision ?? 0)
         || (current.cloudRevision ?? 0) > saved.revision
         // A newer copy from another tab has replaced the one that was sent. It was built on
         // an older account copy and can lack messages, so the next save combines the two.
-        || (current.cloudRevision ?? 0) < (submitted.cloudRevision ?? 0)) return current;
-      const unchanged = current.updatedAt === submitted.updatedAt && sameTranscript(submitted, current);
+        || (current.cloudRevision ?? 0) < (submitted.cloudRevision ?? 0)
+        // Local edits and retries can intentionally replace a turn. A storage
+        // event may instead have adopted an independent copy at this revision.
+        || (!matches && externalTranscriptVersion.current[saved.id] !== submittedVersion)) return current;
+      const unchanged = current.updatedAt === submitted.updatedAt && matches;
       return {
         ...current,
         cloudRevision: saved.revision,
@@ -1956,8 +1963,10 @@ const ChatSession = ({
     setCloudErrorAction(null);
 
     let submitted = snapshot;
+    let submittedVersion = 0;
     const upsert = async (conversation: Conversation, revision: number) => {
       submitted = conversation;
+      submittedVersion = externalTranscriptVersion.current[conversationId] ??= 0;
       const draft = {
         id: conversation.id,
         ...(conversation.clearRevision ? { clear_revision: conversation.clearRevision } : {}),
@@ -1979,7 +1988,7 @@ const ChatSession = ({
       if (cloudSyncPausedRef.current || signal.aborted) return false;
       const saved = await syncMetadataAfterSave(snapshot, result.conversation, signal);
       if (cloudSyncPausedRef.current || signal.aborted) return false;
-      recordCloudSave(saved, snapshot);
+      recordCloudSave(saved, snapshot, submittedVersion);
       return true;
     } catch (error) {
       if (signal.aborted || (error instanceof Error && error.name === 'AbortError')) return false;
@@ -1998,6 +2007,7 @@ const ChatSession = ({
           const latestLocal = conversationsRef.current[conversationId];
           const combined = latestLocal && mergeSavedRecord(remote, latestLocal, !!metadataDesiredStateRef.current[conversationId]);
           applyCloudWinner(remote);
+          if (combined && saveWarning(combined)) return false;
           if (!combined || combined.cloudSyncedLocalUpdatedAt === combined.updatedAt || remote.clear_pending) {
             if (remote.clear_pending) setCloudRefreshGeneration(value => value + 1);
             return !remote.clear_pending;
@@ -2006,7 +2016,7 @@ const ChatSession = ({
           if (cloudSyncPausedRef.current || signal.aborted) return false;
           const saved = await syncMetadataAfterSave(latestLocal, retried.conversation, signal);
           if (cloudSyncPausedRef.current || signal.aborted) return false;
-          recordCloudSave(saved, combined);
+          recordCloudSave(saved, combined, submittedVersion);
           return true;
         } catch (conflictError) {
           failure = conflictError;
@@ -2032,7 +2042,7 @@ const ChatSession = ({
         return false;
       }
       setCloudStatus('error');
-      setCloudError('Changes are safe on this device. Cloud history will retry after the next edit or reload.');
+      setCloudError(HISTORY_RETRY);
       setCloudErrorAction('retry');
       reportCloudFailure(telemetryErrorCode(failure));
       return false;
@@ -2057,7 +2067,7 @@ const ChatSession = ({
         } catch { /* retry from the tombstone during the next bootstrap */ }
       }
       setCloudStatus('error');
-      setCloudError('The chat was removed here. Cloud deletion will retry when history reloads.');
+      setCloudError('Cloud deletion will retry when history reloads.');
       setCloudErrorAction('retry');
     }
   }, [isGuest]);
@@ -2997,10 +3007,10 @@ const ChatSession = ({
           }
           setCloudErrorAction('retry');
           setCloudError(previous => previous || (detailReadFailed
-            ? 'Some account history could not be loaded. Local chats remain available; reload to retry.'
+            ? 'Some account chats could not load. Reload to retry.'
             : tombstoneDeleteFailed
-              ? 'A cloud deletion is still pending. It will retry when history reloads.'
-              : 'Some chats could not be saved. Your local changes are still here.'));
+              ? 'Cloud deletion will retry when history reloads.'
+              : HISTORY_RETRY));
         }
       } catch (error) {
         if (!active || controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
@@ -3010,8 +3020,8 @@ const ChatSession = ({
         const needsReload = error instanceof APIError && error.code === 'csrf_unavailable';
         setCloudErrorAction(needsReload ? 'reload' : 'retry');
         setCloudError(needsReload
-          ? 'Cloud history needs a fresh secure page token. Reload this page to resume syncing.'
-          : 'Cloud history is unavailable. Chats remain safe on this device.');
+          ? 'Reload to renew the secure token and resume cloud sync.'
+          : HISTORY_RETRY);
       }
     })();
 
@@ -3140,6 +3150,11 @@ const ChatSession = ({
           pendingServerDeletions: pendingDeletionsRef.current,
           trimmed: {},
         });
+        const versions = externalTranscriptVersion.current;
+        for (const id of Object.keys(versions)) {
+          const after = merged.conversations[id];
+          if (previous[id] && after && !sameTranscript(previous[id], after)) versions[id]++;
+        }
         explicitDeletionsRef.current = merged.explicitDeletions ?? {};
         tombstonesRef.current = merged.tombstones;
         pendingDeletionsRef.current = merged.pendingServerDeletions;

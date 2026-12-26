@@ -1464,6 +1464,47 @@ describe('one chat on two devices', () => {
     expect(screen.getByText('Answered on the desktop')).toBeInTheDocument();
   }, 12_000);
 
+  it('reconciles another tab’s different transcript even when both saves start from the same revision', async () => {
+    const now = Date.now();
+    const desktop = row('desktop', 'user', 'Asked on this tab', now - 1_000);
+    account(record());
+    device({ updatedAt: now - 1_000, messages: [...original, desktop] });
+    const save = apiMocks.upsertSavedConversation.getMockImplementation()!;
+    let acceptFirst!: () => void;
+    apiMocks.upsertSavedConversation.mockImplementationOnce((...args: unknown[]) => new Promise(resolve => {
+      acceptFirst = () => resolve(save(...args));
+    }));
+    open();
+    await waitFor(() => expect(uploads()).toEqual([{ revision: 3, title: 'Shared chat', messages: ['q1', 'a1', 'desktop'] }]));
+
+    account(record({ revision: 4, updated_at: now, messages: [...original, desktop] }));
+    const other = readStore('42');
+    Object.assign(other.conversations.conv_shared, {
+      cloudRevision: 3, updatedAt: now + 1_000, messages: [...original, ...phone],
+    });
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'chat_store:v5:42', newValue: JSON.stringify(other) })); });
+    expect(await screen.findByText('Answered on the phone')).toBeInTheDocument();
+    apiMocks.upsertSavedConversation.mockImplementationOnce((draft, revision) => revision === 3
+      ? Promise.reject(new APIError('changed', { status: 409, code: 'revision_conflict' })) : save(draft, revision));
+    await act(async () => { acceptFirst(); });
+
+    await waitFor(() => expect(uploads().slice(1)).toEqual([
+      { revision: 3, title: 'Shared chat', messages: ['q1', 'a1', 'q2', 'a2'] },
+      { revision: 4, title: 'Shared chat', messages: ['q1', 'a1', 'desktop', 'q2', 'a2'] },
+    ]), { timeout: 6000 });
+  }, 12_000);
+
+  it('keeps an unrelated local transcript recoverable without overwriting the account', async () => {
+    account(record({ revision: 4, updated_at: 4_000, messages: phone }));
+    device({ updatedAt: 5_000, messages: [row('local', 'user', 'Only saved here', 5_000)] });
+    open();
+    expect(await screen.findByText('Only saved here')).toBeInTheDocument();
+    await waitFor(() => expect(readStore('42').conversations.conv_shared).toMatchObject({
+      cloudRevision: 3, saveIssue: { code: 'save_mismatch', updatedAt: 5_000 },
+    }));
+    expect(uploads()).toEqual([]);
+  });
+
   it('does not bring back an answer that was replaced while its save was on the way', async () => {
     const now = Date.now();
     account(record());
