@@ -961,7 +961,13 @@ describe('ChatWindow state ownership', () => {
   it('previews only the chosen passage without overwriting the draft, caret, or underlying answer', async () => {
     const { composer, body } = await answerAndDraft();
     composer.setSelectionRange(2, 6);
+    fireEvent(composer, new Event('selectionchange'));
     selectPassage(body.querySelector('strong')!);
+    // Blink and WebKit can deliver a queued select after the document
+    // selection has already collapsed the textarea range to zero.
+    composer.setSelectionRange(0, 0);
+    fireEvent(composer, new Event('select'));
+    fireEvent(composer, new Event('selectionchange'));
     fireEvent.click(screen.getByRole('button', { name: 'Ask about selection' }));
     expect(screen.getByRole('region', { name: 'Quoted answer' })).toHaveTextContent('Windows Update');
     expect(composer).toHaveFocus();

@@ -780,6 +780,11 @@ async function swipeHistory(browser, restored) {
     }), 'the first swipe must reach the chat edge instead of the browser');
     const input = page.locator(composer);
     await input.fill('Swipe away and return');
+    // The first edit assigns a conversation URL. Capture that navigation
+    // before checking that opening the drawer leaves the URL unchanged.
+    await page.waitForURL(url => restored
+      ? url.searchParams.get('conversation') === fixtureId(0)
+      : url.searchParams.get('conversation')?.startsWith('conv_'));
     const before = page.url();
     const cdp = await context.newCDPSession(page);
     const touch = (type, x) => cdp.send('Input.dispatchTouchEvent', {

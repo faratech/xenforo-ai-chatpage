@@ -47,8 +47,16 @@ export async function followUps(browser, origin, openPage, member) {
     const draft = 'Where is this setting?';
     await input.fill(draft);
     assert.equal(await input.inputValue(), draft);
-    await input.evaluate(field => field.setSelectionRange(2, 6));
-    await page.waitForFunction(sel => globalThis.document.querySelector(sel).selectionStart === 2, composer);
+    // Wait for the browser to report the selection before switching to the
+    // answer. The DOM offsets change synchronously, before the event fires.
+    await input.evaluate(field => {
+      field.addEventListener('selectionchange', () => {
+        globalThis.chatLab.draftSelection = [field.selectionStart, field.selectionEnd];
+      }, { once: true });
+      field.setSelectionRange(2, 6);
+    });
+    await page.waitForFunction(() => globalThis.chatLab.draftSelection);
+    assert.deepEqual(await page.evaluate(() => globalThis.chatLab.draftSelection), [2, 6]);
     await answer.locator('strong').first().evaluate(node => {
       const range = globalThis.document.createRange();
       range.selectNodeContents(node);

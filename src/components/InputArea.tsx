@@ -61,6 +61,9 @@ export const InputArea = memo<InputAreaProps>(({
   useLayoutEffect(() => {
     const field = textareaRef.current!;
     const save = () => {
+      // A queued textarea event can arrive after highlighting an answer
+      // reset the field to [0, 0]. Keep the last actual draft selection.
+      if (field.selectionEnd === 0 && window.getSelection()?.isCollapsed === false) return;
       caret.current = { value: field.value, start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection };
     };
     field.addEventListener('selectionchange', save);
