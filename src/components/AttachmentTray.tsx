@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Tooltip } from './Tooltip';
 import { BannerAlert } from './StartupPrimitives';
 import { Icon } from './icons';
@@ -7,6 +7,7 @@ import { ChatAPI } from '../services/api';
 import type { ChatAttachment } from '../services/api';
 import { useChatDialogs } from '../services/chatPanels';
 import { reportClientEvent } from '../services/telemetry';
+import { loadOptionalModule } from '../services/lazyImport';
 import {
   DIAGNOSTIC_EXTENSIONS,
   diagnosticBudgetErrors,
@@ -18,6 +19,8 @@ import {
 import type { DiagnosticAttachmentCapability } from '../services/diagnosticFiles';
 
 export type { DiagnosticAttachmentCapability } from '../services/diagnosticFiles';
+
+const ImageReview = lazy(() => loadOptionalModule(async () => ({ default: (await import('./ImageReview')).ImageReview })));
 
 export const ATTACHMENT_MAX_COUNT = 8;
 export const ATTACHMENT_MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -156,8 +159,8 @@ const uploadErrorMessage = (error: unknown, fileName: string): string => {
 };
 
 /**
- * Member-only upload surface. Files are validated locally for fast feedback,
- * then uploaded immediately so parents only receive server-issued handles.
+ * Member-only upload surface. Keep originals local until the corresponding
+ * review completes. Only opaque server handles reach the parent composer.
  */
 function useAttachments({
   signedIn,
@@ -190,12 +193,13 @@ function useAttachments({
   const [error, setError] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [review, setReview] = useState<DiagnosticReview | null>(null);
+  const [pictures, setPictures] = useState<{ files: File[]; images: File[]; errors: string[]; generation: number }>();
   const dialogs = useChatDialogs(review !== null && signedIn);
   const [pastedDraft, setPastedDraft] = useState<PastedDraft | null>(null);
   const [uploadedPaste, setUploadedPaste] = useState<UploadedPaste | null>(null);
   const capability = diagnosticCapability?.enabled ? diagnosticCapability : undefined;
-  const limit = Math.min(capability?.maxAttachments ?? ATTACHMENT_MAX_COUNT, Math.max(1, Math.floor(maxAttachments)));
-  const busy = progress !== null || removingId !== null || preparing || review !== null;
+  const limit = Math.min(diagnosticCapability?.maxAttachments ?? ATTACHMENT_MAX_COUNT, Math.max(1, Math.floor(maxAttachments)));
+  const busy = progress !== null || removingId !== null || preparing || review !== null || !!pictures;
   const unavailable = disabled || busy || !signedIn;
   const remaining = Math.max(0, limit - attachments.length);
   const accept = capability ? `${ATTACHMENT_ACCEPT},.log,.xml,.nfo,text/xml,application/xml${pdfReview ? ',.pdf,application/pdf' : ''}` : ATTACHMENT_ACCEPT;
@@ -228,6 +232,7 @@ function useAttachments({
       abortRef.current?.abort();
       setPreparing(false);
       setReview(null);
+      setPictures(undefined);
       setPastedDraft(null);
       setUploadedPaste(null);
       setProgress(null);
@@ -281,27 +286,7 @@ function useAttachments({
     }
   }, [conversationId, onChange, stageGeneration]);
 
-  const uploadFiles = useCallback(async (selectedFiles: readonly File[], paste?: PastedDraft) => {
-    if (unavailable || operationRef.current || selectedFiles.length === 0) return;
-    const slots = Math.max(0, limit - latestAttachmentsRef.current.length);
-    if (slots === 0) {
-      setError(`Remove a file before adding another. You can attach up to ${limit}.`);
-      return;
-    }
-    const validationErrors: string[] = [];
-    const validFiles: File[] = [];
-    for (const file of selectedFiles) {
-      const validationError = validateFile(file, capability, pdfReview);
-      if (validationError) validationErrors.push(validationError);
-      else if (!capability && validFiles.length >= slots) validationErrors.push(`${file.name}: omitted; only ${slots} more ${slots === 1 ? 'file fits' : 'files fit'} in this message.`);
-      else if (capability && validFiles.length >= limit) validationErrors.push(`${file.name}: omitted; review up to ${limit} files at a time. Choose this file in a later selection.`);
-      else validFiles.push(file);
-    }
-    setError(validationErrors.length ? validationErrors.join(' ') : null);
-    if (!validFiles.length) return;
-    operationRef.current = true;
-    onBusyChangeRef.current?.(true);
-
+  const prepareFiles = useCallback(async (validFiles: File[], validationErrors: string[], paste?: PastedDraft) => {
     if (capability && validFiles.some(file => isPdf(file) || attachmentKind(file, true) === 'text')) {
       const generation = operationGenerationRef.current;
       setPreparing(true);
@@ -330,17 +315,40 @@ function useAttachments({
       setReview({ files, omissions: validationErrors, conversationId, pastedDraft: paste });
       return;
     }
-    if (capability) {
-      const budgetErrors = diagnosticBudgetErrors([...latestAttachmentsRef.current, ...validFiles.map(file => ({ name: file.name, size: file.size, mime: 'image/*' }))], { ...capability, maxAttachments: limit });
-      if (budgetErrors.length) {
-        operationRef.current = false;
-        setError([...validationErrors, ...budgetErrors].join(' '));
-        onBusyChangeRef.current?.(false);
-        return;
-      }
-    }
     await performUploads(validFiles, validationErrors);
-  }, [capability, conversationId, limit, performUploads, unavailable, pdfReview]);
+  }, [capability, conversationId, performUploads]);
+
+  const uploadFiles = useCallback(async (selectedFiles: readonly File[], paste?: PastedDraft) => {
+    if (unavailable || operationRef.current || selectedFiles.length === 0) return;
+    const slots = Math.max(0, limit - latestAttachmentsRef.current.length);
+    if (slots === 0) {
+      setError(`Remove a file before adding another. You can attach up to ${limit}.`);
+      return;
+    }
+    const validationErrors: string[] = [];
+    const validFiles: File[] = [];
+    for (const file of selectedFiles) {
+      const validationError = validateFile(file, capability, pdfReview);
+      if (validationError) validationErrors.push(validationError);
+      else if (!capability && validFiles.length >= slots) validationErrors.push(`${file.name}: omitted; only ${slots} more ${slots === 1 ? 'file fits' : 'files fit'} in this message.`);
+      else if (capability && validFiles.length >= limit) validationErrors.push(`${file.name}: omitted; review up to ${limit} files at a time. Choose this file in a later selection.`);
+      else validFiles.push(file);
+    }
+    setError(validationErrors.length ? validationErrors.join(' ') : null);
+    if (!validFiles.length) return;
+    const images = validFiles.filter(file => !isPdf(file) && attachmentKind(file, true) === 'image');
+    if (images.length > slots) {
+      setError(`Only ${slots} image slots are available. Choose fewer images.`);
+      return;
+    }
+    operationRef.current = true;
+    onBusyChangeRef.current?.(true);
+    if (images.length) {
+      setPictures({ files: validFiles, images, errors: validationErrors, generation: operationGenerationRef.current });
+      return;
+    }
+    await prepareFiles(validFiles, validationErrors, paste);
+  }, [capability, limit, prepareFiles, unavailable, pdfReview]);
 
   const handleFileInput = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
@@ -552,7 +560,33 @@ function useAttachments({
   };
 
   const rowStyle = compact ? { order: 1, flex: '1 0 100%' } : undefined;
-  const reviewDialog = !dialogs ? review && (
+  const cancelPictures = () => {
+    // Invalidate an encoder callback even if it finishes before React unmounts the dialog.
+    operationGenerationRef.current += 1;
+    setPictures(undefined);
+    operationRef.current = false;
+    onBusyChangeRef.current?.(false);
+    reportClientEvent('comparison', { outcome: 'image_cancelled' });
+  };
+  const reviewDialog = pictures ? (
+    <Suspense fallback={<button className="wf-btn" type="button" onClick={cancelPictures}>Cancel image review</button>}>
+      <ImageReview files={pictures.images} disabled={disabled}
+        mixed={!!capability && pictures.images.length < pictures.files.length}
+        otherFiles={pictures.files.filter(file => !pictures.images.includes(file)).map(file => file.name)}
+        limit={diagnosticCapability?.maxImageBytes ?? ATTACHMENT_MAX_IMAGE_BYTES}
+        remaining={(diagnosticCapability?.maxTotalImageBytes ?? 10485760)
+          - attachments.reduce((sum, a) => sum + (a.mime.startsWith('image/') ? a.size : 0), 0)}
+        cancel={cancelPictures}
+        approve={output => {
+          if (!mountedRef.current || disabled || pictures.generation !== operationGenerationRef.current) return;
+          let index = 0;
+          const files = pictures.files.map(file => pictures.images.includes(file) ? output[index++] : file);
+          setPictures(undefined);
+          reportClientEvent('comparison', { outcome: 'image_approved', value: output.length });
+          void prepareFiles(files, pictures.errors);
+        }} />
+    </Suspense>
+  ) : !dialogs ? review && (
     // Keep the notice off the textarea row. Shrinking the autosizing input
     // during review can retrigger resize observers in the same frame.
     <BannerAlert

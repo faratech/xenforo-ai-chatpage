@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatAPI, StreamProtocolError } from '../services/api';
-import { normalizeCapabilities, normalizeResponseDetails } from '../services/supportContracts';
+import { coverage, normalizeCapabilities, normalizeResponseDetails, normalizeEvidence, validSearch } from '../services/supportContracts';
 import { accountMessages, sameTranscript } from '../services/historyLimits';
 import { prepareHistory } from '../services/historyContext';
 
@@ -47,6 +47,37 @@ it('sends a versioned stateless context with bounded history, excluding labels a
     message, expected_identity_id: 'verified', _xfToken: 'token', options_version: 2, action: 'chatWithOptions',
     ...request, history, attachment_ids: [pending], reset_conversation: true, client_conversation_id: 'conv_a', clear_revision: 4,
   });
+});
+
+it('binds the selected public terms to a private retry and excludes them from ordinary history', async () => {
+  const search = { source_scope: 'compare' as const, search_terms: 'Windows 11 build' };
+  expect(normalizeCapabilities({ version: 1, features: { source_compare: true }, limits: {} }).features.source_compare).toBeUndefined();
+  const messages = accountMessages([{ id: 'question', timestamp: 2, role: 'user', rawContent: 'My question',
+    details: { request: search } }]);
+  expect(messages[0].details?.request).toEqual(search);
+  expect(prepareHistory(messages).history).toEqual([{ role: 'user', content: 'My question' }]);
+  const original = { id: 'conv_a', title: 'Windows', messages };
+  expect(sameTranscript(original, { ...original, messages: [{ ...messages[0], details: undefined }] })).toBe(false);
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(stream()));
+  await ChatAPI.sendMessage('Quoted answer and private question', { conversationId:'conv_a', request: { ...request, ...search }, history });
+  expect(JSON.parse(String(body(0)))).toMatchObject({ ...search, options_version: 2, reset_conversation: true, history, user_context });
+  expect(validSearch('x'.repeat(160))).toBe(true);
+  for (const value of ['', 'trim ', 'a\nb', '🔍'.repeat(81), 'x'.repeat(161), {}, null]) {
+    expect(validSearch(value)).toBe(false);
+  }
+});
+
+it('keeps source coverage independent and rejects mislabeled result domains', () => {
+  const items = normalizeEvidence([
+    { id:'a',kind:'forum',title:'Post',url:'https://windowsforum.com/threads/1/',status:'found',published_at:'2025-03-02' },
+    { id:'b',kind:'forum',title:'No additional results',status:'unavailable' },
+    { id:'c',kind:'microsoft',title:'Not Microsoft',url:'https://learn.microsoft.com.example.org/path',status:'found' },
+    { id:'d',kind:'microsoft',title:'No results',status:'unverified' },
+  ]);
+  expect(items.map(r => r.id)).toEqual(['a','b','d']);
+  expect(coverage(items, 'forum')).toBe('partial');
+  expect(coverage(items, 'microsoft')).toBe('empty');
+  expect(coverage([], 'microsoft')).toBe('unavailable');
 });
 
 it('verifies account retry references without including the selection in ordinary history or shares', () => {

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CaptchaRequiredError, ChatAPI } from '../services/api';
 import { useSecurityCheck } from '../services/turnstile';
+import { lineChanges } from '../services/lineChanges';
+import { reportClientEvent } from '../services/telemetry';
 import type { WorkspaceBody } from '../services/workspace';
 import { downloadFile } from '../utils/downloadFile';
 import { generateTurnId } from '../utils/ids';
@@ -42,6 +44,36 @@ function proposedDocument(reply: string, source: Copy) {
       return parsed.document;
     }
   } catch { /* Plain text beginning with a brace. */ }
+}
+
+function Changes({ before, after, proposed }: { before: string; after: string; proposed: boolean }) {
+  const [open, toggle] = useState(proposed);
+  const rows = useMemo(() => open ? lineChanges(before, after) : undefined, [open, before, after]);
+  const added = rows?.filter(r => r.kind === 'Added').length;
+  const removed = rows?.filter(r => r.kind === 'Removed').length;
+  return <details className="wf-note" open={open} onToggle={e => {
+    const value = e.currentTarget.open;
+    if (value && !open) reportClientEvent('comparison', { outcome: 'view_changes' });
+    toggle(value);
+  }}>
+    <summary>{proposed ? 'Changes from your copy' : 'Changes from original'}
+      {rows && ` · ${added} added, ${removed} removed`}</summary>
+    {open && (rows ? <div className="wf-pre-box" role="region" tabIndex={0} aria-label="Line changes">
+      {rows.map(({ text, kind, number }, i) => {
+        const sign = kind === 'Removed' ? '−' : kind === 'Added' ? '+' : ' ';
+        const color = kind === 'Removed' ? 'var(--wf-error)' : 'var(--wf-primary)';
+        return <div key={i} style={{ display: 'flex', color: sign === ' ' ? 'var(--wf-muted)' : color }}>
+          <span className="wf-sr-only">{kind} line </span>
+          <span style={{ minWidth: '6ch', userSelect: 'none' }}>{sign}{number} </span>
+          <span style={{ minWidth: 0 }}>{text.replace(/\r?\n$|\r$/, '')}
+            {sign !== ' ' && <small style={{ userSelect: 'none' }}>
+              {text.endsWith('\r\n') ? ' ⟨CRLF⟩' : text.endsWith('\n') ? ' ⟨LF⟩' : text.endsWith('\r') ? ' ⟨CR⟩' : ' ⟨no newline⟩'}
+            </small>}
+          </span>
+        </div>;
+      })}
+    </div> : <p>These texts are too large to highlight. Review both full versions above.</p>)}
+  </details>;
 }
 
 export function AnswerEditor({ body, title, update, editing, setEditing }: {
@@ -172,16 +204,27 @@ export function AnswerEditor({ body, title, update, editing, setEditing }: {
             onChange={() => {}} helperText={editing ? 'Waiting for a complete revision…' : 'Review the changes before applying.'} />
           {challenge && <div id="turnstile-container" role="group" aria-label="Security check" />}
           {editing ? <div className="wf-row">
-            <button className="wf-btn wf-btn-outlined" type="button" onClick={() => finish(undefined, 'Edit stopped. Your copy is unchanged.')}>Stop edit</button>
+            <button className="wf-btn wf-btn-outlined" type="button" onClick={() => {
+              finish(undefined, 'Edit stopped. Your copy is unchanged.');
+              reportClientEvent('comparison', { outcome: 'edit_cancelled' });
+            }}>Stop edit</button>
             {challenge && <button className="wf-btn" type="button" onClick={() => setChallenge({ ...challenge })}>Retry check</button>}
           </div> : <div className="wf-row">
-            <button className="wf-btn wf-btn-contained" type="button" onClick={() => { change({ text: displayed }); setInstruction(''); }}>Apply edit</button>
-            <button className="wf-btn" type="button" onClick={() => setProposal(undefined)}>Discard proposal</button>
+            <button className="wf-btn wf-btn-contained" type="button" onClick={() => {
+              change({ text: displayed }); setInstruction(''); reportClientEvent('comparison', { outcome: 'edit_accepted' });
+            }}>Apply edit</button>
+            <button className="wf-btn" type="button" onClick={() => {
+              setProposal(undefined); reportClientEvent('comparison', { outcome: 'edit_discarded' });
+            }}>Discard proposal</button>
             {documentText !== undefined && <button className="wf-btn wf-btn-sm" type="button" onClick={() => showRaw(!raw)}>
               {raw ? 'Show document text' : 'Show raw reply'}</button>}
           </div>}
         </div>}
       </div>
+      {!editing && (displayed !== undefined || body.original !== body.text) && (
+        <Changes key={String(previewing)} before={previewing ? body.text : body.original}
+          after={displayed ?? body.text} proposed={previewing} />
+      )}
       <div className="wf-stack-sm wf-section-divided">
         <NativeTextField label="Request an AI edit" placeholder="For example, turn this into a checklist"
           value={instruction} onChange={e => setInstruction(e.target.value)} disabled={editing}

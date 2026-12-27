@@ -1,7 +1,7 @@
 # Source checks, thread references and temporary chat
 
 All three features are optional. A version 1 capability response can include
-`source_check`, `public_threads` and `temporary` under `features`. Only a literal
+`source_check`, `source_compare`, `public_threads` and `temporary` under `features`. Only a literal
 `true` enables a control. Ordinary chat continues to use the original message
 payload, streaming terminal event, conversation and replay lifecycle. Servers
 must reject unknown actions before inspecting message text.
@@ -21,9 +21,12 @@ no source check.
   and the Microsoft support article lookup and search operations.
 - **Find similar forum threads** allows public WindowsForum thread and post
   searches and reads. It excludes the KB operations hosted on the same server.
+- **Compare Microsoft and WindowsForum** searches both sources with public
+  terms you supply. Enter an error code, a KB number or a short topic.
+  Leave out personal details.
 
 The client sends `action=chatWithOptions`, `options_version=1` and a
-`source_scope` of `microsoft` or `forum`. Tool names come from the server.
+`source_scope` of `microsoft`, `forum` or `compare`. Tool names come from the server.
 The server restricts the allowed operations after applying other permissions.
 The selected tools must keep independent catalog identities across a conversation.
 An unavailable selected source is never a request to do a wider search.
@@ -32,6 +35,32 @@ An expandable list distinguishes results the lookup **found** from pages
 the final answer **cited**. Only safe result links from completed, allowed
 lookups belong here. **Could not verify** means no usable result was returned.
 A citation indicates a link match and does not assess the truth of a claim.
+
+## Compare both sources
+
+Comparison needs both `source_check` and `source_compare`. Enter **Public search
+terms** separately from the question. Only the reviewed terms and KB numbers
+in them go to the searches. The chat never builds that query from a quote,
+device, project, file, history or the question. Your question and selected
+context still go to the AI when it prepares an answer using the results.
+
+For `compare` only, send `search_terms` as a trimmed, single-line string of
+1–160 characters and at most 320 UTF-8 bytes. CAPTCHA retries and identical
+replays keep the same turn ID and terms. The private transcript keeps the
+terms for retry. A fresh comparison starts with a blank field.
+
+Both searches share the existing six-call limit and one turn deadline. The
+host attempts the permitted primary lookups first. It may use KB articles
+and additional forum results from the same budget. The AI receives bounded
+excerpts and no further search tools. With no usable results, the chat
+reports that directly and skips answer generation.
+
+Expand **Microsoft** and **WindowsForum** separately to see links, matching
+citations and available dates. **Partial search** means that another lookup
+for that source failed. **Unavailable** indicates missing access or a failed
+lookup with no usable results. Read the original source and check the OS
+edition, build and date before following advice. An unanswered post provides
+no confirmation that a fix works.
 
 ## Ask about a public thread
 

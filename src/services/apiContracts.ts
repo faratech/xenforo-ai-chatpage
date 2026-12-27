@@ -228,6 +228,7 @@ export type ClientTelemetryEvent =
   | 'chat_failed'
   | 'message_copied'
   | 'message_feedback'
+  | 'comparison'
   | 'source_opened'
   | 'conversation_created'
   | 'conversation_opened'

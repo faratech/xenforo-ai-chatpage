@@ -28,7 +28,8 @@ For a selected question the AI receives the chosen fields, project instructions
 and pinned notes as user input, plus the question, any approved attachments or
 public thread excerpts and bounded history from this chat. Automatic uses no
 tools for these turns. Selecting Microsoft or Forum permits a scoped lookup,
-which can send search terms to that source. The provider request uses
+which can send search terms to that source. [Compare Microsoft and WindowsForum](chat-options.md#compare-both-sources)
+uses a separate search field you fill in for both sources. The provider request uses
 `store: false` and no conversation or previous response ID. Provider safety
 processing and usage accounting still apply. A subsequent ordinary turn may
 rebuild context from up to 20 visible history items, each up to 4,000 bytes.
@@ -54,10 +55,27 @@ copy. Stopping or losing the stream leaves it unchanged. **Save** stores a
 private copy with its original and current text. Guest edits are in memory
 until the editor closes. Download them before leaving.
 
+Open **Changes from original** after typing, or review **Changes from your copy**
+when an AI edit finishes. Minus and plus signs mark removed and added lines.
+Numbers follow the corresponding version. The comparison preserves whitespace,
+including line endings and a missing final newline. For large changes, read
+the two complete texts directly. Applying an edit is optional and reversible.
+
+## Compare alternate replies
+
+When a chat has alternate approaches, select **Compare replies** above the
+composer. Choose an approach and a completed reply on each side. **Swap replies**
+reverses the order. On phones the second reply appears below the first.
+The comparison reads plain text from the available chats on this device.
+Opening it makes no AI request and leaves the draft and both replies intact.
+
 ## Files
 
 Members can stage up to four files per question. [Staged files](staged-attachment-restoration.md)
 explains recovery and what to do when a file expires.
+
+Choose, paste or drop screenshots to [review images](staged-attachment-restoration.md#review-images)
+in the browser. You can crop and cover private details before upload.
 
 Selecting a PDF opens a consent screen. **Extract text** transfers the original
 to the forum server for temporary processing. The worker reads text-bearing PDFs

@@ -12,7 +12,7 @@ export interface ChatCapabilities {
   version: 1;
   features: {
     diagnostics: boolean; branches: boolean; source_check?: true; public_threads?: true; temporary?: true;
-    workspace?: true; answer_editor?: true; staged_files?: true; pdf_review?: true;
+    workspace?: true; answer_editor?: true; staged_files?: true; pdf_review?: true; source_compare?: true;
   };
   workspace_generation?: string;
   limits: {
@@ -41,7 +41,7 @@ export interface ChatEvidence {
   id: string;
   kind: 'microsoft' | 'forum' | 'web' | 'diagnostic';
   title: string;
-  status?: 'found' | 'unverified' | 'supplied';
+  status?: 'found' | 'unverified' | 'supplied' | 'unavailable';
   url?: string;
   excerpt?: string;
   retrieved_at?: string;
@@ -53,7 +53,8 @@ export interface ChatEvidence {
 }
 
 export interface TurnOptions {
-  source_scope?: 'microsoft' | 'forum';
+  source_scope?: 'microsoft' | 'forum' | 'compare';
+  search_terms?: string;
   public_thread?: { id: number; revision: string };
   generation?: string;
   file_intent?: string;
@@ -70,7 +71,7 @@ export interface ThreadPreview {
 
 export interface ChatResponseDetails {
   evidence?: ChatEvidence[];
-  /** Browser-only request metadata for retries. Never contains thread text. */
+  /** Captured options for private retries. Never contains thread text or profile fields. */
   request?: TurnOptions;
 }
 
@@ -145,10 +146,14 @@ export const normalizeEvidence = (value: unknown): ChatEvidence[] => {
     const evidenceId = id(item.id), title = text(item.title, 500);
     if (!evidenceId || !title || !['microsoft', 'forum', 'web', 'diagnostic'].includes(String(item.kind))) return [];
     const result: ChatEvidence = { id: evidenceId, title, kind: item.kind as ChatEvidence['kind'] };
-    if (item.status === 'found' || item.status === 'unverified' || item.status === 'supplied') result.status = item.status;
+    if (item.status === 'found' || item.status === 'unverified' || item.status === 'supplied' || item.status === 'unavailable') result.status = item.status;
     const url = text(item.url, 2048);
     if (url) {
       try { const parsed = new URL(url); if (['https:', 'http:'].includes(parsed.protocol) && !parsed.username && !parsed.password) result.url = parsed.href; } catch { /* Unusable links stay absent. */ }
+    }
+    if (result.status === 'found' && (result.kind === 'microsoft' || result.kind === 'forum')) {
+      const prefix = result.kind === 'forum' ? /^https:\/\/windowsforum\.com\// : /^https:\/\/(?:learn|support)\.microsoft\.com\//;
+      if (!result.url || !prefix.test(result.url)) return [];
     }
     for (const key of ['excerpt', 'retrieved_at', 'published_at', 'attachment_id'] as const) {
       const clean = text(item[key], key === 'excerpt' ? 2000 : key === 'attachment_id' ? 128 : 80);
@@ -161,12 +166,26 @@ export const normalizeEvidence = (value: unknown): ChatEvidence[] => {
   });
 };
 
+export const validSearch = (text: unknown): text is string => typeof text === 'string' && !!text
+  && text.trim() === text && text.length <= 320 && Array.from(text).length <= 160
+  && !/\p{Cc}|\p{Cs}/u.test(text) && new TextEncoder().encode(text).length <= 320;
+
+export function coverage(evidence: ChatEvidence[], kind: 'microsoft' | 'forum') {
+  const found = evidence.some(r => r.kind === kind && r.status === 'found' && r.url);
+  if (evidence.some(r => r.kind === kind && r.status === 'unavailable')) return found ? 'partial' : 'unavailable';
+  return found ? 'found' : evidence.some(r => r.kind === kind && r.status === 'unverified') ? 'empty' : 'unavailable';
+}
+
 export const normalizeResponseDetails = (value: unknown): ChatResponseDetails | undefined => {
   if (!record(value)) return undefined;
   if (record(value.request)) {
     const { source_scope, public_thread } = value.request;
     const request: TurnOptions = {};
     if (source_scope === 'forum' || source_scope === 'microsoft') request.source_scope = source_scope;
+    if (source_scope === 'compare') {
+      request.source_scope = 'compare';
+      request.search_terms = validSearch(value.request.search_terms) ? value.request.search_terms : '';
+    }
     if (record(public_thread) && integer(public_thread.id, 2147483647) && public_thread.id
       && typeof public_thread.revision === 'string' && /^[a-f0-9]{64}$/.test(public_thread.revision)) {
       request.public_thread = { id: public_thread.id, revision: public_thread.revision };
@@ -205,6 +224,7 @@ export const normalizeCapabilities = (value: unknown): ChatCapabilities => {
   for (const key of ['source_check', 'public_threads', 'temporary', 'answer_editor'] as const) {
     if (flags[key] === true) result.features[key] = true;
   }
+  if (result.features.source_check && flags.source_compare === true) result.features.source_compare = true;
   if (validGeneration(value.workspace_generation)) {
     result.workspace_generation = value.workspace_generation;
     if (flags.workspace === true) result.features.workspace = true;

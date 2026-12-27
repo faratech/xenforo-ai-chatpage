@@ -124,7 +124,7 @@ async function workspace(browser, origin, open, mobile) {
       const scope = page.getByRole('combobox', { name: 'Source for this question' });
       for (const width of [320, 360, 375]) {
         await page.setViewportSize({ width, height: 750 });
-        for (const value of ['microsoft', 'forum', '']) {
+        for (const value of ['microsoft', 'forum', 'compare', '']) {
           await scope.selectOption(value);
           const top = await page.locator('.wf-composer-row').evaluate(row =>
             [...row.querySelectorAll('button, .wf-scope')].filter(control => control.offsetWidth)
@@ -155,6 +155,7 @@ async function workspace(browser, origin, open, mobile) {
     cut = false;
     await button('Propose edit').click();
     await button('Apply edit').waitFor();
+    await page.getByRole('region', { name: 'Line changes' }).waitFor();
     await fits();
     assert.equal(await field('Your copy').inputValue(), original);
     await button('Apply edit').click();

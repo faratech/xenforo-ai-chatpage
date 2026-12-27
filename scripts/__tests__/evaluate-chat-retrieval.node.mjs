@@ -22,8 +22,9 @@ const trial = (profile, repeats = 1) => ({
 });
 
 test('retrieval trials include supplemental tasks and keep thin cohorts visible', () => {
-  assert.equal(corpus.cases.length, 40);
-  assert.equal(new Set(corpus.cases.map(c => c.id)).size, 40);
+  assert.equal(corpus.cases.length, 45);
+  assert.equal(new Set(corpus.cases.map(c => c.id)).size, 45);
+  assert.equal(corpus.cases.filter(c => c.group === 'comparison').length, 5);
   for (const profile of ['file6', 'web-medium']) {
     const small = compareTrials(corpus, trial('control'), trial(profile));
     assert.ok(small.blockers.includes('sample'));
@@ -31,7 +32,7 @@ test('retrieval trials include supplemental tasks and keep thin cohorts visible'
     assert.equal(small.groups['multisource'].thin, true);
     const full = compareTrials(corpus, trial('control', 5), trial(profile, 5));
     assert.deepEqual(full.blockers, []);
-    assert.equal(full.pairs, 200);
+    assert.equal(full.pairs, 225);
     assert.equal(full.candidate.costPerSuccessMicros, 100);
     assert.equal(full.candidate.cachedShare, .5);
     assert.equal(full.candidate.firstFrame.p95, 3020);
@@ -66,10 +67,10 @@ test('a faster but less useful answer cannot hide misses, interruptions, actions
   for (const reason of ['resolution', 'evidence', 'sources', 'interruptions', 'actions', 'cost', 'required_search']) {
     assert.ok(report.blockers.includes(reason), reason);
   }
-  assert.equal(report.candidate.totalCostMicros, 20000);
+  assert.equal(report.candidate.totalCostMicros, 22500);
   assert.ok(report.candidate.costPerSuccessMicros > 100);
-  assert.equal(report.candidate.firstText.n, 197);
-  assert.equal(report.candidate.successes, 197);
+  assert.equal(report.candidate.firstText.n, 222);
+  assert.equal(report.candidate.successes, 222);
 });
 
 test('slower tails and subgroups cannot be concealed by a faster overall median', () => {

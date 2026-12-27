@@ -19,7 +19,9 @@ Choose the other thumb to change your rating. Neither action opens a form,
 changes your draft, or sends a follow-up.
 
 **Automatic** keeps normal chat behavior. For the next question, choose
-**Check Microsoft** or **Find similar forum threads** in the composer.
+**Check Microsoft**, **Find similar forum threads** or **Compare Microsoft and
+WindowsForum** in the composer. For a comparison, type the public search terms
+separately. The chat uses those terms for both searches.
 You can quote a claim first and edit the verification question before sending.
 Open the results below the answer to see which links the lookup found and
 which the answer cited. A citation alone does not prove the claim.
@@ -35,7 +37,10 @@ clears the in-memory thread. See [chat options and retention](docs/chat-options.
 Use the pin beside the composer or **Chat actions → My workspace** to save
 device details, group chats into projects, or reopen private answer copies.
 Choose **Edit a copy** under a completed answer to revise it without changing
-the chat. Members can also review PDF text and recover unsent attachments.
+the chat. Review added and removed lines before applying an edit. Use
+**Compare replies** to read two alternate approaches together.
+Members can crop screenshots, cover private areas before upload, review PDF
+text and recover unsent attachments.
 See [Workspace and privacy](docs/chat-workspace.md) for limits and controls.
 
 This repository contains the frontend only. It does not contain a XenForo
@@ -370,7 +375,7 @@ All commands are the `scripts` in `package.json`; there are no others.
 | `npm run measure:chat` | `node scripts/measure-chat.mjs` | [Compare local production builds](docs/chat-performance.md) with synthetic startup, first-action, memory, typing and streaming workloads. |
 | `npm run report:outcomes` | `node scripts/report-chat-outcomes.mjs` | [Review historical problem outcomes and timing](docs/chat-performance.md#problem-outcomes) for one release using a read-only event projection. |
 | `npm run test:public` | Node's test runner | Offline evaluation, outcome reporting and embedded startup tests for a public checkout. |
-| `npm run test:retrieval` | `node scripts/evaluate-chat-retrieval.mjs` | [Validate the 40-case corpus or compare reviewed retrieval trials](docs/chat-retrieval.md). |
+| `npm run test:retrieval` | `node scripts/evaluate-chat-retrieval.mjs` | [Validate the 45-case corpus or compare reviewed retrieval trials](docs/chat-retrieval.md). |
 | `npm run test:ops` | `node --test scripts/__tests__/*.node.mjs` | Node tests for the ops/eval scripts. |
 | `npm run test:release` | `bash scripts/run-release-tests.sh` | Failure-injection harness for the (private) `deploy.sh`. |
 | `npm run test:support-eval` | `node scripts/evaluate-support.mjs` | Offline validation of the 30-case synthetic support corpus; no model or network calls. |

@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useLayoutEffect, useState } from 'react';
 
+// jsdom lacks image decoding. Browser tests verify real PNG bytes and pixels.
+vi.mock('../services/imageReview', async () => import('./imageReviewFixture'));
+
 const apiMocks = vi.hoisted(() => ({
   uploadChatAttachment: vi.fn(),
 }));
@@ -116,7 +119,7 @@ describe('AttachmentTray', () => {
     if (!disabled) expect(await screen.findByText(/current\.txt ·/)).toBeInTheDocument();
   });
 
-  it('uploads supported files immediately and exposes only server-issued handles', async () => {
+  it('holds mixed uploads until image approval and exposes only server-issued handles', async () => {
     const first = attachment();
     const second = attachment({
       id: 'att_abcdefabcdefabcdefabcdefabcdefab',
@@ -137,7 +140,9 @@ describe('AttachmentTray', () => {
       new File(['image'], 'screen.png', { type: 'image/png' }),
     ];
     fireEvent.change(input!, { target: { files } });
-
+    await screen.findByRole('img', { name: 'Image preview' });
+    expect(apiMocks.uploadChatAttachment).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Upload selected files' }));
     expect(await screen.findByText(/report\.txt · 12 B/)).toBeInTheDocument();
     expect(await screen.findByText(/screen\.png · 2 KB/)).toBeInTheDocument();
     expect(apiMocks.uploadChatAttachment).toHaveBeenCalledTimes(2);
@@ -145,6 +150,8 @@ describe('AttachmentTray', () => {
       conversationId: 'conv_current',
       signal: expect.any(AbortSignal),
     }));
+    expect(apiMocks.uploadChatAttachment.mock.calls[1][0]).not.toBe(files[1]);
+    expect(apiMocks.uploadChatAttachment.mock.calls[1][0].name).toBe('reviewed-image-1.png');
     expect(busyChanges).toHaveBeenNthCalledWith(1, true);
     expect(busyChanges).toHaveBeenLastCalledWith(false);
   });
@@ -172,6 +179,9 @@ describe('AttachmentTray', () => {
 
     const droppedFile = new File(['image'], 'dropped.webp', { type: 'image/webp' });
     fireEvent.drop(region, { dataTransfer: { files: [droppedFile] } });
+    await screen.findByRole('img', { name: 'Image preview' });
+    expect(apiMocks.uploadChatAttachment).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Upload reviewed image' }));
     expect(await screen.findByText(/dropped\.webp · 12 B/)).toBeInTheDocument();
 
     const unsupported = new File(['pdf'], 'manual.pdf', { type: 'application/pdf' });
@@ -275,7 +285,11 @@ describe('AttachmentTray', () => {
     fireEvent.paste(screen.getByRole('textbox', { name: 'Composer text' }), {
       clipboardData: { types, items: [{ kind: 'string' }, { kind: 'file', getAsFile: () => picture }], getData: () => text },
     });
-    await waitFor(() => expect(apiMocks.uploadChatAttachment).toHaveBeenCalledWith(picture, expect.anything()));
+    await screen.findByRole('img', { name: 'Image preview' });
+    expect(apiMocks.uploadChatAttachment).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Upload reviewed image' }));
+    await waitFor(() => expect(apiMocks.uploadChatAttachment).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'reviewed-image-1.png', type: 'image/png' }), expect.anything()));
   });
 
   it('accepts paste and drop anywhere in the compact composer', async () => {
@@ -292,8 +306,11 @@ describe('AttachmentTray', () => {
       value: { items: [{ kind: 'file', getAsFile: () => pasted }] },
     });
     textarea.dispatchEvent(pasteEvent);
+    await screen.findByRole('img', { name: 'Image preview' });
+    expect(apiMocks.uploadChatAttachment).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Upload reviewed image' }));
     await waitFor(() => expect(apiMocks.uploadChatAttachment).toHaveBeenCalledWith(
-      pasted,
+      expect.objectContaining({ name: 'reviewed-image-1.png' }),
       expect.objectContaining({ conversationId: 'conv_current' }),
     ));
     expect(await screen.findByLabelText('Attached files')).toHaveTextContent('pasted.png');
@@ -564,7 +581,13 @@ describe('AttachmentTray', () => {
     fireEvent.drop(screen.getByRole('region', { name: 'File attachment drop zone' }), {
       dataTransfer: { files: [new File(['123'], 'one.png', { type: 'image/png' }), new File(['456'], 'two.png', { type: 'image/png' })] },
     });
-    expect(await screen.findByRole('alert')).toHaveTextContent('Selected images total 6 bytes');
+    await screen.findByRole('img', { name: 'Image preview' });
+    fireEvent.click(screen.getByRole('button', { name: 'Next image' }));
+    await screen.findByText(/two\.png · 20 × 20/);
+    const submit = screen.getByRole('button', { name: 'Upload reviewed images' });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+    expect(await screen.findByRole('alert')).toHaveTextContent('exceeds the file or combined image limit');
     expect(apiMocks.uploadChatAttachment).not.toHaveBeenCalled();
   });
 

@@ -2519,7 +2519,7 @@
 #react-chat-container .wf-temporary .wf-msg-inner { overflow-wrap: anywhere; line-height: 1.5; }
 #react-chat-container .wf-temporary .wf-user-bubble { white-space: pre-wrap; }
 #react-chat-container .wf-note summary { cursor: pointer; margin-bottom: 4px; }
-#react-chat-container .wf-note a, #react-chat-container .wf-composer-hint a { color: var(--wf-primary); overflow-wrap: anywhere; }
+#react-chat-container .wf-note a, #react-chat-container .wf-composer-hint a { color: var(--wf-primary); text-decoration: underline; overflow-wrap: anywhere; }
 
 #react-chat-container .wf-work-grid {
   display: grid;

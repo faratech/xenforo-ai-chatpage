@@ -13,13 +13,13 @@ const digest = input => createHash('sha256').update(JSON.stringify(input)).diges
 const nonempty = value => typeof value === 'string' && !!value.trim();
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const treatments = { control: [12, 'high'], file6: [6, 'high'], 'web-medium': [12, 'medium'] };
-const dimensions = ['direct', 'repeat', 'multisource', 'file', 'support'];
+const dimensions = ['direct', 'repeat', 'multisource', 'file', 'support', 'comparison'];
 
 export async function loadCorpus() {
   const fixed = await read(new URL('../tests/fixtures/windows-support-cases.json', import.meta.url));
   validateCorpus(fixed);
   const extra = await read(new URL('../tests/fixtures/chat-retrieval-cases.json', import.meta.url));
-  assert(extra.version === 1 && extra.synthetic === true && extra.cases.length === 10);
+  assert(extra.version === 1 && extra.synthetic === true && extra.cases.length === 15);
   const cases = [
     ...fixed.cases.map(c => ({ ...c, group: 'support', minSources: 1,
       evidence: c.reviewed_evidence, searchRequired: false })),
@@ -32,6 +32,10 @@ export async function loadCorpus() {
     assert(c.golden || nonempty(c.rubric));
     assert(count(c.minSources) && typeof c.searchRequired === 'boolean');
     assert(c.group !== 'multisource' || c.minSources >= 2);
+    if (c.group === 'comparison') {
+      assert(c.searchRequired && c.minSources >= 1);
+      for (const source of ['microsoft','forum']) assert(c.evidence.some(e => e.id.startsWith(source + '-')));
+    }
     assert(c.group !== 'repeat' || c.searchRequired);
     c.requiredEvidence = c.evidence.map(e => {
       assert(nonempty(e.id) && nonempty(e.content));

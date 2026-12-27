@@ -25,6 +25,7 @@ import { ASSISTANT_NAME } from '../config/brand';
 import { focusFirstMenuItem, moveMenuFocus } from '../utils/menuFocus';
 import { loadOptionalModule } from '../services/lazyImport';
 import { reportClientEvent, reportSourceOpened } from '../services/telemetry';
+import { coverage } from '../services/supportContracts';
 
 export { QuoteSelection } from './QuoteSelection';
 
@@ -361,24 +362,31 @@ function suppliedFiles(details: MessageProps['msg']['details'], context: Message
 function SourceCheck({ message, links }: { message: MessageProps['msg']; links: Annotation[] }) {
   const evidence = message.details?.evidence ?? [];
   const thread = evidence.find(e => e.status === 'supplied' && e.url);
-  const results = evidence.filter(e => e.status === 'found' && e.url);
-  const check = results[0] ?? evidence.find(e => e.status === 'unverified');
-  if (!thread && !check) return null;
-  const name = check?.kind === 'microsoft' ? 'Microsoft' : 'WindowsForum';
+  const groups = (['microsoft', 'forum'] as const).filter(kind =>
+    evidence.some(e => e.kind === kind && e.status && e.status !== 'supplied'));
+  if (!thread && !groups.length) return null;
   return (
     <div className="wf-note">
       {thread && <div>Thread supplied · <a href={thread.url} target="_blank" rel="noopener noreferrer">{thread.title}</a></div>}
-      {check && (!results.length ? <div>Could not verify with {name}.</div> : (
-        <details>
-          <summary>{name} · Found {results.length} {results.length === 1 ? 'result' : 'results'}</summary>
+      {groups.map(kind => {
+        const results = evidence.filter(e => e.kind === kind && e.status === 'found' && e.url);
+        const name = kind === 'microsoft' ? 'Microsoft' : 'WindowsForum';
+        const state = coverage(evidence, kind);
+        if (!results.length) return <div key={kind}>
+          {state === 'unavailable' ? `${name} search was unavailable.` : `Could not verify with ${name}.`}
+        </div>;
+        return <details key={kind}>
+          <summary>{name} · Found {results.length} {results.length === 1 ? 'result' : 'results'}
+            {state === 'partial' && ' · Partial search'}</summary>
           {results.map(item => (
             <div key={item.id}>
               {links.some(c => c.type === 'url_citation' && canonicalHttpUrlKey(c.url) === canonicalHttpUrlKey(item.url!)) ? 'Cited' : 'Found'} ·{' '}
               <a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>
+              {item.published_at && ` · ${item.published_at}`}
             </div>
           ))}
-        </details>
-      ))}
+        </details>;
+      })}
     </div>
   );
 }
@@ -1192,6 +1200,9 @@ export const Message = memo<MessageComponentProps>(({ msg,
         {isUser ? (
           <UserCard msg={msg} editor={editor} actions={actions}>
             {contentBlock}
+            {msg.details?.request?.search_terms && <p className="wf-note">
+              Search terms · {msg.details.request.search_terms}
+            </p>}
           </UserCard>
         ) : (
           <AssistantCard timestamp={msg.timestamp} editor={editor} actions={actions}>

@@ -6,6 +6,25 @@ it with the paperclip or choose **Continue without missing files**. A network
 failure leaves the references intact. Reconnect or choose **Retry file check**.
 The default upload lifetime is seven days. Opening the chat does not extend it.
 
+## Review images
+
+Select, paste or drop a PNG, JPEG or WebP image. Review opens in your
+browser. Drag a rectangle or enter **Left**, **Top**, **Width** and **Height**
+in pixels. **Crop** keeps the selected area. **Cover area** fills it with
+opaque pixels. Apply as many covers as needed. **Undo** reverses the last
+change. Apply or clear any remaining selection before approving the image.
+
+Check every image in the batch. **Cancel review** discards the entire pending
+image selection without uploading it. When other files need review, finish
+that step too. Only flattened PNGs with generic names leave the image editor.
+The original filename and metadata stay on this device. Check the uncovered
+pixels for sensitive information. Review is manual.
+
+Each original must fit within 8 MiB and 40 megapixels. Converting to PNG can
+increase the size. The reviewed PNG must fit within 8 MiB per file and 10 MiB
+total for images. Crop further or choose fewer files if needed. Uploading a
+reviewed image stages it for the draft. Sending remains a separate action.
+
 ## Data and recovery
 
 - Version 1 of the separate `chat_pending_files` key contains an array of at
@@ -51,7 +70,10 @@ updates during a review or while files are staged.
 `src/__tests__/staged-files.test.tsx` covers storage bounds, identity changes,
 quota failures, expiry, stale responses and reconnects. `scripts/browser-workspace.mjs`
 runs the PDF approval, redaction, reload, two-tab removal, reattachment and send
-flow against a synthetic inventory. The host also needs database tests for
+flow against a synthetic inventory. `scripts/browser-comparisons.mjs` checks
+picker, paste, drop, batch cancellation, cropped dimensions, opaque pixels
+and removal of the original filename and PNG text metadata in a real browser.
+The host also needs database tests for
 concurrent send and removal, withdrawal of account access, correct scoping,
 retry, deletion, pruning and old clients. See [Workspace and privacy](chat-workspace.md)
 for the other controls.

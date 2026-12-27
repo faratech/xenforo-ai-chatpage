@@ -73,8 +73,8 @@ function accountActivity(item: StreamActivity): StreamActivity | null {
 export const accountMessages = (messages: readonly Message[]): Message[] => messages.map(message => ({
   ...message,
   // Keep response evidence on the original answer when saving before a fork.
-  // Preserve only versioned references on user turns for cross-device retries.
-  details: message.role === 'user' && message.details?.request?.generation
+  // Keep submitted comparison terms and versioned references for private retries.
+  details: message.role === 'user' && (message.details?.request?.generation || message.details?.request?.source_scope === 'compare')
     ? normalizeResponseDetails(message.details)
     : message.details?.evidence ? { evidence: message.details.evidence } : undefined,
   rawContent: storableText(message.rawContent),
@@ -100,7 +100,8 @@ export function historyLimit(messages: readonly Message[]): SaveIssue | undefine
   // Presentation details live in a separate table. PHP is authoritative
   // for encoding and any extra provider-specific metadata.
   const json = JSON.stringify(messages, (key, value) => (
-    (key === 'details' && !value?.request?.generation) || (key && Array.isArray(value) && !value.length) ? undefined : value
+    (key === 'details' && !value?.request?.generation && value?.request?.source_scope !== 'compare')
+      || (key && Array.isArray(value) && !value.length) ? undefined : value
   )).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   if (json.length * 3 > 220000 && encoder.encode(json).length > 220000) return 'messages_too_large';
 }
@@ -119,7 +120,8 @@ function sameItems(a: object[] = [], b: object[] = []): boolean {
 }
 
 function sameRequest(a: Message, b: Message): boolean {
-  if (!a.details?.request?.generation && !b.details?.request?.generation) return true;
+  if (!a.details?.request?.generation && !b.details?.request?.generation
+    && a.details?.request?.source_scope !== 'compare' && b.details?.request?.source_scope !== 'compare') return true;
   return JSON.stringify(normalizeResponseDetails(a.details)?.request) === JSON.stringify(normalizeResponseDetails(b.details)?.request);
 }
 

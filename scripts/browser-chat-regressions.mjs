@@ -10,6 +10,7 @@ import { checkChatNavigation } from './browser-ui-navigation.mjs';
 import { followUps } from './browser-follow-ups.mjs';
 import { checkChatModes } from './browser-chat-modes.mjs';
 import { checkWorkspace } from './browser-workspace.mjs';
+import { checkComparisons } from './browser-comparisons.mjs';
 
 const server = await serve('dist', { preload: true });
 // Headless WebKit can report the system network as offline on loopback.
@@ -1224,6 +1225,7 @@ try {
       await checkChatNavigation(browser, server.origin, fixturePage);
       await checkChatModes(browser, server.origin, fixturePage);
       await checkWorkspace(browser, server.origin, fixturePage);
+      await checkComparisons(browser, server.origin, fixturePage);
       await followUps(browser, server.origin, fixturePage, false);
       await followUps(browser, server.origin, fixturePage, true);
       await restoreHistory(browser);

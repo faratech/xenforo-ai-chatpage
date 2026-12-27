@@ -3,6 +3,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode, createRef } from 'react';
 
+vi.mock('../services/imageReview', async () => import('./imageReviewFixture'));
+
 const apiMocks = vi.hoisted(() => ({
   getChatCapabilities: vi.fn(),
   forkConversation: vi.fn(),
@@ -1424,6 +1426,9 @@ describe('ChatWindow state ownership', () => {
     fireEvent.change(container.querySelector<HTMLInputElement>('input[type="file"]')!, {
       target: { files: [new File(['imagebytes'], 'race.png', { type: 'image/png' })] },
     });
+    await screen.findByRole('img', { name: 'Image preview' });
+    expect(apiMocks.uploadChatAttachment).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Upload reviewed image' }));
     await waitFor(() => expect(apiMocks.uploadChatAttachment).toHaveBeenCalledTimes(1));
     fireEvent.click(await screen.findByText('1 alternate approach'));
     const navigate = screen.getByRole('button', { name: 'Open Alternate diagnosis' });

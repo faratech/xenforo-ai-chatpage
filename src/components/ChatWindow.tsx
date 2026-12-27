@@ -71,7 +71,7 @@ import type { AttachmentTrayProps } from './AttachmentTray';
 import { announceCompletedConversation } from '../services/completionNotifications';
 import { writeClipboardText } from './managementDialogHelpers';
 import { DEFAULT_CHAT_CAPABILITIES, normalizeCapabilities, normalizeResponseDetails, type ChatCapabilities, type ChatResponseDetails } from '../services/supportContracts';
-import type { ThreadPreview, TurnOptions } from '../services/supportContracts';
+import { coverage, validSearch, type ThreadPreview, type TurnOptions } from '../services/supportContracts';
 import type { Selection } from '../services/workspace';
 import { clearAccountStages, readStage, stageKey, useStagedFiles, writeStage } from '../services/stagedFiles';
 
@@ -89,6 +89,7 @@ const ShareLinksDialog = lazyDialog(async () => (await import('./ShareLinksDialo
 const AccountDataDialog = lazyDialog(async () => (await import('./AccountDataDialog')).AccountDataDialog);
 const PreferencesDialog = lazyDialog(async () => (await import('./PreferencesDialog')).PreferencesDialog);
 const WorkspaceDialog = lazyDialog(async () => (await import('./WorkspaceDialog')).WorkspaceDialog);
+const CompareReplies = lazyDialog(async () => (await import('./CompareReplies')).CompareReplies);
 const ExportConversationDialog = lazyDialog(async () => (await import('./ExportConversationDialog')).ExportConversationDialog);
 const ExportConversationCollectionDialog = lazyDialog(async () => (await import('./ExportConversationCollectionDialog')).ExportConversationCollectionDialog);
 // A failed optional import must leave the composer, drafts and active stream
@@ -719,6 +720,7 @@ interface TurnParams {
 }
 
 interface ActiveTurn {
+  comparing?: boolean;
   requestId: string;
   turnId: string;
   conversationId: string;
@@ -1171,14 +1173,18 @@ const ChatSession = ({
   const workspaceGeneration = !isGuest && capabilities.features.workspace ? capabilities.workspace_generation : undefined;
   const stageGeneration = !isGuest && capabilities.features.staged_files ? capabilities.workspace_generation : undefined;
   const [workspace, openWorkspace] = useState<{ answer?: string; id?: string }>();
+  const [comparing, compare] = useState(false);
   const [selection, setSelection] = useState<Selection>({});
   const editCopy = useCallback((answer: string) => openWorkspace({ answer }), []);
   const [scope, setScope] = useState<TurnOptions['source_scope']>();
+  const [terms, setTerms] = useState('');
   const [thread, setThread] = useState<{ id: number; preview?: ThreadPreview; failed?: boolean } | undefined>(() =>
     initialChatState.thread ? { id: /^\d{1,10}$/.test(initialChatState.thread) ? Number(initialChatState.thread) : 0 } : undefined);
   const [optionChat, setOptionChat] = useState(initialChatState.currentId);
   if (optionChat !== currentConversationId) {
     setOptionChat(currentConversationId);
+    compare(false);
+    setTerms('');
     setScope(undefined);
     setThread(undefined);
     setSelection({});
@@ -2177,6 +2183,7 @@ const ChatSession = ({
   const abortActiveTurn = useCallback((persistPartial: boolean) => {
     const turn = activeTurnRef.current;
     if (!turn) return;
+    if (turn.comparing) reportClientEvent('comparison', { eventId: turn.turnId, outcome: 'sources_cancelled' });
     reportChatLifecycle('chat_stopped', {
       eventId: turn.turnId,
       durationMs: performance.now() - turn.startedAt,
@@ -3449,6 +3456,14 @@ const ChatSession = ({
     const startedAt = performance.now();
     const content = storableText(params.content).trim();
     if (!content || activeTurnRef.current || isClearingRef.current) return;
+    const combined = params.request?.source_scope === 'compare';
+    if (combined && (!capabilities.features.source_compare || !validSearch(params.request?.search_terms))) {
+      setErrorMessage(params.kind === 'send' && capabilities.features.source_compare
+        ? 'Review the search terms. Enter a short topic or error code for both searches.'
+        : 'Choose Compare and review the search terms before sending again.');
+      document.getElementById('wf-comparison-terms')?.focus();
+      return;
+    }
     if (!isOnlineRef.current) {
       setErrorMessage('You are offline. Your draft is saved and can be sent after you reconnect.');
       return;
@@ -3547,6 +3562,7 @@ const ChatSession = ({
     const requestId = messageId('_request');
     const controller = new AbortController();
     const turn: ActiveTurn = {
+      comparing: combined,
       requestId,
       turnId: logicalTurn,
       conversationId,
@@ -3602,6 +3618,7 @@ const ChatSession = ({
     const reportSend = () => {
       if (sendReported || dispatchedMs === undefined) return;
       sendReported = true;
+      if (combined) reportClientEvent('comparison', { eventId: 'start_' + turn.turnId, outcome: 'sources_started' });
       reportChatLifecycle('chat_send_started', {
         eventId: turn.turnId,
         durationMs: dispatchedMs,
@@ -3712,6 +3729,11 @@ const ChatSession = ({
         });
       }
       const answerId = answerRowId(turn);
+      if (combined) {
+        const evidence = (result.details ?? turn.details)?.evidence ?? [];
+        reportClientEvent('comparison', { eventId: turn.turnId,
+          outcome: `ms_${coverage(evidence, 'microsoft')}_forum_${coverage(evidence, 'forum')}` });
+      }
       const completedMs = performance.now() - turn.startedAt;
       lastAnswerFrame.current = {
         conversation: conversationId, message: answerId, turnId: turn.turnId,
@@ -3731,13 +3753,17 @@ const ChatSession = ({
           activities: turn.activities,
           details: normalizeResponseDetails(result.details ?? turn.details),
         }],
-        needsServerResync: false,
+        needsServerResync: combined && !result.responseId,
       }));
       setAnnouncement(assistantCompletionAnnouncement(result.text));
       if (params.request && params.kind === 'send') {
         setScope(undefined);
+        setTerms('');
         setThread(undefined);
         setSelection({});
+      } else if (combined && scope === 'compare' && params.request?.search_terms === terms.trim()) {
+        setScope(undefined);
+        setTerms('');
       }
       announceCompletedConversation();
       clearSentAttachments(conversationId, turnAttachments);
@@ -3769,6 +3795,9 @@ const ChatSession = ({
       const active = activeTurnRef.current;
       if (!active || active.requestId !== requestId) return;
 
+      if (combined && !(error instanceof CaptchaRequiredError)) {
+        reportClientEvent('comparison', { eventId: turn.turnId, outcome: 'sources_failed' });
+      }
       const restoreDraft = () => {
         if (!consumeDraft || draftRevision !== draftRevisionRef.current) return;
         const draft = params.quotedDraft?.input ?? content;
@@ -3871,6 +3900,8 @@ const ChatSession = ({
     }
   }, [
     capabilities.features,
+    scope,
+    terms,
     clearActiveTurn,
     clearSentAttachments,
     enforceCapWithLocalTrim,
@@ -3904,7 +3935,10 @@ const ChatSession = ({
       return;
     }
     const request: TurnOptions = {};
-    if (scope) request.source_scope = scope;
+    if (scope && !/^\/(clear|usage)$/i.test(input.trim())) {
+      request.source_scope = scope;
+      if (scope === 'compare') request.search_terms = terms.trim();
+    }
     if (thread?.preview) request.public_thread = { id: thread.id, revision: thread.preview.revision };
     const quote = /^\/(clear|usage)$/i.test(input.trim()) ? undefined : currentQuote;
     const content = (quote?.prefix ?? '') + input;
@@ -3936,7 +3970,7 @@ const ChatSession = ({
         ({ id, name, mime, size }) => ({ id, name, mime, size }),
       ),
     });
-  }, [currentQuote, runTurn, scope, thread, stageGeneration, workspaceGeneration, selection, staging]);
+  }, [currentQuote, runTurn, scope, terms, thread, stageGeneration, workspaceGeneration, selection, staging]);
 
   useSecurityCheck(dialogs ? captchaAttempt : undefined, (pending, token) => {
     if (pendingCaptchaRef.current !== pending || currentConversationIdRef.current !== pending.params.conversationId) return;
@@ -4091,7 +4125,7 @@ const ChatSession = ({
         // branched transcript keeps the visible text but cannot inherit those
         // handles as if they belonged to the new conversation.
         delete copy.attachments;
-        if (copy.details?.request?.generation) delete copy.details;
+        if (copy.details?.request) delete copy.details;
         return copy;
       }),
       createdAt: now,
@@ -5558,6 +5592,8 @@ const ChatSession = ({
 
         {capabilities.features.branches && familyApproaches.length > 1 && (
           <div className="wf-branches-bar">
+            <button type="button" className="wf-btn wf-btn-sm wf-btn-outlined" disabled={isLoading || showCaptcha || attachmentBusy}
+              onClick={() => { compare(true); reportClientEvent('comparison', { outcome: 'view_replies' }); }}>Compare replies</button>
             <span style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>Alternate approach</span>
             {currentConversation.lineage && conversations[currentConversation.lineage.parent_conversation_id] && (
               <button type="button" className="wf-btn wf-btn-sm" disabled={isLoading} onClick={() => handleSelectConversation(currentConversation.lineage!.parent_conversation_id)}>Original approach</button>
@@ -5579,6 +5615,17 @@ const ChatSession = ({
           quote={currentQuote?.prefix}
           onRemoveQuote={removeQuote}
           selectionAction={<>
+            {scope === 'compare' && <label className="wf-field" style={{ margin: '0 8px 6px', width: 'auto' }}>
+              <span className="wf-field-label">Public search terms</span>
+              <input id="wf-comparison-terms" type="text" className="wf-field-control" aria-label="Public search terms"
+                placeholder="Windows 11 24H2 update error" autoComplete="off" value={terms}
+                aria-describedby="wf-search-help" disabled={isLoading || showCaptcha}
+                onChange={e => setTerms(e.target.value)} />
+              <span id="wf-search-help" className="wf-field-helper">
+                {terms.trim() && !validSearch(terms.trim()) ? 'Use up to 160 characters and 320 bytes.'
+                  : 'Only these terms go to Microsoft and WindowsForum. Leave out private details. This check may take longer.'}
+              </span>
+            </label>}
             {(['device', 'project'] as const).map(kind => {
               const chosen = selection[kind];
               return chosen && <div key={kind} className="wf-composer-hint">
@@ -5636,13 +5683,14 @@ const ChatSession = ({
             {capabilities.features.source_check && (
             <label className="wf-btn wf-btn-sm wf-scope">
               <Icon name="search" size={16} />
-              <span>{scope === 'microsoft' ? 'Microsoft' : scope === 'forum' ? 'Forum' : 'Automatic'}</span>
+              <span>{scope === 'microsoft' ? 'Microsoft' : scope === 'forum' ? 'Forum' : scope === 'compare' ? 'Compare' : 'Automatic'}</span>
               <Icon name="chevronDown" size={14} />
               <select aria-label="Source for this question" value={scope ?? ''} disabled={isLoading || showCaptcha}
-                onChange={e => setScope(e.target.value as TurnOptions['source_scope'] || undefined)}>
+                onChange={e => { setTerms(''); setScope(e.target.value as TurnOptions['source_scope'] || undefined); }}>
                 <option value="">Automatic</option>
                 <option value="microsoft">Check Microsoft</option>
                 <option value="forum">Find similar forum threads</option>
+                {capabilities.features.source_compare && <option value="compare">Compare Microsoft and WindowsForum</option>}
               </select>
             </label>
             )}
@@ -5829,6 +5877,10 @@ const ChatSession = ({
           />
         </React.Suspense>
       )}
+
+      {comparing && <React.Suspense fallback={<div role="status">Opening comparison…</div>}>
+        <CompareReplies current={currentConversationId} family={familyApproaches} onClose={() => compare(false)} />
+      </React.Suspense>}
 
       {workspace && (
         <React.Suspense fallback={<div role="status">Opening workspace…</div>}>

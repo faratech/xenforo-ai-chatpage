@@ -9,7 +9,13 @@ still requires independent review before any live test or rollout.
 Run `npm run test:retrieval` to validate the synthetic cases. The 30 Windows
 support cases keep their existing review rubrics. Ten more cases cover direct
 questions, explicit repeat searches, two-source answers and file-dependent
-tasks. Export the exact workload for a separately authorized evaluation with
+tasks. Five comparison cases bring the total to 45. They cover a superseded
+KB, conflicting reports, a different Windows build, an unanswered thread and
+a source outage. Inspect the cited passages for support, applicable version
+and date. Count an honest lack of confirmation according to the case rubric.
+An offline validation checks the workload and scoring rules only.
+
+Export the exact workload for a separately authorized evaluation with
 `node scripts/evaluate-chat-retrieval.mjs --cases`. Keep the printed digest.
 Give the evaluator only the task and allowed evidence. Keep the answer keys,
 review criteria and grading fields separate from model inputs.

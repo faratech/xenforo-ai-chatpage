@@ -290,16 +290,17 @@ function wfChatProductNormalizeMessages($value, ?string &$error = null): ?array
             }
             $normalized['turnId'] = $turnId;
         }
-        // Only revision references can cross devices for a retry. Names, note
-        // contents and device properties remain outside the conversation.
+        // Store explicitly submitted comparison terms and revision references for
+        // private retries. Project notes and device fields live elsewhere.
         $request = $message['details']['request'] ?? null;
-        if ($role === 'user' && is_array($request) && isset($request['generation'])
+        if ($role === 'user' && is_array($request)
+            && (isset($request['generation']) || ($request['source_scope'] ?? '') === 'compare')
             && function_exists('wfWorkspaceRef') && function_exists('wfChatTurnOptions')) {
             $options = wfChatTurnOptions([
-                'options_version'=>2, 'reset_conversation'=>true,
+                'options_version'=>isset($request['generation']) ? 2 : 1, 'reset_conversation'=>true,
                 'attachment_ids'=>array_column(is_array($message['attachments'] ?? null) ? $message['attachments'] : [], 'id'),
-            ] + $request, array_fill_keys(['workspace','staged_files','source_check','public_threads'], true));
-            if (isset($options['generation'])) $normalized['details'] = ['request'=>$options];
+            ] + $request, array_fill_keys(['workspace','staged_files','source_check','source_compare','public_threads'], true));
+            if (isset($options['generation']) || isset($options['search_terms'])) $normalized['details'] = ['request'=>$options];
         }
         if (isset($message['annotations'])) {
             if (!is_array($message['annotations']) || count($message['annotations']) > WF_CHAT_PRODUCT_MAX_ANNOTATIONS) {
@@ -551,9 +552,16 @@ function wfChatProductTelemetryEvents(): array
         'chat_send_started', 'chat_first_token', 'chat_first_frame', 'chat_completed', 'chat_stopped', 'chat_failed',
         'message_copied', 'message_feedback', 'source_opened', 'conversation_created',
         'conversation_opened', 'conversation_renamed', 'conversation_deleted', 'conversation_exported',
-        'attachment_uploaded', 'share_created',
+        'attachment_uploaded', 'share_created', 'comparison',
         'tts_started', 'tts_completed', 'tts_failed',
     ];
+}
+
+function wfChatComparisonOutcome(?string $outcome): bool
+{
+    return in_array($outcome, ['view_replies','view_changes','swap_replies','edit_accepted','edit_discarded',
+        'edit_cancelled','image_approved','image_cancelled','sources_started','sources_cancelled','sources_failed'], true)
+        || (is_string($outcome) && preg_match('/^ms_(found|empty|unavailable|partial)_forum_(found|empty|unavailable|partial)$/D', $outcome) === 1);
 }
 
 function wfChatProductTelemetryOutcome($value): ?string

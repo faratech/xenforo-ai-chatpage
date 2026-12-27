@@ -14,6 +14,7 @@ function wfChatSupportCapabilities(array $flags): array
     foreach (['source_check', 'public_threads', 'temporary', 'workspace', 'staged_files', 'pdf_review', 'answer_editor'] as $feature) {
         if (($flags[$feature] ?? false) === true) $features[$feature] = true;
     }
+    if (isset($features['source_check']) && ($flags['source_compare'] ?? false) === true) $features['source_compare'] = true;
     return (isset($flags['workspace_generation']) ? ['workspace_generation' => $flags['workspace_generation']] : [])
         + ['success' => true, 'version' => 1,
         'features' => $features, 'limits' => [
@@ -62,7 +63,7 @@ function wfChatSupportNormalizeEvidence($value): ?array
             || !in_array($kind, ['microsoft', 'forum', 'web', 'diagnostic'], true)) return null;
         $evidence = ['id' => $id, 'kind' => $kind, 'title' => $title];
         if (in_array($kind, ['microsoft', 'forum'], true)
-            && in_array($item['status'] ?? null, ['found', 'unverified', 'supplied'], true)) {
+            && in_array($item['status'] ?? null, ['found', 'unverified', 'unavailable', 'supplied'], true)) {
             $evidence['status'] = $item['status'];
         }
         if (isset($item['url'])) {

@@ -153,7 +153,7 @@ export async function prepare(browser, {
       success: true, version: 1, modes: ['chat'],
       ...(workspace && member ? { workspace_generation: '0' } : {}),
       features: { branches: true, diagnostics: true, ...(modes ? { source_check: true, public_threads: true, temporary: true } : {}),
-        ...(workspace ? { answer_editor: true } : {}),
+        ...(workspace ? { answer_editor: true, source_compare: true } : {}),
         ...(workspace && member ? { workspace: true, staged_files: true, pdf_review: true } : {}) },
       limits: { max_attachments: 4, max_image_bytes: 8388608, max_text_file_bytes: 1048576, max_total_text_bytes: 131072, max_total_image_bytes: 10485760 },
     };
@@ -167,7 +167,9 @@ export async function prepare(browser, {
       if (!String(url).endsWith('/chat.php')) throw new Error('Unexpected fixture request');
       if (workspace) {
         const data = options.body instanceof FormData ? Object.fromEntries(options.body) : JSON.parse(options.body);
-        if (data.file) data.file = { name: data.file.name, text: await data.file.text(), size: data.file.size };
+        if (data.file) data.file = { name: data.file.name, text: await data.file.text(), size: data.file.size,
+          ...(data.file.type === 'image/png' && data.file.size < 65536
+            ? { pixels: Array.from(new Uint8Array(await data.file.arrayBuffer())) } : {}) };
         const result = await globalThis.workspaceFixture(data, options.headers?.['X-WF-Turn-Id']);
         if (result) return new Response(result.stream ?? JSON.stringify(result.data), {
           status: result.status ?? 200,
