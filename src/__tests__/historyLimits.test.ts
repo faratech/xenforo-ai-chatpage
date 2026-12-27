@@ -5,6 +5,16 @@ import { accountMessages, historyLimit, saveMatches, storableText, transcriptTit
 const row = (rawContent: string, id = 'a'): Message => ({ id, role: 'ai', timestamp: 1234567890000, rawContent });
 
 describe('saved transcript limits', () => {
+  it('preserves answer evidence during a fork without syncing private retry options', () => {
+    const request = { source_scope: 'forum' as const, public_thread: { id: 101, revision: 'a'.repeat(64) } };
+    const evidence = [{ id: 'found', kind: 'forum' as const, title: 'Windows Update', status: 'found' as const }];
+    const question: Message = { ...row('Question', 'q'), role: 'user', details: { request } };
+    const answer = { ...row('Reply'), details: { evidence } };
+    const saved = accountMessages([question, answer]);
+    expect(saved[0].details).toBeUndefined();
+    expect(saved[1].details).toEqual(answer.details);
+    expect(question.details?.request).toEqual(request);
+  });
   it('generates single-line titles without splitting code points at the limit', () => {
     expect(transcriptTitle('First\nSecond\r\nThird', 50)).toBe('First Second Third');
     expect(transcriptTitle('a'.repeat(49) + '🌍b', 50)).toBe('a'.repeat(49) + '…');

@@ -71,7 +71,9 @@ function accountActivity(item: StreamActivity): StreamActivity | null {
  */
 export const accountMessages = (messages: readonly Message[]): Message[] => messages.map(message => ({
   ...message,
-  details: undefined, // Private presentation data is already stored by the server.
+  // Keep response evidence on the original answer when saving before a fork.
+  // Only the browser needs the captured request options for a failed turn.
+  details: message.details?.evidence ? { evidence: message.details.evidence } : undefined,
   rawContent: storableText(message.rawContent),
   annotations: message.annotations?.map(accountAnnotation).filter(item => item !== null).slice(0, 20),
   activities: message.activities?.map(accountActivity).filter(item => item !== null).slice(0, 20),
