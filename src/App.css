@@ -2551,3 +2551,8 @@
 @media (max-width: 359px) {
   #react-chat-container .wf-work-open { display: none; }
 }
+/* Keep the source choice and 44px touch controls together on small phones. */
+@media (max-width: 374px) {
+  #react-chat-container .wf-composer-row,
+  #react-chat-container .wf-composer-actions { column-gap: 0; }
+}

@@ -17,7 +17,7 @@ async function workspace(browser, origin, open, mobile) {
   chats[current].messages[2].rawContent = original;
   const saved = savedHistories(chats);
   const { context, errors } = await prepare(browser, {
-    workspace: true, modes: true, member: true, conversations: chats, saved,
+    workspace: true, modes: true, member: true, conversations: chats, saved, mobile,
     viewport: mobile ? { width: 375, height: 750 } : undefined,
   });
   const items = [];
@@ -118,6 +118,21 @@ async function workspace(browser, origin, open, mobile) {
       if (mobile) assert(bounds.width >= 373, 'Mobile editor must be full screen');
     };
     await input.waitFor();
+    if (mobile) {
+      await button('Attach screenshots or files').waitFor();
+      await button('Send message').waitFor();
+      const scope = page.getByRole('combobox', { name: 'Source for this question' });
+      for (const width of [320, 360, 375]) {
+        await page.setViewportSize({ width, height: 750 });
+        for (const value of ['microsoft', 'forum', '']) {
+          await scope.selectOption(value);
+          const top = await page.locator('.wf-composer-row').evaluate(row =>
+            [...row.querySelectorAll('button, .wf-scope')].filter(control => control.offsetWidth)
+              .map(control => control.getBoundingClientRect().top));
+          assert(Math.max(...top) - Math.min(...top) < 6, `Composer wrapped at ${width}px (${value || 'automatic'})`);
+        }
+      }
+    }
     await button('Edit a copy').first().click();
     await field('Your copy').waitFor();
     assert.equal(await field('Your copy').inputValue(), original);
