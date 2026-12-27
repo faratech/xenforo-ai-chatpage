@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Tooltip } from './Tooltip';
 import { BannerAlert } from './StartupPrimitives';
 import { Icon } from './icons';
@@ -200,11 +200,11 @@ function useAttachments({
   const remaining = Math.max(0, limit - attachments.length);
   const accept = capability ? `${ATTACHMENT_ACCEPT},.log,.xml,.nfo,text/xml,application/xml${pdfReview ? ',.pdf,application/pdf' : ''}` : ATTACHMENT_ACCEPT;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     latestAttachmentsRef.current = attachments;
   }, [attachments]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onBusyChangeRef.current = onBusyChange;
   }, [onBusyChange]);
 
@@ -348,7 +348,10 @@ function useAttachments({
     void uploadFiles(files);
   };
 
-  useEffect(() => {
+  // Native events can arrive after the DOM commit but before a passive
+  // effect. The handler must have the same file list and availability the
+  // user sees, including the first drop after an upload finishes.
+  useLayoutEffect(() => {
     const region = triggerRef.current;
     const composer = compact ? region?.closest<HTMLElement>('.wf-composer-shell') : region;
     if (!composer) return undefined;

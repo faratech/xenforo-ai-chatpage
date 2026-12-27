@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 
 const apiMocks = vi.hoisted(() => ({
   uploadChatAttachment: vi.fn(),
@@ -95,6 +95,27 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('AttachmentTray', () => {
+  it.each([false, true])('a drop during a change to disabled=%s sees the displayed state', async disabled => {
+    const sample = new File(['OK'], 'current.txt', { type: 'text/plain' });
+    apiMocks.uploadChatAttachment.mockResolvedValue({ success: true, attachment: attachment({ name: sample.name }) });
+    function Boundary({ active }: { active: boolean }) {
+      const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+      // Dispatch at commit, before passive effects, as when another file
+      // arrives just as a busy tray becomes available or a send begins.
+      useLayoutEffect(() => {
+        if (!active) return;
+        const drop = new Event('drop', { bubbles: true, cancelable: true });
+        Object.defineProperty(drop, 'dataTransfer', { value: { files: [sample] } });
+        screen.getByRole('region', { name: 'File attachment drop zone' }).dispatchEvent(drop);
+      }, [active]);
+      return <AttachmentTray signedIn disabled={active ? disabled : !disabled} attachments={attachments} onChange={setAttachments} />;
+    }
+    const { rerender } = render(<Boundary active={false} />);
+    rerender(<Boundary active />);
+    expect(apiMocks.uploadChatAttachment).toHaveBeenCalledTimes(disabled ? 0 : 1);
+    if (!disabled) expect(await screen.findByText(/current\.txt ·/)).toBeInTheDocument();
+  });
+
   it('uploads supported files immediately and exposes only server-issued handles', async () => {
     const first = attachment();
     const second = attachment({
