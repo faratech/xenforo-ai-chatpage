@@ -48,6 +48,9 @@ export function useStagedFiles({ user, chat, generation, online, busy, fresh, fi
   const [result, setResult] = useState<{ key: string; epoch: number; state: Check }>();
   const refresh = useCallback(() => bump(n => n + 1), []);
   const latestFiles = useEffectEvent(() => files);
+  // Promoting an empty composer to a real chat on the first keystroke
+  // does not change its ID, the account or its staged files.
+  const isNew = useEffectEvent(() => fresh);
   const scope = key + ':' + generation;
   const state = !generation ? 'ready' : result?.key === scope && result.epoch === epoch ? result.state : 'checking';
   const acknowledge = () => setResult({ key: scope, epoch, state: 'ready' });
@@ -80,13 +83,15 @@ export function useStagedFiles({ user, chat, generation, online, busy, fresh, fi
   useEffect(() => {
     if (!generation || busy || !online) return;
     const controller = new AbortController();
-    const finish = (state: Check) => setResult({ key: scope, epoch, state });
+    const finish = (state: Check) => setResult(previous =>
+      previous?.key === scope && previous.epoch === epoch && previous.state === state
+        ? previous : { key: scope, epoch, state });
     const check = async () => {
       const cached = readStage(key);
       const previous = latestFiles();
       const ids = cached ?? [];
       const checkId = scope + ':' + epoch;
-      if ((fresh || last.current === checkId) && cached && !ids.length && !previous.length) {
+      if ((isNew() || last.current === checkId) && cached && !ids.length && !previous.length) {
         last.current = checkId;
         finish('ready');
         return;
@@ -124,7 +129,7 @@ export function useStagedFiles({ user, chat, generation, online, busy, fresh, fi
     };
     void Promise.resolve().then(() => { if (!controller.signal.aborted) void check(); });
     return () => controller.abort();
-  }, [chat, generation, key, scope, online, busy, fresh, epoch, apply, refresh]);
+  }, [chat, generation, key, scope, online, busy, epoch, apply, refresh]);
 
   return { state, refresh, acknowledge, blocked: state !== 'ready' && state !== 'storage' };
 }

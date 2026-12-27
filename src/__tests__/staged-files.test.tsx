@@ -70,6 +70,24 @@ it('retains recoverable handles on errors, then rechecks on reconnect and surfac
   expect(result.current.blocked).toBe(false);
 });
 
+it('typing in an empty composer does not restart validation or render a second ready state', async () => {
+  const api = check().mockResolvedValue({ attachments: [], unavailable: 0 });
+  const p = { ...props(), fresh: true };
+  const commits = vi.fn();
+  const { result, rerender } = renderHook((input: typeof p) => {
+    commits();
+    return useStagedFiles(input);
+  }, { initialProps: p });
+  await waitFor(() => expect(result.current.state).toBe('ready'));
+  commits.mockClear();
+  await act(async () => rerender({ ...p, fresh: false }));
+  expect(commits).toHaveBeenCalledTimes(1);
+  expect(api).not.toHaveBeenCalled();
+  rerender({ ...p, chat: 'conv_2', fresh: false });
+  await waitFor(() => expect(result.current.state).toBe('ready'));
+  expect(api).toHaveBeenCalledOnce();
+});
+
 it('never installs metadata from a delayed validation after chat or identity switches', async () => {
   const gate = pendingCheck();
   const api = check().mockReturnValueOnce(gate.promise).mockResolvedValue({ attachments: [], unavailable: 0 });
