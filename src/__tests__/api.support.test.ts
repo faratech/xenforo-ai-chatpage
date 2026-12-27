@@ -126,3 +126,52 @@ it('accepts a bounded recovery frame across chunks without putting it in saved d
   expect(onDetails).not.toHaveBeenCalled();
   expect(JSON.stringify(result)).not.toContain('not-for-users');
 });
+
+describe('explicit chat options', () => {
+  it('uses an ordinary unmodified payload unless a source or thread was selected', async () => {
+    const get = () => response([sse({ type: 'chat.stream.completed' })]);
+    vi.stubGlobal('fetch', vi.fn(get));
+    await ChatAPI.sendMessage('What is DNS?', { conversationId: 'conv_example' });
+    expect(body()).toEqual({ message: 'What is DNS?', expected_identity_id: 'identity_test', client_conversation_id: 'conv_example' });
+  });
+
+  it('retains both selections on history recovery with exactly the same turn', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(new Response('{"code":"history_required"}', { status: 409 }))
+      .mockResolvedValueOnce(response([sse({ type: 'chat.stream.completed', replayed: true })]));
+    vi.stubGlobal('fetch', fetcher);
+    const request = { source_scope: 'microsoft' as const, public_thread: { id: 9, revision: 'd'.repeat(64) } };
+    await ChatAPI.sendMessage('Check this', { request, turnId: 'same-turn', conversationId: 'conv_1',
+      history: [{ role: 'user', content: 'Previous question' }] });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    for (const [, options] of fetcher.mock.calls) {
+      expect(JSON.parse(options.body)).toMatchObject({ ...request, action: 'chatWithOptions', options_version: 1 });
+      expect(options.headers['X-WF-Turn-Id']).toBe('same-turn');
+    }
+    expect(body().reset_conversation).toBe(true);
+  });
+
+  it('never retries temporary text as a saved turn or logs malformed private frames', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(new Response('{"code":"history_required"}', { status: 409 }))
+      .mockResolvedValueOnce(response(['data: invalid-private-output\n\n']));
+    const warn = vi.spyOn(console, 'warn');
+    vi.stubGlobal('fetch', fetcher);
+    const history = [{ role: 'user' as const, content: 'Private input' }, { role: 'assistant' as const, content: 'A' }];
+    await expect(ChatAPI.sendMessage('Temporary question', { temporary: true, history })).rejects.toMatchObject({ status: 409 });
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls[0][1]).toMatchObject({ cache: 'no-store', redirect: 'error' });
+    expect(body()).toEqual({ action: 'temporaryChat', temporary_version: 1, text: 'Temporary question', history,
+      expected_identity_id: 'identity_test' });
+    window.localStorage.setItem('debug_sse', 'true');
+    try {
+      await expect(ChatAPI.sendMessage('Temporary question', { temporary: true })).rejects.toMatchObject({ name: 'StreamProtocolError' });
+      expect(warn).not.toHaveBeenCalled();
+    } finally { window.localStorage.removeItem('debug_sse'); }
+  });
+
+  it.each(['javascript:alert(1)', 'https://example.com/threads/9/'])('rejects foreign thread previews %s', async url => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      thread: { id: 9, url, count: 1, title: 'Title', revision: 'e'.repeat(64) },
+    }))));
+    await expect(ChatAPI.previewThread(9, new AbortController().signal)).rejects.toBeInstanceOf(Error);
+  });
+});

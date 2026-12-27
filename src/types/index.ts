@@ -332,6 +332,8 @@ export interface InputAreaProps {
   quote?: string;
   onRemoveQuote?: () => void;
   selectionAction?: React.ReactNode;
+  sourceControl?: React.ReactNode;
+  temporary?: boolean;
   maxMessageBytes: number;
   onSend: () => void;
   onStop: () => void;

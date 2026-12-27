@@ -40,15 +40,7 @@ export const decodeDiagnosticBytes = (bytes: Uint8Array): string => {
 
 export const readDiagnosticFile = async (file: File, maxBytes: number): Promise<string> => {
   if (file.size > maxBytes) throw new Error(`The original file exceeds the ${maxBytes.toLocaleString()} byte file limit. Export a smaller report.`);
-  const buffer = typeof file.arrayBuffer === 'function'
-    ? await file.arrayBuffer()
-    : await new Promise<ArrayBuffer>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => reader.result instanceof ArrayBuffer
-        ? resolve(reader.result) : reject(new Error('The file could not be read.'));
-      reader.onerror = () => reject(new Error('The file could not be read.'));
-      reader.readAsArrayBuffer(file);
-    });
+  const buffer = await file.arrayBuffer();
   return decodeDiagnosticBytes(new Uint8Array(buffer));
 };
 

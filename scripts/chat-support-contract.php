@@ -11,6 +11,9 @@ function wfChatSupportCapabilities(array $flags): array
     foreach (['diagnostics', 'branches'] as $feature) {
         $features[$feature] = ($flags[$feature] ?? false) === true;
     }
+    foreach (['source_check', 'public_threads', 'temporary'] as $feature) {
+        if (($flags[$feature] ?? false) === true) $features[$feature] = true;
+    }
     return ['success' => true, 'version' => 1,
         'features' => $features, 'limits' => [
             'max_attachments' => 4, 'max_image_bytes' => 8388608, 'max_text_file_bytes' => 1048576,
@@ -57,6 +60,10 @@ function wfChatSupportNormalizeEvidence($value): ?array
         if ($id === null || $title === null || $title === ''
             || !in_array($kind, ['microsoft', 'forum', 'web', 'diagnostic'], true)) return null;
         $evidence = ['id' => $id, 'kind' => $kind, 'title' => $title];
+        if (in_array($kind, ['microsoft', 'forum'], true)
+            && in_array($item['status'] ?? null, ['found', 'unverified', 'supplied'], true)) {
+            $evidence['status'] = $item['status'];
+        }
         if (isset($item['url'])) {
             $url = trim((string)$item['url']);
             if (strlen($url) > 2048 || filter_var($url, FILTER_VALIDATE_URL) === false
@@ -164,8 +171,12 @@ function wfChatSupportContractVersion(array $input): ?int
  * a turn claimed before then still matches.
  */
 function wfChatSupportTurnFingerprint(string $message, bool $reset, string $attachmentFingerprint,
-    array $history, int $contractVersion): string
+    array $history, int $contractVersion, array $options = []): string
 {
+    if ($options) {
+        return hash('sha256', json_encode(['options-v1', $message, $reset, $attachmentFingerprint,
+            $history, $contractVersion, $options], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    }
     if ($contractVersion === 1) {
         return hash('sha256', (string)json_encode([$message, $reset, $attachmentFingerprint, $history, 'chat', null],
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));

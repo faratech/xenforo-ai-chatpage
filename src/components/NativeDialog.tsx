@@ -171,7 +171,6 @@ export const NativeDialogActions: React.FC<{
 );
 
 export interface NativeTextFieldProps {
-  id?: string;
   label?: string;
   'aria-label'?: string;
   value: string;
@@ -186,17 +185,11 @@ export interface NativeTextFieldProps {
   autoFocus?: boolean;
   multiline?: boolean;
   minRows?: number;
-  maxRows?: number;
   maxLength?: number;
-  min?: number;
-  max?: number;
-  step?: number;
-  type?: string;
   spellCheck?: boolean;
   monospace?: boolean;
   className?: string;
   style?: React.CSSProperties;
-  inputRef?: React.Ref<HTMLInputElement & HTMLTextAreaElement>;
 }
 
 /** Keep input, textarea and select labels and help linked the same way. */
@@ -223,13 +216,12 @@ function Field({ id, className, style, label, helperText, error, children }: {
 }
 
 export const NativeTextField: React.FC<NativeTextFieldProps> = ({
-  id: providedId, label, helperText, error, autoFocus, multiline, minRows = 3, monospace,
-  className, style, min, max, step, type = 'text', inputRef, maxRows: _maxRows, ...input
+  label, helperText, error, autoFocus, multiline, minRows = 3, monospace,
+  className, style, ...input
 }) => {
-  const autoId = useId();
-  const id = providedId ?? autoId;
+  const id = useId();
   const control = {
-    ...input, id, ref: inputRef,
+    ...input, id,
     className: `wf-field-control${error ? ' is-error' : ''}${monospace ? ' is-mono' : ''}`,
     'aria-invalid': error || undefined,
     'aria-describedby': helperText ? `${id}-helper` : undefined,
@@ -239,97 +231,46 @@ export const NativeTextField: React.FC<NativeTextFieldProps> = ({
     <Field id={id} className={className} style={style} label={label} helperText={helperText} error={error}>
       {multiline
         ? <textarea {...control} rows={minRows} />
-        : <input {...control} type={type} min={min} max={max} step={step} />}
+        : <input {...control} type="text" />}
     </Field>
   );
 };
 
-export interface NativeCheckboxProps {
-  id?: string;
+export function NativeCheckbox({ label, ...input }: {
   checked: boolean;
-  indeterminate?: boolean;
-  onChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  onChange: React.ChangeEventHandler<HTMLInputElement>;
   label: React.ReactNode;
   disabled?: boolean;
-  className?: string;
-}
-
-export const NativeCheckbox: React.FC<NativeCheckboxProps> = ({
-  id: providedId,
-  checked,
-  indeterminate = false,
-  onChange,
-  label,
-  disabled = false,
-  className,
-}) => {
-  const autoId = useId();
-  const id = providedId ?? autoId;
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  useEffect(() => {
-    if (inputRef.current) inputRef.current.indeterminate = indeterminate;
-  }, [indeterminate]);
+}) {
   return (
-    <label htmlFor={id} className={`wf-checkbox-label${disabled ? ' is-disabled' : ''}${className ? ` ${className}` : ''}`}>
-      <input
-        ref={inputRef}
-        id={id}
-        type="checkbox"
-        className="wf-checkbox-input"
-        checked={checked}
-        onChange={onChange}
-        disabled={disabled}
-      />
+    <label className={input.disabled ? 'wf-checkbox-label is-disabled' : 'wf-checkbox-label'}>
+      <input type="checkbox" className="wf-checkbox-input" {...input} />
       <span>{label}</span>
     </label>
   );
-};
+}
 
 export interface NativeSelectOption {
   value: string;
   label: string;
 }
 
-export interface NativeSelectProps {
-  id?: string;
+export function NativeSelect({ label, options, onChange, ...input }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   options: readonly NativeSelectOption[];
   disabled?: boolean;
-  helperText?: React.ReactNode;
-  className?: string;
-}
-
-export const NativeSelect: React.FC<NativeSelectProps> = ({
-  id: providedId,
-  label,
-  value,
-  onChange,
-  options,
-  disabled = false,
-  helperText,
-  className,
-}) => {
-  const autoId = useId();
-  const id = providedId ?? autoId;
-  const helperId = helperText ? `${id}-helper` : undefined;
-
+}) {
+  const id = useId();
   return (
-    <Field id={id} className={className} label={label} helperText={helperText}>
-      <select
-        id={id}
-        className="wf-field-control"
-        value={value}
-        disabled={disabled}
-        aria-describedby={helperId}
-        onChange={event => onChange(event.target.value)}
-      >
+    <Field id={id} label={label}>
+      <select {...input} id={id} className="wf-field-control" onChange={event => onChange(event.target.value)}>
         {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select>
     </Field>
   );
-};
+}
 
 export interface NativeChipProps {
   label: React.ReactNode;

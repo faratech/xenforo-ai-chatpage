@@ -20,7 +20,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error('ErrorBoundary caught an error:', error, info);
+    if (import.meta.env.DEV) console.error('ErrorBoundary caught an error:', error, info);
     reportClientEvent('app_error', { errorCode: error.name || 'react_error' });
     if (import.meta.env.DEV) this.setState({ details: String(error) + (info.componentStack ?? '') });
   }

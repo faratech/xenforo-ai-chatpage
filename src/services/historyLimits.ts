@@ -71,6 +71,7 @@ function accountActivity(item: StreamActivity): StreamActivity | null {
  */
 export const accountMessages = (messages: readonly Message[]): Message[] => messages.map(message => ({
   ...message,
+  details: undefined, // Private presentation data is already stored by the server.
   rawContent: storableText(message.rawContent),
   annotations: message.annotations?.map(accountAnnotation).filter(item => item !== null).slice(0, 20),
   activities: message.activities?.map(accountActivity).filter(item => item !== null).slice(0, 20),

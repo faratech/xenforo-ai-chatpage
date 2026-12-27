@@ -124,7 +124,7 @@ export function savedHistories(conversations = histories(3, 9)) {
 }
 
 export async function prepare(browser, {
-  conversations, mobile = false, member = false, streaming = false, holdCapabilities = false, saved = [],
+  conversations, mobile = false, member = false, streaming = false, holdCapabilities = false, saved = [], modes = false,
   holdIdentity = false, detailDelays = {}, forumReplay = false, allowWorker = false,
   viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
 } = {}) {
@@ -137,7 +137,7 @@ export async function prepare(browser, {
     // The browser's note that a resize is delivered one frame later.
     if (!e.message.startsWith('ResizeObserver loop')) errors.push(e.message);
   }));
-  await context.addInitScript(({ conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay }) => {
+  await context.addInitScript(({ conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay, modes }) => {
     if (globalThis.top !== globalThis || globalThis.location.hostname !== (forumReplay ? 'windowsforum.com' : '127.0.0.1')) return;
     const user = member ? '42' : 'guest_lab';
     const key = 'chat_store:v5:' + user;
@@ -151,7 +151,7 @@ export async function prepare(browser, {
     const lab = globalThis.chatLab = { key, requests: [], tokens: [], events: [], attempts: [], details: [], saved };
     const capabilities = {
       success: true, version: 1, modes: ['chat'],
-      features: { branches: true, diagnostics: true },
+      features: { branches: true, diagnostics: true, ...(modes ? { source_check: true, public_threads: true, temporary: true } : {}) },
       limits: { max_attachments: 4, max_image_bytes: 8388608, max_text_file_bytes: 1048576, max_total_text_bytes: 131072, max_total_image_bytes: 10485760 },
     };
     globalThis.turnstile = {
@@ -187,6 +187,9 @@ export async function prepare(browser, {
       if (action === 'getChatCapabilities') return reply(capabilities);
       if (action === 'getUsage') return lab.failUsage ? reply({ code: 'unavailable' }, 503)
         : reply({ logged_in: member, limit: 10, used: 0 });
+      if (action === 'listSavedConversations' && modes && globalThis.fixtureSavedChats) {
+        saved.splice(0, saved.length, ...await globalThis.fixtureSavedChats());
+      }
       if (action === 'listSavedConversations') return reply({
         success: true, conversations: saved.map(({ messages, ...row }) => ({ ...row, message_count: messages.length })),
         next_cursor: null,
@@ -238,6 +241,28 @@ export async function prepare(browser, {
         return reply({ success: true, feedback: { rating: request.rating } });
       }
       if (action === 'clientTelemetry') { lab.events.push(request); return reply({ success: true }); }
+      if (modes && action === 'previewChatThread') {
+        return reply({ success: true, thread: { id: request.thread_id, title: 'Windows Update stuck at 30% after restart',
+          url: 'https://windowsforum.com/threads/151/', count: 3, revision: (lab.changed ? 'b' : 'a').repeat(64) } });
+      }
+      if (modes && (action === 'temporaryChat' || action === 'chatWithOptions')) {
+        (lab.turns ??= []).push({ ...request, turn: options.headers['X-WF-Turn-Id'] });
+        if (lab.reject && !request.captcha_token) return reply({ captcha_required: true }, 403);
+        if (lab.changed && request.public_thread?.revision === 'a'.repeat(64)) {
+          return reply({ error: 'The thread changed or is no longer public.', code: 'thread_changed' }, 409);
+        }
+        if (lab.tempDown) return reply({ code: 'feature_unavailable' }, 409);
+        const url = 'https://learn.microsoft.com/windows/';
+        const frames = action === 'temporaryChat' ? [{ type: 'response.output_text.delta', delta: 'Private reply 4279' }] : [
+          { type: 'response.output_text.delta', delta: 'See [Windows documentation](' + url + ').' },
+          { type: 'chat.evidence', evidence: request.source_scope === 'forum'
+            ? [{ id: 'none', kind: 'forum', title: 'WindowsForum', status: 'unverified' }]
+            : [{ id: 'found', kind: 'microsoft', title: 'Windows documentation', url, status: 'found' }] },
+        ];
+        if (!lab.cut) frames.push({ type: 'chat.stream.completed' });
+        return new Response(frames.map(frame => 'data: ' + JSON.stringify(frame) + '\n\n').join(''),
+          { headers: { 'content-type': 'text/event-stream' } });
+      }
       if (!message) throw new Error('Unexpected chat action ' + action);
       if (lab.restoreProvider) {
         lab.attempts.push({ turn: options.headers['X-WF-Turn-Id'], history: request.history,
@@ -292,6 +317,6 @@ export async function prepare(browser, {
         },
       }), { headers });
     };
-  }, { conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay });
+  }, { conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay, modes });
   return { context, errors };
 }

@@ -18,6 +18,20 @@ Use the **Helpful** or **Not helpful** thumb to rate a reply in one click.
 Choose the other thumb to change your rating. Neither action opens a form,
 changes your draft, or sends a follow-up.
 
+**Automatic** keeps normal chat behavior. For the next question, choose
+**Check Microsoft** or **Find similar forum threads** in the composer.
+You can quote a claim first and edit the verification question before sending.
+Open the results below the answer to see which links the lookup found and
+which the answer cited. A citation alone does not prove the claim.
+
+Use **Ask about this thread** on a public forum discussion to start a fresh
+draft with a removable reference. Chat shows the title and the number of
+public excerpts. Sending checks the current version and permissions again.
+
+Choose **Chat actions → Temporary chat** for a text-only conversation outside
+saved history. Ending it, changing accounts, reloading or leaving the page
+clears the in-memory thread. See [chat options and retention](docs/chat-options.md).
+
 This repository contains the frontend only. It does not contain a XenForo
 add-on, XenForo templates, or the production `chat.php` / `tts.php` backends.
 Those live on the XenForo host; this app expects them at the endpoints
@@ -167,6 +181,9 @@ Successful responses are JSON objects whose exact shapes are typed in
 | `getUserData` | Verifies identity and returns the CSRF token and optional capabilities. Older responses use a separate capabilities request. |
 | `getUsage` | Returns `UsageData` (login state, tier, used/limit/remaining, reset). |
 | `getChatCapabilities` | Returns capability flags, modes, and attachment limits; older backends leave new features disabled (`normalizeCapabilities`). |
+| `previewChatThread` | Reads the public title, canonical link, excerpt count and revision for a numeric thread ID. |
+| `chatWithOptions` | Sends a question with a source selection, a public thread reference, or both. Returns an event stream. |
+| `temporaryChat` | Sends text and bounded history on the separate temporary route. Returns an event stream. |
 | `verifyCaptcha` | Body `{ action, token, expected_identity_id }`; returns `{ success }`. |
 | `clientTelemetry` | Fire-and-forget client events (also sent by `src/bootstrap.ts` on load failure). |
 | `clearConversation` / `deleteConversation` | Resets provider context or deletes the conversation. Context recovery preserves the account transcript. |

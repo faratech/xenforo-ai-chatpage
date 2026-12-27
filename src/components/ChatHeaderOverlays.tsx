@@ -173,6 +173,7 @@ export interface ChatActionsMenuProps {
   onExport: () => void;
   onPrint: () => void;
   onUsage: () => void;
+  onTemporary?: () => void;
   onPreferences: () => void;
   onAccountData: () => void;
   onClear: () => void;
@@ -195,6 +196,7 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
   onExport,
   onPrint,
   onUsage,
+  onTemporary,
   onPreferences,
   onAccountData,
   onClear,
@@ -247,6 +249,7 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
           {divider}
         </>
       )}
+      {onTemporary && item('cloudOff', 'Temporary chat', onTemporary, isLoading || attachmentBusy)}
       {item('usage', 'Usage', onUsage, isLoading || !isOnline)}
       {item('sliders', 'Chat settings', onPreferences)}
       {!isGuest && item('user', 'Account data', onAccountData, isLoading || attachmentBusy)}

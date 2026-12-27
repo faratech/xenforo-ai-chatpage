@@ -28,6 +28,15 @@ function wfChatSupportFlags(): array
     }
     // Enabling the rollout before its migration fails closed, including capabilities.
     if (in_array(true, $flags, true) && !wfChatSupportSchemaReady()) $flags = array_fill_keys(array_keys($flags), false);
+    // The host advertises new options only after installing their versioned request handlers.
+    if (defined('WF_CHAT_MODE_FEATURES')) {
+        foreach (WF_CHAT_MODE_FEATURES as $feature) {
+            $key = 'CHATPAGE_' . strtoupper($feature) . '_ENABLED';
+            $value = getenv($key);
+            $flags[$feature] = in_array(strtolower((string)($value === false ? ($values[$key] ?? 'on') : $value)),
+                ['1', 'true', 'yes', 'on'], true);
+        }
+    }
     return $flags;
 }
 

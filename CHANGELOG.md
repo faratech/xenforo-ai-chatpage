@@ -12,6 +12,17 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## 2026-12-27 — Source checks, public threads and temporary chat
+
+- Choose Microsoft or WindowsForum for a single question. The answer distinguishes
+  retrieved results from cited links and reports unavailable lookups.
+- Start from a public forum thread, review the reference and edit your question.
+  A changed or inaccessible discussion requires a new preview or removal.
+- Start a text-only temporary conversation from Chat actions. Ending the session
+  clears its text and brings back your regular draft.
+- Share Turnstile handling across both chat screens and normalize live and saved
+  citations through the same parser. Both HTML hosts keep their module preload hints.
+
 ## 2026-12-27 — Answer feedback and follow-ups
 
 - Highlight part of an answer to ask a follow-up. Keyboard users can choose

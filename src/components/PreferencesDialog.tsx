@@ -92,7 +92,7 @@ export const PreferencesDialog = ({ open, onClose, voiceEnabled }: PreferencesDi
       setNotice(installOutcomeText(await pwaInstallPrompt.prompt()));
     } catch {
       setNoticeIsError(true);
-      setNotice('The install prompt could not be opened. Try again or use your browser’s install menu.');
+      setNotice('The install prompt could not be opened. Use your browser’s install menu.');
     } finally {
       setInstalling(false);
     }
@@ -115,15 +115,15 @@ export const PreferencesDialog = ({ open, onClose, voiceEnabled }: PreferencesDi
         setNotificationsEnabled(true);
         setNotice('Completion notifications are on for this device.');
       } else if (permission === 'denied') {
-        setNotice('Notifications are blocked by your browser. Allow them in site settings to turn this on.');
+        setNotice('Allow notifications in your browser’s site settings.');
       } else if (permission === 'default') {
         setNotice('Notifications are still off. Choose Allow when your browser asks.');
       } else {
-        setNotice('Completion notifications are not supported by this browser.');
+        setNotice('This browser does not support desktop notifications.');
       }
     } catch {
       setNoticeIsError(true);
-      setNotice('Notification permission could not be requested. Check your browser settings and try again.');
+      setNotice('Notification permission could not be requested. Check your browser settings.');
     } finally {
       setRequestingNotifications(false);
     }
@@ -198,7 +198,6 @@ export const PreferencesDialog = ({ open, onClose, voiceEnabled }: PreferencesDi
           {voiceEnabled && (
             <section aria-labelledby="wf-voice-heading">
               <h3 id="wf-voice-heading" className="wf-section-title">Read aloud</h3>
-              <p className="wf-note">Used when you play an assistant answer.</p>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12 }}>
                 <NativeSelect
                   label="Voice"
@@ -218,9 +217,6 @@ export const PreferencesDialog = ({ open, onClose, voiceEnabled }: PreferencesDi
 
           <section aria-labelledby="wf-shortcuts-heading">
             <h3 id="wf-shortcuts-heading" className="wf-section-title">Keyboard shortcuts</h3>
-            <p className="wf-note">
-              Move through chat without leaving the keyboard.
-            </p>
             <dl className="wf-keys">
               {SHORTCUTS.map(shortcut => <KeyboardShortcut key={shortcut.label} {...shortcut} />)}
             </dl>

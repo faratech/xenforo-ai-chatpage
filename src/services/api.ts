@@ -10,7 +10,6 @@ import type {
   StreamingResponse,
   Annotation,
   ChatMessageHistoryItem,
-  SSEAnnotation,
   SSEEvent,
   ErrorResponse,
   StreamActivity,
@@ -19,8 +18,8 @@ import type {
 import { generateTurnId } from '../utils/ids';
 import type { TTSVoice } from './speech';
 import {
-  normalizeCapabilities, normalizeEvidence, normalizeTurnContext,
-  type ChatCapabilities, type ChatResponseDetails,
+  normalizeAnnotation, normalizeCapabilities, normalizeEvidence, normalizeTurnContext,
+  type ChatCapabilities, type ChatResponseDetails, type ThreadPreview, type TurnOptions,
 } from './supportContracts';
 export type { ChatCapabilities, ChatResponseDetails } from './supportContracts';
 import type {
@@ -129,8 +128,12 @@ const activityLabel = (key: string | undefined): string | null => {
   return ACTIVITY_LABELS[key] ?? null;
 };
 
-interface SendMessagePayload {
-  message: string;
+interface SendMessagePayload extends TurnOptions {
+  action?: 'temporaryChat' | 'chatWithOptions';
+  temporary_version?: 1;
+  options_version?: 1;
+  message?: string;
+  text?: string;
   expected_identity_id?: string;
   captcha_token?: string;
   client_conversation_id?: string;
@@ -328,50 +331,6 @@ async function readErrorResponse(response: Response): Promise<ErrorResponse> {
   }
 }
 
-/**
- * Converts a wire annotation to the discriminated citation union.
- * Unknown shapes with file metadata degrade to file citations; anything
- * else is dropped.
- */
-function annotationFromSSE(annotation: SSEAnnotation | undefined): Annotation | null {
-  if (!annotation || typeof annotation !== 'object') return null;
-
-  switch (annotation.type) {
-    case 'url_citation':
-      if (typeof annotation.url !== 'string' || !annotation.url) return null;
-      return {
-        type: 'url_citation',
-        url: annotation.url,
-        ...(typeof annotation.title === 'string' && annotation.title ? { title: annotation.title } : {}),
-      };
-    case 'container_file_citation':
-      if (typeof annotation.file_id !== 'string' && typeof annotation.container_id !== 'string') return null;
-      return {
-        type: 'container_file_citation',
-        ...(typeof annotation.container_id === 'string' ? { containerId: annotation.container_id } : {}),
-        ...(typeof annotation.file_id === 'string' ? { fileId: annotation.file_id } : {}),
-        ...(typeof annotation.filename === 'string' ? { filename: annotation.filename } : {}),
-      };
-    case 'file_path':
-      if (typeof annotation.file_id !== 'string') return null;
-      return {
-        type: 'file_path',
-        fileId: annotation.file_id,
-        ...(typeof annotation.filename === 'string' ? { filename: annotation.filename } : {}),
-      };
-    default:
-      // file_citation. Legacy backend events omit the discriminant.
-      if (typeof annotation.filename === 'string' || typeof annotation.file_id === 'string') {
-        return {
-          type: 'file_citation',
-          ...(typeof annotation.filename === 'string' ? { filename: annotation.filename } : {}),
-          ...(typeof annotation.file_id === 'string' ? { fileId: annotation.file_id } : {}),
-        };
-      }
-      return null;
-  }
-}
-
 function annotationKey(annotation: Annotation): string {
   switch (annotation.type) {
     case 'url_citation':
@@ -564,6 +523,16 @@ export class ChatAPI {
     });
   }
 
+  static async previewThread(threadId: number, signal: AbortSignal): Promise<ThreadPreview> {
+    const { thread } = await post<{ thread: ThreadPreview }>(ENV.ENDPOINTS.CHAT, {
+      action: 'previewChatThread', thread_id: threadId, expected_identity_id: ChatAPI.#expectedIdentityId,
+    }, signal);
+    if (thread?.id !== threadId || !/^[a-f0-9]{64}$/.test(thread.revision)
+      || typeof thread.title !== 'string' || !thread.title || new URL(thread.url).origin !== ENV.getCurrentDomain()
+      || !Number.isInteger(thread.count) || thread.count < 1 || thread.count > 4) throw new Error();
+    return thread;
+  }
+
   static async sendMessage(
     message: string,
     options: {
@@ -582,6 +551,8 @@ export class ChatAPI {
       onActivity?: (activities: StreamActivity[]) => void;
       onDetails?: (details: ChatResponseDetails) => void;
       supportContractVersion?: 1;
+      request?: TurnOptions;
+      temporary?: boolean;
     } = {}
   ): Promise<StreamingResponse> {
     const {
@@ -604,7 +575,11 @@ export class ChatAPI {
     const historyKey = `${ChatAPI.#expectedIdentityId}:${conversationId ?? ''}:${turnId}`;
     const includeHistory = options.includeHistory || ChatAPI.#historyPromotedTurns.has(historyKey);
 
-    const payload: SendMessagePayload = { message };
+    const payload: SendMessagePayload = options.temporary
+      ? { action: 'temporaryChat', temporary_version: 1, text: message, history }
+      : options.request
+        ? { ...options.request, message, action: 'chatWithOptions', options_version: 1 }
+        : { message };
     if (options.supportContractVersion === 1) payload.support_contract_version = 1;
     if (ChatAPI.#expectedIdentityId) payload.expected_identity_id = ChatAPI.#expectedIdentityId;
     if (captchaToken) payload.captcha_token = captchaToken;
@@ -614,7 +589,7 @@ export class ChatAPI {
     // reset, a resend would continue the conversation that a failed attempt made.
     const startsOver = resetConversation || includeHistory;
     if (startsOver) payload.reset_conversation = true;
-    if (history?.length) {
+    if (history?.length && !options.temporary) {
       if (startsOver) payload.history = history;
       else payload.has_local_history = true;
     }
@@ -634,6 +609,7 @@ export class ChatAPI {
         credentials: 'include',
         headers: { 'Content-Type': 'application/json', 'X-WF-Turn-Id': turnId },
         body: JSON.stringify(payload),
+        ...(options.temporary ? { cache: 'no-store', redirect: 'error', referrerPolicy: 'origin' } as const : {}),
         signal: firstByte.signal,
       });
     } catch (error) {
@@ -664,7 +640,7 @@ export class ChatAPI {
       if (errorData.captcha_required) throw new CaptchaRequiredError();
       const code = errorCode(errorData);
       if (isIdentityLockResponse(response.status, code)) notifyIdentityChanged();
-      if (code === 'history_required' && history?.length && !includeHistory) {
+      if (!options.temporary && code === 'history_required' && history?.length && !includeHistory) {
         if (ChatAPI.#historyPromotedTurns.size >= 128) {
           ChatAPI.#historyPromotedTurns.delete(ChatAPI.#historyPromotedTurns.keys().next().value ?? '');
         }
@@ -702,7 +678,8 @@ export class ChatAPI {
       turnId,
       startedAt,
       onActivity,
-      options.onDetails
+      options.onDetails,
+      options.temporary,
     );
   }
 
@@ -714,7 +691,8 @@ export class ChatAPI {
     turnId = 'unknown',
     startedAt = Date.now(),
     onActivity?: (activities: StreamActivity[]) => void,
-    onDetails?: (details: ChatResponseDetails) => void
+    onDetails?: (details: ChatResponseDetails) => void,
+    temporary = false,
   ): Promise<StreamingResponse> {
     const reader = body.getReader();
     const decoder = new TextDecoder();
@@ -778,7 +756,7 @@ export class ChatAPI {
       // own `chat.stream.completed`), but a non-conforming intermediary may.
       // An OpenAI-style terminator still means the stream is over — treating
       // it as ignorable made an intact answer read back as `stream_no_terminal`.
-      if (json === '[DONE]') {
+      if (!temporary && json === '[DONE]') {
         terminalReceived = true;
         return;
       }
@@ -792,7 +770,7 @@ export class ChatAPI {
         parsedData = parsed as SSEEvent;
       } catch (error) {
         try {
-          if (localStorage.getItem('debug_sse') === 'true') {
+          if (!temporary && localStorage.getItem('debug_sse') === 'true') {
             console.warn('[API] Malformed SSE data:', json, error);
           }
         } catch {
@@ -902,7 +880,7 @@ export class ChatAPI {
           if (!Array.isArray(items)) break;
           const before = annotations.length;
           for (const item of items) {
-            const annotation = annotationFromSSE(item);
+            const annotation = normalizeAnnotation(item, true);
             if (!annotation) continue;
             const key = annotationKey(annotation);
             if (seenAnnotations.has(key)) continue;
@@ -1130,17 +1108,6 @@ export class ChatAPI {
         );
       }
 
-      if (error instanceof Error && error.name === 'StreamTimeoutError') {
-        throw new IncompleteStreamError(
-          error.message,
-          partialText,
-          annotations,
-          responseId,
-          partialText ? 'stream_truncated' : 'stream_no_terminal',
-          diagnostics()
-        );
-      }
-
       throw new IncompleteStreamError(
         error instanceof Error ? error.message : 'Streaming response failed',
         partialText,
@@ -1193,9 +1160,9 @@ export class ChatAPI {
   ): Promise<SavedConversationListResponse> {
     return ChatAPI.#postProtected({
       action: 'listSavedConversations',
-      ...(options.limit === undefined ? {} : { limit: options.limit }),
-      ...(options.cursor ? { cursor: options.cursor } : {}),
-      ...(options.includeArchived === undefined ? {} : { include_archived: options.includeArchived }),
+      limit: options.limit,
+      cursor: options.cursor || undefined,
+      include_archived: options.includeArchived,
     }, options.signal);
   }
 
@@ -1269,8 +1236,8 @@ export class ChatAPI {
       action: 'setSavedConversationState',
       client_conversation_id: conversationId,
       expected_metadata_revision: expectedMetadataRevision,
-      ...('pinned' in changes ? { pinned: changes.pinned } : {}),
-      ...('archived' in changes ? { archived: changes.archived } : {}),
+      pinned: changes.pinned,
+      archived: changes.archived,
     }, options.signal);
   }
 
@@ -1289,11 +1256,11 @@ export class ChatAPI {
       action: 'submitChatFeedback',
       response_id: feedback.responseId,
       turn_id: feedback.turnId,
-      ...(feedback.conversationId ? { client_conversation_id: feedback.conversationId } : {}),
+      client_conversation_id: feedback.conversationId || undefined,
       rating: feedback.rating,
-      ...(feedback.reason?.trim() ? { reason: feedback.reason.trim() } : {}),
-      ...(ChatAPI.#expectedIdentityId ? { expected_identity_id: ChatAPI.#expectedIdentityId } : {}),
-      ...(csrfToken ? { _xfToken: csrfToken } : {}),
+      reason: feedback.reason?.trim() || undefined,
+      expected_identity_id: ChatAPI.#expectedIdentityId || undefined,
+      _xfToken: csrfToken || undefined,
     }, options.signal);
   }
 
@@ -1327,11 +1294,9 @@ export class ChatAPI {
   ): Promise<ConversationShareListResponse> {
     return ChatAPI.#postProtected({
       action: 'listConversationShares',
-      ...(options.limit === undefined ? {} : { limit: options.limit }),
-      ...(options.cursor ? { cursor: options.cursor } : {}),
-      ...(options.conversationId === undefined
-        ? {}
-        : { client_conversation_id: options.conversationId }),
+      limit: options.limit,
+      cursor: options.cursor || undefined,
+      client_conversation_id: options.conversationId,
     }, options.signal);
   }
 
@@ -1344,7 +1309,7 @@ export class ChatAPI {
       action: 'createConversationShare',
       client_conversation_id: conversationId,
       expected_revision: expectedRevision,
-      ...(options.expiresIn === undefined ? {} : { expires_in: options.expiresIn }),
+      expires_in: options.expiresIn,
     }, options.signal);
   }
 
@@ -1392,7 +1357,7 @@ export class ChatAPI {
   ): Promise<Blob> {
     return post(ENV.ENDPOINTS.TTS, {
       text, expected_identity_id: ChatAPI.#expectedIdentityId,
-      ...(options.voice ? { voice: options.voice } : {}),
+      voice: options.voice || undefined,
     }, options.signal);
   }
 }

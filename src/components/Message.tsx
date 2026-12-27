@@ -9,6 +9,7 @@ import { SOURCE_PANEL_EVENT, SOURCE_PANEL_ID, SourcePanelContext } from './sourc
 import type { Annotation, MessageProps } from '../types';
 import {
   mergeSourceAnnotations,
+  canonicalHttpUrlKey,
   sourceIdentity,
   parseHttpUrl,
   sanitizeAndParseToFragment,
@@ -356,6 +357,31 @@ function suppliedFiles(details: MessageProps['msg']['details'], context: Message
   return [...files.values()];
 }
 
+function SourceCheck({ message, links }: { message: MessageProps['msg']; links: Annotation[] }) {
+  const evidence = message.details?.evidence ?? [];
+  const thread = evidence.find(e => e.status === 'supplied' && e.url);
+  const results = evidence.filter(e => e.status === 'found' && e.url);
+  const check = results[0] ?? evidence.find(e => e.status === 'unverified');
+  if (!thread && !check) return null;
+  const name = check?.kind === 'microsoft' ? 'Microsoft' : 'WindowsForum';
+  return (
+    <div className="wf-note">
+      {thread && <div>Thread supplied · <a href={thread.url} target="_blank" rel="noopener noreferrer">{thread.title}</a></div>}
+      {check && (!results.length ? <div>Could not verify with {name}.</div> : (
+        <details>
+          <summary>{name} · Found {results.length} {results.length === 1 ? 'result' : 'results'}</summary>
+          {results.map(item => (
+            <div key={item.id}>
+              {links.some(c => c.type === 'url_citation' && canonicalHttpUrlKey(c.url) === canonicalHttpUrlKey(item.url!)) ? 'Cited' : 'Found'} ·{' '}
+              <a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>
+            </div>
+          ))}
+        </details>
+      ))}
+    </div>
+  );
+}
+
 const SourcesList = ({
   annotations,
   files,
@@ -669,10 +695,11 @@ export const Message = memo<MessageComponentProps>(({ msg,
 
   const annotations = useMemo(() => readerAnnotations(msg.annotations), [msg.annotations]);
   const hasStructuredAnnotations = annotations.length > 0;
+  const checked = !isUser && msg.details?.evidence?.some(item => item.status === 'found');
   const renderedAnswer = useMemo(
     () => {
       if (isStreaming) return { html: '', citations: [] };
-      const cacheKey = `${isUser ? 'u' : 'a'}:${hasStructuredAnnotations ? '1' : '0'}:${msg.rawContent}`;
+      const cacheKey = `${isUser ? 'u' : checked ? 'c' : 'a'}:${hasStructuredAnnotations ? '1' : '0'}:${msg.rawContent}`;
       const cached = getCachedRenderedAnswer(cacheKey);
       if (cached) return cached;
       // User text is shown as typed: no Markdown, no [n] markers and no
@@ -680,6 +707,8 @@ export const Message = memo<MessageComponentProps>(({ msg,
       const enhanced = enhanceRichContent(isUser
         ? userTextToFragment(msg.rawContent)
         : sanitizeAndParseToFragment(msg.rawContent), !isUser);
+      const inline: Annotation[] = [];
+      if (checked && typeof enhanced.content !== 'string') appendSafeLinkCitations(enhanced.content, inline);
       const prepared = prepareAnswerContent(enhanced.content, hasStructuredAnnotations, !isUser);
       // When enhanceRichContent injected app controls (code toolbars, image
       // buttons, citation buttons), sanitize once more so nothing that slipped
@@ -687,12 +716,12 @@ export const Message = memo<MessageComponentProps>(({ msg,
       // fragments are already strict subsets of DOMPurify output.
       const result = {
         html: enhanced.mutated ? sanitizeEnhancedHtml(prepared.html) : prepared.html,
-        citations: prepared.citations,
+        citations: checked ? [...prepared.citations, ...inline] : prepared.citations,
       };
       setCachedRenderedAnswer(cacheKey, result);
       return result;
     },
-    [msg.rawContent, hasStructuredAnnotations, isStreaming, isUser]
+    [msg.rawContent, hasStructuredAnnotations, isStreaming, isUser, checked]
   );
   const renderedContent = renderedAnswer.html;
   // Native table semantics stay on the table. Only an overflowing wrapper
@@ -806,7 +835,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
         outcome: isUser ? 'user' : 'assistant',
       });
     } catch (error) {
-      console.error('Clipboard write failed:', error);
+      if (import.meta.env.DEV) console.error('Clipboard write failed:', error);
       setCopyStatus('failed');
       setActionAnnouncement('Message could not be copied.');
     }
@@ -935,7 +964,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
       await onCopyPermalink(msg.id);
       setActionAnnouncement('Link to message copied.');
     } catch (error) {
-      console.error('Message link copy failed:', error);
+      if (import.meta.env.DEV) console.error('Message link copy failed:', error);
       setActionAnnouncement('Link to message could not be copied.');
     }
   }, [msg.id, onCopyPermalink]);
@@ -1157,6 +1186,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
         ) : (
           <AssistantCard timestamp={msg.timestamp} editor={editor} actions={actions}>
             {contentBlock}
+            {!isStreaming && msg.details?.evidence && <SourceCheck message={msg} links={visibleAnnotations} />}
             {answerContext?.recovery && (
               <p className="wf-note" role="note">{answerContext.recovery === 'limited'
                 ? 'Only part of the earlier chat was restored. Repeat any missing details.'

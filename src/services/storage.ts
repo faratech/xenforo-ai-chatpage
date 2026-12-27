@@ -23,7 +23,7 @@ import type {
 import { ENV } from '../config/env';
 import { isTranscriptMessage, latestAnswer } from './localMessages';
 import { isSaveIssue, sameTranscript, saveWarning } from './historyLimits';
-import { normalizeLineage, normalizeResponseDetails } from './supportContracts';
+import { normalizeAnnotation, normalizeLineage, normalizeResponseDetails } from './supportContracts';
 
 const UNSCOPED_LEGACY_CONVERSATIONS_KEY = 'chat_conversations';
 const UNSCOPED_LEGACY_CURRENT_KEY = 'current_conversation_id';
@@ -69,56 +69,6 @@ const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_MESSAGE_ACTIVITIES = 20;
 /** Must match the backend's per-message attachment handle cap. */
 const MAX_MESSAGE_ATTACHMENTS = 8;
-
-/**
- * Accepts current discriminated annotations and migrates the legacy
- * file-only shape ({ index, filename, fileId }) to a file citation.
- * Returns null for anything unusable.
- */
-const normalizeAnnotation = (value: unknown): Annotation | null => {
-  if (!isRecord(value)) return null;
-
-  switch (value.type) {
-    case 'url_citation':
-      if (typeof value.url !== 'string') return null;
-      return {
-        type: 'url_citation',
-        url: value.url,
-        ...(typeof value.title === 'string' ? { title: value.title } : {}),
-      };
-    case 'file_citation':
-      return {
-        type: 'file_citation',
-        ...(typeof value.filename === 'string' ? { filename: value.filename } : {}),
-        ...(typeof value.fileId === 'string' ? { fileId: value.fileId } : {}),
-      };
-    case 'container_file_citation':
-      return {
-        type: 'container_file_citation',
-        ...(typeof value.containerId === 'string' ? { containerId: value.containerId } : {}),
-        ...(typeof value.fileId === 'string' ? { fileId: value.fileId } : {}),
-        ...(typeof value.filename === 'string' ? { filename: value.filename } : {}),
-      };
-    case 'file_path':
-      return {
-        type: 'file_path',
-        ...(typeof value.fileId === 'string' ? { fileId: value.fileId } : {}),
-        ...(typeof value.filename === 'string' ? { filename: value.filename } : {}),
-      };
-    default:
-      break;
-  }
-
-  // Legacy v2 annotation: file-only model without a discriminant.
-  if (typeof value.filename === 'string' || typeof value.fileId === 'string') {
-    return {
-      type: 'file_citation',
-      ...(typeof value.filename === 'string' ? { filename: value.filename } : {}),
-      ...(typeof value.fileId === 'string' ? { fileId: value.fileId } : {}),
-    };
-  }
-  return null;
-};
 
 const normalizeActivity = (value: unknown): StreamActivity | null => {
   if (!isRecord(value)) return null;
@@ -171,7 +121,7 @@ const normalizeMessage = (value: unknown): Message | null => {
   }
   if (Array.isArray(value.annotations)) {
     const annotations = value.annotations
-      .map(normalizeAnnotation)
+      .map(item => normalizeAnnotation(item))
       .filter((annotation): annotation is Annotation => annotation !== null);
     if (annotations.length) message.annotations = annotations;
   }
@@ -213,7 +163,7 @@ const normalizeConversation = (id: string, value: unknown): Conversation | null 
   // build) must not erase the whole thread — dropping the conversation here
   // made the loss permanent on the next save.
   if (messages.length !== value.messages.length) {
-    console.warn(
+    if (import.meta.env.DEV) console.warn(
       `Recovered conversation ${id}: dropped ${value.messages.length - messages.length} unreadable message(s).`,
     );
   }
@@ -235,42 +185,25 @@ const normalizeConversation = (id: string, value: unknown): Conversation | null 
   if (isRecord(value.saveIssue) && isSaveIssue(value.saveIssue.code) && value.saveIssue.updatedAt === value.updatedAt) {
     conversation.saveIssue = { code: value.saveIssue.code, updatedAt: value.updatedAt };
   }
-  if (typeof value.draftUpdatedAt === 'number' && Number.isFinite(value.draftUpdatedAt)) {
-    conversation.draftUpdatedAt = value.draftUpdatedAt;
-  }
-  if (typeof value.cloudRevision === 'number' && Number.isSafeInteger(value.cloudRevision) && value.cloudRevision > 0) {
-    conversation.cloudRevision = value.cloudRevision;
-  }
-  if (typeof value.clearRevision === 'number' && Number.isSafeInteger(value.clearRevision)
-    && value.clearRevision > 0 && value.clearRevision <= (conversation.cloudRevision ?? 0)) {
-    conversation.clearRevision = value.clearRevision;
-    conversation.clearPending = value.clearPending === true;
-  }
-  if (typeof value.cloudUpdatedAt === 'number' && Number.isFinite(value.cloudUpdatedAt)) {
-    conversation.cloudUpdatedAt = value.cloudUpdatedAt;
+  for (const key of ['draftUpdatedAt', 'cloudUpdatedAt', 'cloudSyncedLocalUpdatedAt', 'metadataUpdatedAt',
+    'pinnedAt', 'archivedAt'] as const) {
+    const time = value[key];
+    if (typeof time === 'number' && Number.isFinite(time)
+      && (time > 0 || (key !== 'pinnedAt' && key !== 'archivedAt'))) conversation[key] = time;
   }
   if (typeof value.cloudTitle === 'string') conversation.cloudTitle = value.cloudTitle;
-  if (typeof value.cloudReadAt === 'number' && Number.isSafeInteger(value.cloudReadAt)) {
-    conversation.cloudReadAt = value.cloudReadAt;
+  const { cloudRevision, clearRevision, metadataRevision, cloudReadAt } = value;
+  if (typeof cloudRevision === 'number' && Number.isSafeInteger(cloudRevision) && cloudRevision > 0) {
+    conversation.cloudRevision = cloudRevision;
+    if (typeof clearRevision === 'number' && Number.isSafeInteger(clearRevision)
+      && clearRevision > 0 && clearRevision <= cloudRevision) {
+      conversation.clearRevision = clearRevision;
+      conversation.clearPending = value.clearPending === true;
+    }
   }
-  if (typeof value.cloudSyncedLocalUpdatedAt === 'number' && Number.isFinite(value.cloudSyncedLocalUpdatedAt)) {
-    conversation.cloudSyncedLocalUpdatedAt = value.cloudSyncedLocalUpdatedAt;
-  }
-  if (typeof value.pinnedAt === 'number' && Number.isFinite(value.pinnedAt) && value.pinnedAt > 0) {
-    conversation.pinnedAt = value.pinnedAt;
-  }
-  if (typeof value.archivedAt === 'number' && Number.isFinite(value.archivedAt) && value.archivedAt > 0) {
-    conversation.archivedAt = value.archivedAt;
-  }
-  if (
-    typeof value.metadataRevision === 'number'
-    && Number.isSafeInteger(value.metadataRevision)
-    && value.metadataRevision >= 0
-  ) {
-    conversation.metadataRevision = value.metadataRevision;
-  }
-  if (typeof value.metadataUpdatedAt === 'number' && Number.isFinite(value.metadataUpdatedAt)) {
-    conversation.metadataUpdatedAt = value.metadataUpdatedAt;
+  if (typeof cloudReadAt === 'number' && Number.isSafeInteger(cloudReadAt)) conversation.cloudReadAt = cloudReadAt;
+  if (typeof metadataRevision === 'number' && Number.isSafeInteger(metadataRevision) && metadataRevision >= 0) {
+    conversation.metadataRevision = metadataRevision;
   }
   const lineage = normalizeLineage(value.lineage);
   if (lineage) conversation.lineage = lineage;
@@ -574,7 +507,7 @@ export const loadStore = (userId: string): LoadResult => {
       // path into a crash — then fall through to migration/first-run.
       try {
         localStorage.setItem(keys.corrupt, rawStore);
-        console.warn('Unreadable chat history was quarantined.');
+        if (import.meta.env.DEV) console.warn('Unreadable chat history was quarantined.');
       } catch { /* best effort */ }
     }
     let currentId = localStorage.getItem(keys.current) ?? localStorage.getItem(keys.legacyCurrentV4);
@@ -644,13 +577,13 @@ export const loadStore = (userId: string): LoadResult => {
         } catch { /* non-fatal: saveStore rewrites it */ }
         removeSupersededKeys();
       } else {
-        console.warn('Local chat storage is full; legacy chat history stays for a later retry.');
+        if (import.meta.env.DEV) console.warn('Local chat storage is full; legacy chat history stays for a later retry.');
       }
     }
 
     return { store: applyTombstones(store), currentId, unavailable: false };
   } catch (error) {
-    console.warn('Local chat storage is unavailable; continuing without persistence.', error);
+    if (import.meta.env.DEV) console.warn('Local chat storage is unavailable; continuing without persistence.', error);
     return { store: emptyStore(), currentId: null, unavailable: true };
   }
 };
@@ -709,7 +642,7 @@ export const saveCurrentConversationId = (userId: string, currentId: string): bo
     }
     return true;
   } catch (error) {
-    console.warn('Failed to persist active conversation id:', error);
+    if (import.meta.env.DEV) console.warn('Failed to persist active conversation id:', error);
     return false;
   }
 };
@@ -735,7 +668,7 @@ export const saveStore = (
     currentRawStore = snapshot.rawStore;
     currentRawLegacyV4 = snapshot.rawLegacyV4;
   } catch (error) {
-    console.warn('Failed to read chat history before saving:', error);
+    if (import.meta.env.DEV) console.warn('Failed to read chat history before saving:', error);
     return { persisted: false, evictedIds: [], trimmedIds: [], store: applyTombstones(store) };
   }
   let prepared: ChatStoreV5 = onDisk ? mergeStores(store, onDisk) : applyTombstones(store);
@@ -804,7 +737,7 @@ export const saveStore = (
       return { persisted: true, evictedIds, trimmedIds, store: prepared };
     } catch (error) {
       if (!isQuotaError(error)) {
-        console.warn('Failed to persist chat history:', error);
+        if (import.meta.env.DEV) console.warn('Failed to persist chat history:', error);
         return { persisted: false, evictedIds, trimmedIds, store: prepared };
       }
       const evictable = Object.values(prepared.conversations)

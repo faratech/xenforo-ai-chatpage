@@ -45,6 +45,8 @@ export const InputArea = memo<InputAreaProps>(({
   quote,
   onRemoveQuote,
   selectionAction,
+  sourceControl,
+  temporary,
   maxMessageBytes,
   onSend,
   onStop,
@@ -84,7 +86,7 @@ export const InputArea = memo<InputAreaProps>(({
   const isNearLimit = inputBytes >= Math.floor(maxMessageBytes * 0.8);
   const canSend = !!input.trim() && !isLoading && !isOverLimit && !isOffline;
   const [dismissedHint, setDismissedHint] = React.useState<string>();
-  const suggestion = input && !isNearLimit ? contextHint(input) : undefined;
+  const suggestion = !temporary && input && !isNearLimit ? contextHint(input) : undefined;
   const hint = !isLoading && !isOverLimit && (starterHint || (suggestion !== dismissedHint && suggestion));
 
   useLayoutEffect(() => {
@@ -144,6 +146,8 @@ export const InputArea = memo<InputAreaProps>(({
                 className={nativeSizing ? 'wf-composer-textarea is-native-sizing' : 'wf-composer-textarea'}
                 rows={1}
                 dir="auto"
+                autoComplete={temporary ? 'off' : undefined}
+                spellCheck={temporary ? false : undefined}
                 value={input}
                 onChange={event => setInput(event.target.value)}
                 onKeyDown={handleKeyDown}
@@ -155,6 +159,7 @@ export const InputArea = memo<InputAreaProps>(({
             </div>
 
             {attachmentControls}
+            {sourceControl}
 
             <div className="wf-composer-actions">
               {voiceEnabled && (

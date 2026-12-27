@@ -3,3 +3,4 @@
 // download the Material-UI chunk.
 export { ConversationSidebar } from './ConversationSidebar';
 export { SyncStatusPopover, ChatActionsMenu } from './ChatHeaderOverlays';
+export { TemporaryChat } from './TemporaryChat';

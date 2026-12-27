@@ -708,7 +708,7 @@ const renderMarkdownRaw = (content: string, extractCitations: boolean): string =
   } catch (error) {
     // Marked recurses on nested quotes and can run out of stack. Show the text
     // of that one message instead of replacing the whole chat with an error.
-    console.error('Message formatting failed:', error);
+    if (import.meta.env.DEV) console.error('Message formatting failed:', error);
     context.citations = [];
     rendered = plainTextParagraph(normalized);
   } finally {

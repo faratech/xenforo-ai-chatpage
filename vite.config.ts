@@ -162,6 +162,9 @@ export default defineConfig(({ command, mode }) => {
     build: {
       target: 'es2022',
       modulePreload: {
+        // Both HTML hosts emit explicit module hints. A browser that ignores
+        // them can still load the module graph through native import().
+        polyfill: false,
         resolveDependencies(file, deps, { hostId, hostType }) {
           // main.js owns the complete standalone and XenForo preload graph.
           // Later imports already have this graph. Only hint additional children
@@ -201,7 +204,7 @@ export default defineConfig(({ command, mode }) => {
               { name: 'Message', test: /\/src\/(?:components\/(?:SharedChatView|Message)\.tsx|utils\/helpers\.ts)$/ },
               {
                 name: 'panels',
-                test: /\/src\/components\/(chatPanels\.ts|ConversationSidebar\.tsx|ChatHeaderOverlays\.tsx)$/,
+                test: /\/src\/components\/(chatPanels\.ts|ConversationSidebar\.tsx|ChatHeaderOverlays\.tsx|TemporaryChat\.tsx)$/,
                 includeDependenciesRecursively: false,
               },
               // The file picker and every modal dialog share these primitives. Keep

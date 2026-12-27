@@ -57,7 +57,7 @@ import {
   saveStore,
   storageKeys,
 } from '../services/storage';
-import { loadTurnstile } from '../services/turnstile';
+import { useSecurityCheck } from '../services/turnstile';
 import { ENV } from '../config/env';
 import { GUEST_WELCOME, MEMBER_WELCOME } from '../config/brand';
 import { setColorMode } from '../utils/colorMode';
@@ -71,6 +71,7 @@ import type { AttachmentTrayProps } from './AttachmentTray';
 import { announceCompletedConversation } from '../services/completionNotifications';
 import { writeClipboardText } from './managementDialogHelpers';
 import { DEFAULT_CHAT_CAPABILITIES, normalizeCapabilities, normalizeResponseDetails, type ChatCapabilities, type ChatResponseDetails } from '../services/supportContracts';
+import type { ThreadPreview, TurnOptions } from '../services/supportContracts';
 
 function lazyComponent<P extends object>(load: () => Promise<React.ComponentType<P>>, loadModule = loadLazyModule) {
   return React.lazy(() => loadModule(async () => ({ default: await load() })));
@@ -680,6 +681,7 @@ interface AnswerQuote {
 }
 
 interface TurnParams {
+  request?: TurnOptions;
   /** Kept in memory only, for the captured CAPTCHA turn. */
   quotedDraft?: { quote: AnswerQuote; input: string };
   conversationId: string;
@@ -781,10 +783,11 @@ function useInitialChat(userId: string, welcomeMessage: string) {
   return useMemo(() => {
     const loaded = loadStore(userId);
     const askText = askTextFromUrl();
-    const requestedId = askText ? null : safeConversationQuery();
+    const thread = new URLSearchParams(window.location.hash.slice(1)).get('thread');
+    const requestedId = askText || thread ? null : safeConversationQuery();
     const id = requestedId && loaded.store.conversations[requestedId]
       ? requestedId
-      : !askText && loaded.currentId && loaded.store.conversations[loaded.currentId]
+      : !thread && !askText && loaded.currentId && loaded.store.conversations[loaded.currentId]
         ? loaded.currentId
       : generateConversationId();
     const conversations = loaded.store.conversations[id]
@@ -802,6 +805,7 @@ function useInitialChat(userId: string, welcomeMessage: string) {
       scrollPositions: loadScrollPositions(userId),
       messageTarget: safeMessageQuery(),
       askText,
+      thread,
     };
   }, [userId, welcomeMessage]);
 }
@@ -970,6 +974,7 @@ const StreamingTurnView = memo<StreamingTurnViewProps>(({
 });
 
 interface ComposerSectionProps {
+  sourceControl?: React.ReactNode;
   inputStore: ExternalStore<string>;
   quote?: string;
   onRemoveQuote: () => void;
@@ -1009,6 +1014,7 @@ const ComposerSection = memo<ComposerSectionProps>(({
 });
 
 type WindowProps = ChatWindowProps & {
+  onTemporary: () => void;
   panels?: ChatPanels;
   messageModule?: MessageModule;
   requestFormatting: () => void;
@@ -1043,6 +1049,7 @@ function needsHistoryRenderer(userId: string): boolean {
 }
 
 const ChatSession = ({
+  onTemporary,
   panels,
   messageModule,
   requestFormatting,
@@ -1146,6 +1153,25 @@ const ChatSession = ({
   });
   const capabilities = checkedCapabilities ?? DEFAULT_CHAT_CAPABILITIES;
   const optionsReady = !!checkedCapabilities;
+  const [scope, setScope] = useState<TurnOptions['source_scope']>();
+  const [thread, setThread] = useState<{ id: number; preview?: ThreadPreview; failed?: boolean } | undefined>(() =>
+    initialChatState.thread ? { id: /^\d{1,10}$/.test(initialChatState.thread) ? Number(initialChatState.thread) : 0 } : undefined);
+  const [optionChat, setOptionChat] = useState(initialChatState.currentId);
+  if (optionChat !== currentConversationId) {
+    setOptionChat(currentConversationId);
+    setScope(undefined);
+    setThread(undefined);
+  }
+  const threadDenied = checkedCapabilities !== undefined && !capabilities.features.public_threads;
+  useEffect(() => {
+    if (!thread || thread.failed || thread.preview || !capabilities.features.public_threads) return;
+    const controller = new AbortController();
+    void ChatAPI.previewThread(thread.id, controller.signal).then(
+      preview => { if (!controller.signal.aborted) setThread({ id: thread.id, preview }); },
+      () => { if (!controller.signal.aborted) setThread({ id: thread.id, failed: true }); }
+    );
+    return () => controller.abort();
+  }, [thread, capabilities.features.public_threads]);
   const forkInProgressRef = useRef(false);
   const [pendingFork, setPendingFork] = useState<{ conversationId: string; messageId: string; kind: 'branch' | 'edit' | 'regenerate'; content?: string; attachments: MessageAttachment[] }>();
   const [selectedForkAttachments, setSelectedForkAttachments] = useState<string[]>([]);
@@ -1232,7 +1258,6 @@ const ChatSession = ({
   const [quote, setQuote] = useState<AnswerQuote>();
   const pendingCaptchaRef = useRef<PendingCaptchaTurn | null>(null);
   const draftRevisionRef = useRef(0);
-  const turnstileWidgetRef = useRef<string | null>(null);
   const streamingFrameRef = useRef<number | null>(null);
   const inputRef = useRef(initialDraft);
   const mutedRef = useRef(isMuted);
@@ -1248,7 +1273,7 @@ const ChatSession = ({
   useLayoutEffect(() => dismissUsage, [currentConversationId, dismissUsage, identityVerificationGeneration, userId]);
   const isOnlineRef = useRef(isOnline);
   const requestedConversationIdRef = useRef(initialChatState.requestedId);
-  const cloudInitialSelectionResolvedRef = useRef(false);
+  const cloudInitialSelectionResolvedRef = useRef(Boolean(initialChatState.thread));
   const lastIdentityVerificationGenerationRef = useRef(identityVerificationGeneration);
   const cloudBootstrapAbortRef = useRef<AbortController | null>(null);
   const cloudSyncAbortRef = useRef<AbortController | null>(null);
@@ -1534,61 +1559,62 @@ const ChatSession = ({
     };
   }, [flushPersistTimer]);
 
+  const prepareToLeave = useCallback((temporary = false) => {
+    if (currentQuote && !pendingCaptchaRef.current) {
+      return 'Send your question or remove the quote before updating.';
+    }
+    const hasStagedAttachments = Object.values(composerAttachmentsRef.current)
+      .some(attachments => attachments.length > 0);
+    const hasOpenDialog = Boolean(document.querySelector(
+      '#wf-chat-window .MuiModal-root:not([aria-hidden="true"]):not(.MuiModal-hidden) [role="dialog"]',
+    ));
+    const hasOpenMessageEditor = Boolean(document.querySelector(
+      '#wf-chat-window [data-wf-message-editing="true"]',
+    ));
+    const hasPendingMetadata = Object.keys(metadataDesiredStateRef.current).length > 0
+      || Object.values(metadataSyncInFlightRef.current).some(Boolean);
+    if (
+      activeTurnRef.current
+      // A failed dialog download can never finish verification. Allow a
+      // manual recovery after the original, retryable row has been saved.
+      || (pendingCaptchaRef.current && (dialogs || !reloadDeferred))
+      || isClearingRef.current
+      || attachmentBusyRef.current
+      || hasStagedAttachments
+      || hasOpenDialog
+      || hasOpenMessageEditor
+      || hasPendingMetadata
+    ) {
+      return 'Finish the current chat action or remove staged attachments before reloading the update.';
+    }
+    // An empty conversation has no local text to lose if storage is blocked.
+    if (temporary && conversationsRef.current[currentConversationIdRef.current]?.composerOnly) return;
+    if (storageLoadUnavailableRef.current) {
+      return 'This browser cannot safely save the current chat before an update reload.';
+    }
+    // Retry even after a transient failure: it may succeed now (e.g. after
+    // deletions shrank the map) and clear the unavailable state. Only a
+    // retry that still fails vetoes the reload.
+    const wasUnavailable = storageUnavailableRef.current;
+    persistStore();
+    if (storageUnavailableRef.current) {
+      return wasUnavailable
+        ? 'This browser cannot safely save the current chat before an update reload.'
+        : 'The current chat could not be saved, so the update reload was cancelled.';
+    }
+    persistScrollPositions();
+  }, [currentQuote, dialogs, persistScrollPositions, persistStore]);
+
   useEffect(() => {
     const saveBeforeUpdate = (event: Event) => {
-      if (currentQuote && !pendingCaptchaRef.current) {
-        event.preventDefault();
-        setAnnouncement('Send your question or remove the quote before updating.');
-        return;
-      }
-      const hasStagedAttachments = Object.values(composerAttachmentsRef.current)
-        .some(attachments => attachments.length > 0);
-      const hasOpenDialog = Boolean(document.querySelector(
-        '#wf-chat-window .MuiModal-root:not([aria-hidden="true"]):not(.MuiModal-hidden) [role="dialog"]',
-      ));
-      const hasOpenMessageEditor = Boolean(document.querySelector(
-        '#wf-chat-window [data-wf-message-editing="true"]',
-      ));
-      const hasPendingMetadata = Object.keys(metadataDesiredStateRef.current).length > 0
-        || Object.values(metadataSyncInFlightRef.current).some(Boolean);
-      if (
-        activeTurnRef.current
-        // A failed dialog download can never finish verification. Allow a
-        // manual recovery after the original, retryable row has been saved.
-        || (pendingCaptchaRef.current && (dialogs || !reloadDeferred))
-        || isClearingRef.current
-        || attachmentBusyRef.current
-        || hasStagedAttachments
-        || hasOpenDialog
-        || hasOpenMessageEditor
-        || hasPendingMetadata
-      ) {
-        event.preventDefault();
-        setAnnouncement('Finish the current chat action or remove staged attachments before reloading the update.');
-        return;
-      }
-      if (storageLoadUnavailableRef.current) {
-        event.preventDefault();
-        setAnnouncement('This browser cannot safely save the current chat before an update reload.');
-        return;
-      }
-      // Retry even after a transient failure: it may succeed now (e.g. after
-      // deletions shrank the map) and clear the unavailable state. Only a
-      // retry that still fails vetoes the reload.
-      const wasUnavailable = storageUnavailableRef.current;
-      persistStore();
-      if (storageUnavailableRef.current) {
-        event.preventDefault();
-        setAnnouncement(wasUnavailable
-          ? 'This browser cannot safely save the current chat before an update reload.'
-          : 'The current chat could not be saved, so the update reload was cancelled.');
-        return;
-      }
-      persistScrollPositions();
+      const reason = prepareToLeave();
+      if (!reason) return;
+      event.preventDefault();
+      setAnnouncement(reason);
     };
     window.addEventListener('wf-chat-save-before-update', saveBeforeUpdate);
     return () => window.removeEventListener('wf-chat-save-before-update', saveBeforeUpdate);
-  }, [currentQuote, dialogs, persistScrollPositions, persistStore]);
+  }, [prepareToLeave]);
 
   const enforceCapWithLocalTrim = useCallback((
     next: ConversationMap,
@@ -1873,20 +1899,11 @@ const ChatSession = ({
     return { ...saved, ...result.conversation };
   }, []);
 
-  const cleanupTurnstileWidget = useCallback(() => {
-    const widgetId = turnstileWidgetRef.current;
-    if (widgetId && window.turnstile) {
-      try { window.turnstile.remove(widgetId); } catch { /* already removed */ }
-    }
-    turnstileWidgetRef.current = null;
-  }, []);
-
   const cancelPendingCaptcha = useCallback(() => {
     pendingCaptchaRef.current = null;
-    cleanupTurnstileWidget();
     setCaptchaAttempt(undefined);
     setCaptchaNotice('');
-  }, [cleanupTurnstileWidget]);
+  }, []);
 
   const retrySecurityCheck = () => {
     const pending = pendingCaptchaRef.current;
@@ -1895,7 +1912,6 @@ const ChatSession = ({
     // Keep the original turn ID, draft revision and files. Only the widget changes.
     const next = { ...pending };
     pendingCaptchaRef.current = next;
-    cleanupTurnstileWidget();
     setCaptchaNotice('');
     setCaptchaAttempt(next);
   };
@@ -2596,7 +2612,7 @@ const ChatSession = ({
       if (error instanceof APIError && error.retryAfterMs !== undefined) {
         pendingDeletionRetryAtRef.current[conversationId] = Date.now() + error.retryAfterMs;
       }
-      console.error('Failed to delete server conversation; will retry:', error);
+      if (import.meta.env.DEV) console.error('Failed to delete server conversation; will retry:', error);
     });
   }, [abortActiveTurn, cancelPendingCaptcha, deleteCloudConversation, persistScrollPositions, persistStore]);
 
@@ -3113,7 +3129,7 @@ const ChatSession = ({
 
   useEffect(() => {
     const current = currentConversationIdRef.current;
-    if (isGuest) writeConversationUrl(conversationsRef.current[current]?.composerOnly ? null : current, 'replace');
+    if (isGuest || initialChatState.thread) writeConversationUrl(conversationsRef.current[current]?.composerOnly ? null : current, 'replace');
     const handlePopState = () => {
       const conversationId = safeConversationQuery();
       pendingMessageTargetRef.current = safeMessageQuery();
@@ -3137,7 +3153,7 @@ const ChatSession = ({
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [handleSelectConversation, isGuest]);
+  }, [handleSelectConversation, isGuest, initialChatState.thread]);
 
   // Cross-tab merge: deletions (tombstones) always win; conversations take
   // the most recently updated copy.
@@ -3338,7 +3354,7 @@ const ChatSession = ({
       setAnnouncement('Chat messages cleared. The chat remains in history.');
     } catch (error) {
       if (activeClear.current !== operation) return;
-      console.error('Failed to clear conversation:', error);
+      if (import.meta.env.DEV) console.error('Failed to clear conversation:', error);
       if (currentConversationIdRef.current === conversationId) {
         setErrorMessage(isGuest
           ? 'The server could not clear this conversation, so nothing was reset. Please retry.'
@@ -3375,7 +3391,7 @@ const ChatSession = ({
       AudioService.setMuted(automatic && mutedRef.current);
       await AudioService.playTTS(content, voiceElement);
     } catch (error) {
-      console.error('TTS playback failed:', error);
+      if (import.meta.env.DEV) console.error('TTS playback failed:', error);
       setErrorMessage(actionError(error, 'This message could not be read aloud. Please try again.'));
     } finally {
       setSpeakingMessageId(current => current === id ? null : current);
@@ -3453,6 +3469,7 @@ const ChatSession = ({
       rawContent: content,
       timestamp: Date.now(),
       status: 'complete',
+      ...(params.request ? { details: { request: params.request } } : {}),
       ...(turnAttachments.length ? {
         attachments: turnAttachments.map(({ id, name, mime, size }) => ({ id, name, mime, size })),
       } : {}),
@@ -3551,6 +3568,7 @@ const ChatSession = ({
 
     try {
       const send = (turnId: string) => ChatAPI.sendMessage(content, {
+        request: params.request,
         signal: controller.signal,
         onResponse: reportSend,
         captchaToken: params.captchaToken,
@@ -3672,6 +3690,10 @@ const ChatSession = ({
         needsServerResync: false,
       }));
       setAnnouncement(assistantCompletionAnnouncement(result.text));
+      if (params.request && params.kind === 'send') {
+        setScope(undefined);
+        setThread(undefined);
+      }
       announceCompletedConversation();
       clearSentAttachments(conversationId, turnAttachments);
       // A supplied file is not necessarily a citation. Only the server can
@@ -3702,14 +3724,31 @@ const ChatSession = ({
       const active = activeTurnRef.current;
       if (!active || active.requestId !== requestId) return;
 
+      const restoreDraft = () => {
+        if (!consumeDraft || draftRevision !== draftRevisionRef.current) return;
+        const draft = params.quotedDraft?.input ?? content;
+        inputRef.current = draft;
+        setInput(draft);
+        setConversationDraft(conversationId, draft);
+      };
+      if (error instanceof APIError && params.request
+          && (error.code === 'thread_changed' || error.code === 'feature_unavailable' || error.code === 'unknown_action')) {
+        clearActiveTurn(requestId);
+        updateConversationById(conversationId, () => ({
+          messages: params.rollbackMessages ?? baseMessages, title: existingConversation.title,
+        }));
+        restoreDraft();
+        if (consumeDraft && draftRevision === draftRevisionRef.current) setQuote(params.quotedDraft?.quote);
+        if (error.code === 'thread_changed' && params.request.public_thread) {
+          setThread({ id: params.request.public_thread.id, failed: true });
+        }
+        setErrorMessage(error.message);
+        return;
+      }
+
       if (error instanceof APIError && (error.code === 'conversation_cleared' || error.code === 'clear_pending')) {
         clearActiveTurn(requestId);
-        if (consumeDraft && draftRevision === draftRevisionRef.current) {
-          const draft = params.quotedDraft?.input ?? content;
-          inputRef.current = draft;
-          setInput(draft);
-          setConversationDraft(conversationId, draft);
-        }
+        restoreDraft();
         setErrorMessage('This chat was cleared elsewhere. Refreshing its history before you send again.');
         setCloudRefreshGeneration(value => value + 1);
         return;
@@ -3724,12 +3763,7 @@ const ChatSession = ({
         }
         pendingCaptchaRef.current = { params: { ...params, draftRevision, turnId: turn.turnId }, userMessageId: userMessage.id };
         clearActiveTurn(requestId);
-        if (consumeDraft && draftRevision === draftRevisionRef.current) {
-          const draft = params.quotedDraft?.input ?? content;
-          inputRef.current = draft;
-          setInput(draft);
-          setConversationDraft(conversationId, draft);
-        }
+        restoreDraft();
         if (params.quotedDraft && consumeDraft && draftRevision === draftRevisionRef.current) {
           setQuote(params.quotedDraft.quote);
         }
@@ -3784,7 +3818,9 @@ const ChatSession = ({
         outcome: params.kind,
       });
       clearActiveTurn(requestId);
-      setErrorMessage(chatErrorText(error, !params.rollbackMessages && Boolean(partialText.trim())));
+      setErrorMessage(params.request?.source_scope && !partialText.trim() && error instanceof APIError && error.code?.startsWith('upstream_')
+        ? 'Could not verify with this source. Retry or choose Automatic.'
+        : chatErrorText(error, !params.rollbackMessages && Boolean(partialText.trim())));
       setUsageRefresh(value => value + 1);
     }
   }, [
@@ -3816,6 +3852,10 @@ const ChatSession = ({
       return;
     }
     const input = inputRef.current;
+    if (thread && !thread.preview) return;
+    const request: TurnOptions = {};
+    if (scope) request.source_scope = scope;
+    if (thread?.preview) request.public_thread = { id: thread.id, revision: thread.preview.revision };
     const quote = /^\/(clear|usage)$/i.test(input.trim()) ? undefined : currentQuote;
     const content = (quote?.prefix ?? '') + input;
     const conversationId = currentConversationIdRef.current;
@@ -3823,64 +3863,30 @@ const ChatSession = ({
       conversationId,
       content,
       kind: 'send',
+      request: scope || thread ? request : undefined,
       quotedDraft: quote ? { quote, input } : undefined,
       attachments: (composerAttachmentsRef.current[conversationId] ?? []).map(
         ({ id, name, mime, size }) => ({ id, name, mime, size }),
       ),
     });
-  }, [currentQuote, runTurn]);
+  }, [currentQuote, runTurn, scope, thread]);
 
-  useEffect(() => {
-    // A retry can replace a challenge without closing the dialog.
-    if (!captchaAttempt || !dialogs) return;
-    const pending = captchaAttempt;
-    let cancelled = false;
-    const isCurrent = () => !cancelled && pendingCaptchaRef.current === pending
-      && currentConversationIdRef.current === pending.params.conversationId;
-    const failed = () => {
-      if (isCurrent()) setCaptchaNotice('The security check could not load. Please retry.');
-    };
-    void loadTurnstile().then(api => {
-      if (!isCurrent()) return;
-      cleanupTurnstileWidget();
-      setCaptchaNotice('Complete the security check to send your message.');
-      turnstileWidgetRef.current = api.render('#turnstile-container', {
-        sitekey: ENV.TURNSTILE_SITE_KEY,
-        callback: (token: string) => {
-          if (!isCurrent()) return;
-          cancelPendingCaptcha();
-          const { params, userMessageId } = pending;
-          let baseMessages = params.baseMessages;
-          if (!params.rollbackMessages) {
-            const messages = conversationsRef.current[params.conversationId]?.messages;
-            if (!messages || messages[messages.length - 1]?.id !== userMessageId) {
-              setErrorMessage('This chat changed during verification. Review it before retrying.');
-              return;
-            }
-            baseMessages = messages.slice(0, -1);
-          }
-          setErrorMessage('');
-          void runTurnRef.current({ ...params, baseMessages, captchaToken: token });
-        },
-        'expired-callback': () => {
-          if (isCurrent()) setCaptchaNotice('The security check expired. Please complete it again.');
-        },
-        'timeout-callback': () => {
-          if (isCurrent()) setCaptchaNotice('The security check timed out. Please retry.');
-        },
-        'error-callback': () => {
-          // Turnstile already retries transient failures. An immediate reset
-          // here can interrupt that recovery and start another challenge.
-          failed();
-          return true;
-        },
-      });
-    }).catch((error: unknown) => {
-      if (isCurrent()) console.error('Turnstile load failed:', error);
-      failed();
-    });
-    return () => { cancelled = true; };
-  }, [cancelPendingCaptcha, captchaAttempt, cleanupTurnstileWidget, dialogs]);
+  useSecurityCheck(dialogs ? captchaAttempt : undefined, (pending, token) => {
+    if (pendingCaptchaRef.current !== pending || currentConversationIdRef.current !== pending.params.conversationId) return;
+    cancelPendingCaptcha();
+    const { params, userMessageId } = pending;
+    let baseMessages = params.baseMessages;
+    if (!params.rollbackMessages) {
+      const messages = conversationsRef.current[params.conversationId]?.messages;
+      if (!messages || messages[messages.length - 1]?.id !== userMessageId) {
+        setErrorMessage('This chat changed during verification. Review it before retrying.');
+        return;
+      }
+      baseMessages = messages.slice(0, -1);
+    }
+    setErrorMessage('');
+    void runTurnRef.current({ ...params, baseMessages, captchaToken: token });
+  }, setCaptchaNotice);
 
   const branchGuard = useCallback((): Conversation | null => {
     if (!mutedRef.current) unlockVoice();
@@ -4116,6 +4122,7 @@ const ChatSession = ({
       conversationId: conversation.id,
       content: sourceMessage.rawContent,
       kind: 'retry',
+      request: sourceMessage.details?.request,
       // Ask again at the end: later questions and answers stay in the chat.
       baseMessages: conversation.messages.filter((_, at) => at !== index),
       rollbackMessages: conversation.messages,
@@ -4154,7 +4161,7 @@ const ChatSession = ({
       try {
         recognition.start();
       } catch (error) {
-        console.error('Speech recognition failed to start:', error);
+        if (import.meta.env.DEV) console.error('Speech recognition failed to start:', error);
         keepListeningRef.current = false;
         setIsListening(false);
       }
@@ -4196,7 +4203,7 @@ const ChatSession = ({
       speechRecognitionRef.current = recognition;
       startWith(recognition);
     }).catch(error => {
-      console.error('Speech recognition module failed to load:', error);
+      if (import.meta.env.DEV) console.error('Speech recognition module failed to load:', error);
       keepListeningRef.current = false;
       setIsListening(false);
     });
@@ -4896,9 +4903,8 @@ const ChatSession = ({
     heldPosition.current?.cancel();
     persistScrollPositions();
     persistInterruptedTurn(active);
-    cleanupTurnstileWidget();
     stopAudioIfLoaded();
-  }, [cleanupTurnstileWidget, persistInterruptedTurn, persistScrollPositions]);
+  }, [persistInterruptedTurn, persistScrollPositions]);
 
   const sortedConversations = useMemo(
     () => Object.values(conversations).filter(chat => !chat.composerOnly).sort((a, b) => b.updatedAt - a.updatedAt),
@@ -5238,6 +5244,16 @@ const ChatSession = ({
               onExport={handleExportConversation}
               onPrint={handlePrintConversation}
               onUsage={handleMenuUsage}
+              onTemporary={capabilities.features.temporary && !showCaptcha ? () => {
+                // A screen change unmounts the normal session. Apply the same
+                // draft, attachment, editor and pending-write guards as a reload.
+                if (thread || prepareToLeave(true)) {
+                  setErrorMessage('Finish or save the current chat first.');
+                  return;
+                }
+                stopListening();
+                onTemporary();
+              } : undefined}
               onPreferences={() => setPreferencesOpen(true)}
               onAccountData={() => setAccountDataOpen(true)}
               onClear={handleMenuClear}
@@ -5362,7 +5378,7 @@ const ChatSession = ({
 
             {isNewChat && (
               <div className="wf-greeting">
-                <p>What’s going on with your PC?</p>
+                <p>{thread ? 'Ask about this thread' : 'What’s going on with your PC?'}</p>
                 {isGuest && (
                   <span>
                     {storageUnavailable ? 'Browser history unavailable.' : 'Guest history stays on this device.'}
@@ -5403,7 +5419,7 @@ const ChatSession = ({
           </div>
         )}
 
-        {isNewChat && showExamples && (
+        {isNewChat && !thread && showExamples && (
           <div className="wf-starters" role="group" aria-label="Suggestions">
             {STARTER_ACTIONS.map(starter => (
               <button
@@ -5482,11 +5498,40 @@ const ChatSession = ({
           inputStore={inputStore}
           quote={currentQuote?.prefix}
           onRemoveQuote={removeQuote}
-          selectionAction={messageModule && !isNewChat && !showCaptcha && !currentQuote
-            && <messageModule.QuoteSelection key={currentConversationId} pane={messagesContainerRef} onQuote={askAbout} />}
+          selectionAction={<>
+            {thread && (
+              <div className="wf-composer-hint">
+                <span>
+                  {thread.preview ? <>
+                    <a href={thread.preview.url} target="_blank" rel="noopener noreferrer">{thread.preview.title}</a>
+                    {' · '}{thread.preview.count} public post{thread.preview.count === 1 ? '' : 's'} (excerpts)
+                  </> : threadDenied ? 'Thread previews are unavailable.' : thread.failed ? <>Thread unavailable or changed.
+                    <button type="button" className="wf-btn wf-btn-sm" onClick={() => setThread({ id: thread.id })}>Preview again</button>
+                  </> : 'Checking public thread…'}
+                </span>
+                <button type="button" className="wf-icon-btn" aria-label="Remove thread" disabled={isLoading || showCaptcha}
+                  onClick={() => setThread(undefined)}><Icon name="close" size={16} /></button>
+              </div>
+            )}
+            {messageModule && !isNewChat && !showCaptcha && !currentQuote
+              && <messageModule.QuoteSelection key={currentConversationId} pane={messagesContainerRef} onQuote={askAbout} />}
+          </>}
+          sourceControl={capabilities.features.source_check && (
+            <label className="wf-btn wf-btn-sm wf-scope">
+              <Icon name="search" size={16} />
+              <span>{scope === 'microsoft' ? 'Microsoft' : scope === 'forum' ? 'Forum' : 'Automatic'}</span>
+              <Icon name="chevronDown" size={14} />
+              <select aria-label="Source for this question" value={scope ?? ''} disabled={isLoading || showCaptcha}
+                onChange={e => setScope(e.target.value as TurnOptions['source_scope'] || undefined)}>
+                <option value="">Automatic</option>
+                <option value="microsoft">Check Microsoft</option>
+                <option value="forum">Find similar forum threads</option>
+              </select>
+            </label>
+          )}
           setInput={handleComposerInput}
           isLoading={isLoading}
-          busyAction={busyAction}
+          busyAction={thread && !thread.preview ? 'Review thread' : busyAction}
           isListening={isListening}
           isSpeechRecognitionSupported={isSpeechRecognitionSupported}
           isMuted={isMuted}
@@ -5498,7 +5543,7 @@ const ChatSession = ({
           onStop={handleStop}
           onStartListening={handleStartListening}
           onStopListening={finishListening}
-          placeholder={isNewChat ? 'Describe the problem or paste an error' : 'Reply'}
+          placeholder={thread ? 'Ask about this thread' : isNewChat ? 'Describe the problem or paste an error' : 'Reply'}
           starterHint={isNewChat && showExamples ? starterHint : undefined}
           onDismissStarter={dismissStarter}
           textFieldRef={textFieldRef}
@@ -5723,6 +5768,8 @@ const ChatSession = ({
 
 export const ChatWindow: React.FC<ChatWindowProps> = (props) => {
   const panels = useChatPanels();
+  const [temporary, setTemporary] = useState(false);
+  const endTemporary = useCallback(() => setTemporary(false), []);
   const [shareToken, setShareToken] = useState(safeShareToken);
   const [restoring] = useState(() => !!shareToken || needsHistoryRenderer(props.userId));
   const [formatRequested, setFormatRequested] = useState(!import.meta.env.PROD);
@@ -5735,6 +5782,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = (props) => {
   }, [panels, needsFormatting, messageModule]);
   useEffect(() => {
     const handleNavigation = () => {
+      setTemporary(false);
       const token = safeShareToken();
       if (token) retainShareTokenInHistory(token);
       setShareToken(token);
@@ -5746,6 +5794,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = (props) => {
       window.removeEventListener('hashchange', handleNavigation);
     };
   }, []);
+  if (temporary && panels) return <panels.TemporaryChat onEnd={endTemporary} />;
   if (restoring && !shareToken && !messageModule) {
     return <div role="status" className="wf-app-center">Loading chat history…</div>;
   }
@@ -5753,5 +5802,5 @@ export const ChatWindow: React.FC<ChatWindowProps> = (props) => {
     <React.Suspense fallback={<div role="status" className="wf-app-center">Loading shared chat…</div>}>
       <SharedChatView key={shareToken} token={shareToken} messageView={messageModule?.Message} retainShareTokenInHistory={retainShareTokenInHistory} />
     </React.Suspense>
-  ) : <ChatSession {...props} panels={panels} messageModule={messageModule} requestFormatting={requestFormatting} />;
+  ) : <ChatSession {...props} panels={panels} messageModule={messageModule} requestFormatting={requestFormatting} onTemporary={() => setTemporary(true)} />;
 };

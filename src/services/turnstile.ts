@@ -1,3 +1,6 @@
+import { useEffect, useEffectEvent } from 'react';
+import { ENV } from '../config/env';
+
 const TURNSTILE_LOAD_TIMEOUT_MS = 15_000;
 
 export type TurnstileApi = NonNullable<Window['turnstile']>;
@@ -57,3 +60,40 @@ export const loadTurnstile = (): Promise<TurnstileApi> => {
   turnstileLoader = loader;
   return loader;
 };
+
+/** Bind a single widget to the captured request. A retry replaces that
+ * object, invalidating the old callbacks before the widget is removed. */
+export function useSecurityCheck<T>(
+  pending: T | undefined, accept: (request: T, token: string) => void, notice: (message: string) => void,
+) {
+  const submit = useEffectEvent(accept);
+  const report = useEffectEvent(notice);
+  useEffect(() => {
+    if (!pending) return;
+    let ended = false;
+    let widget: string | undefined;
+    const show = (message: string) => { if (!ended) report(message); };
+    const failed = () => show('The security check could not load. Please retry.');
+    void loadTurnstile().then(api => {
+      if (ended) return;
+      show('Complete the security check to send your message.');
+      widget = api.render('#turnstile-container', {
+        sitekey: ENV.TURNSTILE_SITE_KEY,
+        callback: (token: string) => {
+          if (ended) return;
+          ended = true;
+          submit(pending, token);
+        },
+        'expired-callback': () => show('The security check expired. Please complete it again.'),
+        'timeout-callback': () => show('The security check timed out. Please retry.'),
+        'error-callback': () => { failed(); return true; },
+      });
+    }).catch(failed);
+    return () => {
+      ended = true;
+      if (widget) {
+        try { window.turnstile?.remove(widget); } catch { /* already removed */ }
+      }
+    };
+  }, [pending]);
+}

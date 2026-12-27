@@ -1,3 +1,5 @@
+import type { Annotation } from '../types';
+
 /** Public chat metadata vocabulary. Provider payloads never cross this boundary. */
 export interface ConversationLineage {
   parent_conversation_id: string;
@@ -8,7 +10,7 @@ export interface ConversationLineage {
 export interface ChatCapabilities {
   success: true;
   version: 1;
-  features: { diagnostics: boolean; branches: boolean };
+  features: { diagnostics: boolean; branches: boolean; source_check?: true; public_threads?: true; temporary?: true };
   limits: {
     max_attachments: number;
     max_image_bytes: number;
@@ -35,6 +37,7 @@ export interface ChatEvidence {
   id: string;
   kind: 'microsoft' | 'forum' | 'web' | 'diagnostic';
   title: string;
+  status?: 'found' | 'unverified' | 'supplied';
   url?: string;
   excerpt?: string;
   retrieved_at?: string;
@@ -44,12 +47,50 @@ export interface ChatEvidence {
   attachment_id?: string;
 }
 
+export interface TurnOptions {
+  source_scope?: 'microsoft' | 'forum';
+  public_thread?: { id: number; revision: string };
+}
+
+export interface ThreadPreview {
+  id: number;
+  revision: string;
+  title: string;
+  url: string;
+  count: number;
+}
+
 export interface ChatResponseDetails {
   evidence?: ChatEvidence[];
+  /** Browser-only request metadata for retries. Never contains thread text. */
+  request?: TurnOptions;
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
+// SSE uses snake_case. Local v2 file-only citations may have no type.
+export function normalizeAnnotation(value: unknown, wire = false): Annotation | null {
+  if (!record(value)) return null;
+  const { type, url, title, filename } = value;
+  if (type === 'url_citation') {
+    if (typeof url !== 'string' || (wire && !url)) return null;
+    return { type, url, ...(typeof title === 'string' && (!wire || title) ? { title } : {}) };
+  }
+  const fileId = wire ? value.file_id : value.fileId;
+  const containerId = wire ? value.container_id : value.containerId;
+  const fields = {
+    ...(typeof fileId === 'string' ? { fileId } : {}),
+    ...(typeof filename === 'string' ? { filename } : {}),
+  };
+  if (type === 'container_file_citation') {
+    if (wire && fields.fileId === undefined && typeof containerId !== 'string') return null;
+    return { type, ...fields, ...(typeof containerId === 'string' ? { containerId } : {}) };
+  }
+  if (type === 'file_path') return wire && fields.fileId === undefined ? null : { type, ...fields };
+  if (fields.filename === undefined && fields.fileId === undefined && (wire || type !== 'file_citation')) return null;
+  return { type: 'file_citation', ...fields };
+}
+
 const text = (value: unknown, max: number): string | undefined =>
   typeof value === 'string' && value.length <= max ? Array.from(value).filter(character => {
     const code = character.charCodeAt(0);
@@ -96,6 +137,7 @@ export const normalizeEvidence = (value: unknown): ChatEvidence[] => {
     const evidenceId = id(item.id), title = text(item.title, 500);
     if (!evidenceId || !title || !['microsoft', 'forum', 'web', 'diagnostic'].includes(String(item.kind))) return [];
     const result: ChatEvidence = { id: evidenceId, title, kind: item.kind as ChatEvidence['kind'] };
+    if (item.status === 'found' || item.status === 'unverified' || item.status === 'supplied') result.status = item.status;
     const url = text(item.url, 2048);
     if (url) {
       try { const parsed = new URL(url); if (['https:', 'http:'].includes(parsed.protocol) && !parsed.username && !parsed.password) result.url = parsed.href; } catch { /* Unusable links stay absent. */ }
@@ -112,6 +154,16 @@ export const normalizeEvidence = (value: unknown): ChatEvidence[] => {
 
 export const normalizeResponseDetails = (value: unknown): ChatResponseDetails | undefined => {
   if (!record(value)) return undefined;
+  if (record(value.request)) {
+    const { source_scope, public_thread } = value.request;
+    const request: TurnOptions = {};
+    if (source_scope === 'forum' || source_scope === 'microsoft') request.source_scope = source_scope;
+    if (record(public_thread) && integer(public_thread.id, 2147483647) && public_thread.id
+      && typeof public_thread.revision === 'string' && /^[a-f0-9]{64}$/.test(public_thread.revision)) {
+      request.public_thread = { id: public_thread.id, revision: public_thread.revision };
+    }
+    if (request.source_scope || request.public_thread) return { request };
+  }
   const evidence = normalizeEvidence(value.evidence);
   return evidence.length ? { evidence } : undefined;
 };
@@ -124,6 +176,9 @@ export const normalizeCapabilities = (value: unknown): ChatCapabilities => {
     features: { diagnostics: flags.diagnostics === true, branches: flags.branches === true },
     limits: { ...DEFAULT_CHAT_CAPABILITIES.limits },
   };
+  for (const key of ['source_check', 'public_threads', 'temporary'] as const) {
+    if (flags[key] === true) result.features[key] = true;
+  }
   for (const key of Object.keys(result.limits) as Array<keyof ChatCapabilities['limits']>) {
     if (integer(limits[key], DEFAULT_CHAT_CAPABILITIES.limits[key]) && limits[key] > 0) result.limits[key] = limits[key];
   }

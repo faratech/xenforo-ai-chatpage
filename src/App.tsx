@@ -122,7 +122,7 @@ const App: React.FC<AppProps> = ({
         setIdentityLocked(false);
         setIdentityVerificationGeneration(value => value + 1);
       } catch (error) {
-        console.error('Error fetching user data:', error);
+        if (import.meta.env.DEV) console.error('Error fetching user data:', error);
         const established = identityRef.current;
         const authoritative = error instanceof APIError && !error.retryable;
         if (established && !authoritative) {
