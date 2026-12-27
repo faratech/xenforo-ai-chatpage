@@ -25,48 +25,48 @@ type UpdateListener = (available: boolean) => void;
 
 /** Tracks an installed worker that is waiting for an explicit, user-safe reload. */
 export class PWAUpdatePrompt {
-  private waiting: ServiceWorker | null = null;
-  private listeners = new Set<UpdateListener>();
-  private watchedRegistration: ServiceWorkerRegistration | null = null;
-  private observedInstalling: ServiceWorker | null = null;
-  private activationPending = false;
-  private controllerChangeHandler: (() => void) | null = null;
+  #waiting: ServiceWorker | null = null;
+  #listeners = new Set<UpdateListener>();
+  #watchedRegistration: ServiceWorkerRegistration | null = null;
+  #observedInstalling: ServiceWorker | null = null;
+  #activationPending = false;
+  #controllerChangeHandler: (() => void) | null = null;
 
-  private readonly onWaitingChange = (): void => {
-    if (this.watchedRegistration) this.refresh(this.watchedRegistration);
+  readonly #onWaitingChange = (): void => {
+    if (this.#watchedRegistration) this.#refresh(this.#watchedRegistration);
   };
 
-  private readonly refresh = (registration: ServiceWorkerRegistration): void => {
-    if (registration !== this.watchedRegistration) return;
+  readonly #refresh = (registration: ServiceWorkerRegistration): void => {
+    if (registration !== this.#watchedRegistration) return;
     // The forum worker can already control the document during the first
     // chat install. Only a replacement in this registration is an update.
     const { active, waiting } = registration;
     const next = active && active !== waiting && waiting?.state === 'installed' ? waiting : null;
-    if (next === this.waiting) return;
-    this.waiting?.removeEventListener('statechange', this.onWaitingChange);
-    if (this.activationPending) {
-      this.activationPending = false;
-      if (this.controllerChangeHandler && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-        navigator.serviceWorker.removeEventListener('controllerchange', this.controllerChangeHandler);
+    if (next === this.#waiting) return;
+    this.#waiting?.removeEventListener('statechange', this.#onWaitingChange);
+    if (this.#activationPending) {
+      this.#activationPending = false;
+      if (this.#controllerChangeHandler && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('controllerchange', this.#controllerChangeHandler);
       }
-      this.controllerChangeHandler = null;
+      this.#controllerChangeHandler = null;
     }
-    this.waiting = next;
-    next?.addEventListener('statechange', this.onWaitingChange);
-    this.listeners.forEach(listener => listener(this.available));
+    this.#waiting = next;
+    next?.addEventListener('statechange', this.#onWaitingChange);
+    this.#listeners.forEach(listener => listener(this.available));
   };
 
-  private observeInstalling(registration: ServiceWorkerRegistration): void {
+  #observeInstalling(registration: ServiceWorkerRegistration): void {
     const installing = registration.installing;
-    if (!installing || installing === this.observedInstalling) return;
-    this.observedInstalling = installing;
+    if (!installing || installing === this.#observedInstalling) return;
+    this.#observedInstalling = installing;
     const handleState = () => {
       // Terminal states end the watch; without removing the listener, every
       // update cycle left one behind on a worker object that outlives it.
       if (installing.state === 'installed' || installing.state === 'redundant') {
         installing.removeEventListener('statechange', handleState);
       }
-      if (installing.state === 'installed') this.refresh(registration);
+      if (installing.state === 'installed') this.#refresh(registration);
     };
     if (installing.state === 'redundant') return;
     if (installing.state === 'installed') handleState();
@@ -74,50 +74,50 @@ export class PWAUpdatePrompt {
   }
 
   watch(registration: ServiceWorkerRegistration): void {
-    if (this.watchedRegistration === registration) {
-      this.refresh(registration);
+    if (this.#watchedRegistration === registration) {
+      this.#refresh(registration);
       return;
     }
-    this.watchedRegistration = registration;
-    this.observedInstalling = null;
-    this.refresh(registration);
+    this.#watchedRegistration = registration;
+    this.#observedInstalling = null;
+    this.#refresh(registration);
     // register() may resolve after updatefound has already fired, so observe
     // an existing installing worker as well as future replacements.
-    this.observeInstalling(registration);
-    registration.addEventListener('updatefound', () => this.observeInstalling(registration));
+    this.#observeInstalling(registration);
+    registration.addEventListener('updatefound', () => this.#observeInstalling(registration));
   }
 
   subscribe(listener: UpdateListener): () => void {
-    this.listeners.add(listener);
+    this.#listeners.add(listener);
     listener(this.available);
-    return () => this.listeners.delete(listener);
+    return () => this.#listeners.delete(listener);
   }
 
   get available(): boolean {
-    return this.waiting !== null;
+    return this.#waiting !== null;
   }
 
   activate(): boolean {
-    if (this.watchedRegistration) this.refresh(this.watchedRegistration);
-    const worker = this.waiting;
+    if (this.#watchedRegistration) this.#refresh(this.#watchedRegistration);
+    const worker = this.#waiting;
     if (!worker || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
       return false;
     }
-    if (this.activationPending) return true;
+    if (this.#activationPending) return true;
     // Keep `waiting` set until the worker actually takes control. Clearing it
     // up front meant a dropped SKIP_WAITING message (worker idling out before
     // handling it) left the UI reporting an update applied that never was,
     // with the prompt unrecoverable.
     const onControllerChange = () => {
-      this.activationPending = false;
-      this.controllerChangeHandler = null;
-      worker.removeEventListener('statechange', this.onWaitingChange);
-      this.waiting = null;
-      this.listeners.forEach(listener => listener(this.available));
+      this.#activationPending = false;
+      this.#controllerChangeHandler = null;
+      worker.removeEventListener('statechange', this.#onWaitingChange);
+      this.#waiting = null;
+      this.#listeners.forEach(listener => listener(this.available));
       navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
     };
-    this.activationPending = true;
-    this.controllerChangeHandler = onControllerChange;
+    this.#activationPending = true;
+    this.#controllerChangeHandler = onControllerChange;
     navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
     worker.postMessage({ type: 'SKIP_WAITING' });
     return true;
@@ -208,60 +208,60 @@ export function registerAfterStartupImports(): void {
  * Install action.
  */
 export class PWAInstallPrompt {
-  private promptEvent: BeforeInstallPromptEvent | null = null;
-  private listeners = new Set<(available: boolean) => void>();
-  private started = false;
+  #promptEvent: BeforeInstallPromptEvent | null = null;
+  #listeners = new Set<(available: boolean) => void>();
+  #started = false;
 
-  private readonly onPrompt = (event: Event): void => {
+  readonly #onPrompt = (event: Event): void => {
     event.preventDefault();
-    this.promptEvent = event as BeforeInstallPromptEvent;
-    this.notify();
+    this.#promptEvent = event as BeforeInstallPromptEvent;
+    this.#notify();
   };
 
-  private readonly onInstalled = (): void => {
-    this.promptEvent = null;
-    this.notify();
+  readonly #onInstalled = (): void => {
+    this.#promptEvent = null;
+    this.#notify();
   };
 
   start(): void {
-    if (this.started || typeof window === 'undefined') return;
-    this.started = true;
-    window.addEventListener('beforeinstallprompt', this.onPrompt);
-    window.addEventListener('appinstalled', this.onInstalled);
+    if (this.#started || typeof window === 'undefined') return;
+    this.#started = true;
+    window.addEventListener('beforeinstallprompt', this.#onPrompt);
+    window.addEventListener('appinstalled', this.#onInstalled);
   }
 
   stop(): void {
-    if (!this.started || typeof window === 'undefined') return;
-    window.removeEventListener('beforeinstallprompt', this.onPrompt);
-    window.removeEventListener('appinstalled', this.onInstalled);
-    this.promptEvent = null;
-    this.started = false;
-    this.notify();
+    if (!this.#started || typeof window === 'undefined') return;
+    window.removeEventListener('beforeinstallprompt', this.#onPrompt);
+    window.removeEventListener('appinstalled', this.#onInstalled);
+    this.#promptEvent = null;
+    this.#started = false;
+    this.#notify();
   }
 
   subscribe(listener: (available: boolean) => void): () => void {
-    this.listeners.add(listener);
+    this.#listeners.add(listener);
     listener(this.available);
-    return () => this.listeners.delete(listener);
+    return () => this.#listeners.delete(listener);
   }
 
   get available(): boolean {
-    return this.promptEvent !== null;
+    return this.#promptEvent !== null;
   }
 
   async prompt(): Promise<InstallPromptOutcome> {
-    const event = this.promptEvent;
+    const event = this.#promptEvent;
     if (!event) return 'unavailable';
-    this.promptEvent = null;
-    this.notify();
+    this.#promptEvent = null;
+    this.#notify();
     await event.prompt();
     const choice = await event.userChoice;
     return choice.outcome;
   }
 
-  private notify(): void {
+  #notify(): void {
     const available = this.available;
-    this.listeners.forEach(listener => listener(available));
+    this.#listeners.forEach(listener => listener(available));
   }
 }
 

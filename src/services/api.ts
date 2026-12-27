@@ -19,7 +19,7 @@ import type {
 import { generateTurnId } from '../utils/ids';
 import type { TTSVoice } from './speech';
 import {
-  normalizeCapabilities, normalizeEvidence,
+  normalizeCapabilities, normalizeEvidence, normalizeTurnContext,
   type ChatCapabilities, type ChatResponseDetails,
 } from './supportContracts';
 export type { ChatCapabilities, ChatResponseDetails } from './supportContracts';
@@ -428,7 +428,7 @@ async function post<T>(
   keepalive = false,
 ): Promise<T> {
   const audio = endpoint === ENV.ENDPOINTS.TTS;
-  const multipart = payload instanceof FormData;
+  const multipart = typeof FormData !== 'undefined' && payload instanceof FormData;
   const deadline = withDeadline(audio ? TTS_REQUEST_TIMEOUT_MS
     : multipart ? UPLOAD_REQUEST_TIMEOUT_MS : JSON_REQUEST_TIMEOUT_MS, signal);
   try {
@@ -523,7 +523,7 @@ export class ChatAPI {
     return token;
   }
 
-  static #postProtected<T>(payload: object, signal?: AbortSignal): Promise<T> {
+  static #postProtected<T>(payload: { action: string; [key: string]: unknown }, signal?: AbortSignal): Promise<T> {
     return post(ENV.ENDPOINTS.CHAT, {
       ...payload, expected_identity_id: ChatAPI.#expectedIdentityId, _xfToken: ChatAPI.#requireCsrfToken(),
     }, signal);
@@ -559,7 +559,9 @@ export class ChatAPI {
   }
 
   static async verifyCaptcha(token: string): Promise<{ success: boolean }> {
-    return post(ENV.ENDPOINTS.TURNSTILE_VERIFY, { action: 'verifyCaptcha', token, expected_identity_id: ChatAPI.#expectedIdentityId });
+    return post(ENV.ENDPOINTS.TURNSTILE_VERIFY, {
+      action: 'verifyCaptcha', token, expected_identity_id: ChatAPI.#expectedIdentityId,
+    });
   }
 
   static async sendMessage(
@@ -663,7 +665,9 @@ export class ChatAPI {
       const code = errorCode(errorData);
       if (isIdentityLockResponse(response.status, code)) notifyIdentityChanged();
       if (code === 'history_required' && history?.length && !includeHistory) {
-        if (ChatAPI.#historyPromotedTurns.size >= 128) ChatAPI.#historyPromotedTurns.delete(ChatAPI.#historyPromotedTurns.keys().next().value ?? '');
+        if (ChatAPI.#historyPromotedTurns.size >= 128) {
+          ChatAPI.#historyPromotedTurns.delete(ChatAPI.#historyPromotedTurns.keys().next().value ?? '');
+        }
         ChatAPI.#historyPromotedTurns.set(historyKey, Date.now() + 15 * 60 * 1000);
         return this.sendMessage(message, { ...options, turnId, includeHistory: true });
       }
@@ -723,6 +727,7 @@ export class ChatAPI {
     let bytesReceived = 0;
     const eventTypes = new Set<string>();
     let details: ChatResponseDetails = {};
+    let context: StreamingResponse['context'];
 
     const diagnostics = (): StreamDiagnostics => ({
       turnId,
@@ -852,6 +857,9 @@ export class ChatAPI {
       }
 
       switch (eventType) {
+        case 'chat.context':
+          context = normalizeTurnContext(parsedData.context) ?? context;
+          break;
         case 'chat.evidence': {
           const incoming = normalizeEvidence(parsedData.evidence);
           const merged = new Map((details.evidence ?? []).map(item => [item.id, item]));
@@ -1093,6 +1101,7 @@ export class ChatAPI {
         annotations: [...annotations],
         responseId,
         diagnostics: diagnostics(),
+        ...(context ? { context } : {}),
         ...(Object.keys(details).length ? { details } : {}),
       };
     } catch (error) {
@@ -1213,7 +1222,7 @@ export class ChatAPI {
       operation_id: request.operationId, resume_only: !!request.resumeOnly, clear_intent: 'user_confirmed_v1',
       ...(request.expectedRevision === 0 && !request.resumeOnly ? {
         initial_pinned: !!request.initialPinned, initial_archived: !!request.initialArchived,
-    } : {}),
+      } : {}),
     }, signal);
     const row = result?.conversation;
     if (result?.success !== true || row?.id !== request.id || !Array.isArray(row.messages)

@@ -7,6 +7,7 @@ export type ChatDialogs = typeof import('../components/chatDialogs');
 export type MessageView = typeof import('../components/Message').Message;
 export interface MessageModule {
   Message: MessageView;
+  QuoteSelection: typeof import('../components/QuoteSelection').QuoteSelection;
 }
 
 // Cache only code. A verified session owns all account-specific state.

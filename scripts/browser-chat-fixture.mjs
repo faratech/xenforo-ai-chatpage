@@ -263,6 +263,7 @@ export async function prepare(browser, {
         },
         start(controller) {
           const emit = event => controller.enqueue(encoder.encode('data: ' + JSON.stringify(event) + '\n\n'));
+          for (const event of lab.presentation ?? []) emit(event);
           let i = 0;
           const next = () => {
             if (cancelled || options.signal.aborted) return;

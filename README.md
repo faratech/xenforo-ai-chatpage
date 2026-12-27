@@ -9,9 +9,15 @@ Starters preserve the composer and unsent text. Windows error codes and KB
 numbers can trigger optional hints in the browser.
 
 Search results can open the matching message. Use **Previous** and **Next**
-for other matching messages. The latest completed reply also has optional
-outcome feedback under **Message actions**. Its history label belongs to the
-current browser and chat identity. See [outcomes and timing](docs/chat-performance.md#problem-outcomes).
+for other matching messages. To ask about a step in a completed answer,
+highlight the passage and choose **Ask about selection**. The same command
+in **Message actions** opens a keyboard-selectable copy. You can remove the
+quote before sending. The quote preview is temporary and stays out of saved drafts.
+
+The latest completed reply offers **Solved my problem** and **Still unresolved**.
+An unresolved vote offers a follow-up or, where available, a separate branch.
+Voting leaves the composer untouched. The history label belongs to the current
+browser and chat identity. See [outcomes and timing](docs/chat-performance.md#problem-outcomes).
 
 This repository contains the frontend only. It does not contain a XenForo
 add-on, XenForo templates, or the production `chat.php` / `tts.php` backends.
@@ -201,7 +207,11 @@ handles, among others:
   `file_path`).
 - `response.output_item.added` / `.done`, `response.reasoning_summary_text.*`,
   and `response.*_call.*` progress events — shown as activity steps.
-- `chat.context`, `chat.evidence`, `chat.activity` — additive presentation data.
+- `chat.context`, `chat.evidence`, `chat.activity` — optional presentation data.
+  A recovery notice appears only when the server confirms it restored earlier
+  messages. The Sources view separates citations from files supplied to a turn.
+  Line ranges describe the submitted text. They do not establish which lines
+  support an answer or whether an older file is still available.
 - `chat.stream.completed` — the application terminal event. An upstream
   `response.completed` alone does **not** end the turn, and a bare `[DONE]`
   frame is also accepted as terminal.

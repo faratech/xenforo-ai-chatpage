@@ -53,3 +53,22 @@ test('no votes yields no rate and malformed data is rejected without echoing it'
   assert.notEqual(bad.status, 0);
   assert.doesNotMatch(bad.stderr, /private-value/);
 });
+
+test('a displayed prompt, a choice and a subsequent send are distinct from votes', () => {
+  const { stdout } = run([
+    'message_feedback\tprompt_shown\tNULL\tNULL',
+    'message_feedback\tprompt_shown\tNULL\tNULL',
+    'message_feedback\tunresolved\t4100\t2.3000',
+    'message_feedback\tdown\tNULL\tNULL',
+    'message_feedback\tdescribe\tNULL\tNULL',
+    'message_feedback\tbranch\tNULL\tNULL',
+    'chat_send_started\tquoted_send\t5\t0',
+    'chat_send_started\tdescribed_send\t10\t0',
+  ].join('\n'));
+  const result = JSON.parse(stdout);
+  assert.deepEqual(result.follow_ups, { prompt_shown: 2, describe: 1, branch: 1, quoted_send: 1, described_send: 1 });
+  assert.equal(result.votes_per_shown_prompt, 0.5);
+  assert.equal(result.unresolved.votes, 1);
+  assert.equal(result.resolved_share_of_votes, 0);
+  assert.equal(JSON.parse(run('message_feedback\tresolved\t4000\tNULL').stdout).votes_per_shown_prompt, null);
+});

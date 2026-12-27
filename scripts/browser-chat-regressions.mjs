@@ -7,6 +7,7 @@ import {
 import { askPastTwelve, branchQuestionStaysPut, longChatOpensAtOnce, placeKeptWhileAnswering, readingPlace, reducedMotionQuestion, stepsDoNotMoveThePage } from './browser-reading-place.mjs';
 import { finishedAnswerStaysPut, smallScreens, typeOnReturn } from './browser-shell.mjs';
 import { checkChatNavigation } from './browser-ui-navigation.mjs';
+import { followUps } from './browser-follow-ups.mjs';
 
 const server = await serve('dist', { preload: true });
 // Headless WebKit can report the system network as offline on loopback.
@@ -1212,12 +1213,14 @@ try {
       await challenge(browser);
       await securityCheckRecovery(browser);
       await checkChatNavigation(browser, server.origin, fixturePage);
+      await followUps(browser, server.origin, fixturePage, false);
+      await followUps(browser, server.origin, fixturePage, true);
       await restoreHistory(browser);
       for (const check of [offlineSettings, failedSecurityDialog, keyboardSelect, drawerKeyboard, forumStyles, printedSources, leaveSharedChat, scrollUpWhileStreaming, twoTabsComeToRest, readingPlace, placeKeptWhileAnswering, branchQuestionStaysPut, longChatOpensAtOnce, askPastTwelve, reducedMotionQuestion, stepsDoNotMoveThePage, finishedAnswerStaysPut, smallScreens, typeOnReturn]) {
         await check(browser, server.origin, fixturePage);
       }
       if (name === 'chromium') await readAloudLongAfterTap(launch, server.origin, fixturePage);
-      console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus, history restore, offline dialogs, keyboard controls, forum styles, printed sources, leaving a shared chat, reading aloud, reader scrolling, two tabs at rest, reading position, long chats, finished answers, small screens and typing on return passed');
+      console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus, history restore, offline dialogs, keyboard controls, forum styles, printed sources, leaving a shared chat, reading aloud, reader scrolling, two tabs at rest, reading position, long chats, finished answers, small screens, typing on return, selection, outcomes and supplied files passed');
     } finally {
       await browser.close();
     }

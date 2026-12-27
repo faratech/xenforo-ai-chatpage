@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_CHAT_CAPABILITIES, normalizeCapabilities,
-  normalizeEvidence, normalizeLineage, normalizeResponseDetails,
+  normalizeEvidence, normalizeLineage, normalizeResponseDetails, normalizeTurnContext,
 } from '../services/supportContracts';
 
 describe('public support presentation contracts', () => {
@@ -35,5 +35,22 @@ describe('public support presentation contracts', () => {
     expect(normalizeLineage({ parent_conversation_id: 'conv_1', fork_message_id: 'message_1' })).toBeUndefined();
     expect(normalizeLineage({ parent_conversation_id: 'conv_1', fork_message_id: 'message_1', family_id: 'conv_1', raw: 'private' })).toEqual({ parent_conversation_id: 'conv_1', fork_message_id: 'message_1', family_id: 'conv_1' });
     expect(normalizeResponseDetails({ raw: 'private', context: { mode: 'chat', history_items: 2 } })).toBeUndefined();
+  });
+});
+
+describe('transient answer context', () => {
+  const handle = 'att_' + 'a'.repeat(32);
+  const context = { mode: 'chat', recovery_used: true, history_items: 1, included_attachment_ids: [handle] };
+  it.each([
+    null, [], {}, { ...context, mode: 'support_case' }, { ...context, history_items: 21 },
+    { ...context, recovery_used: 'yes' }, { ...context, history_truncated: 'true' },
+    { ...context, included_attachment_ids: ['wrong'] },
+    { ...context, included_attachment_ids: Array(5).fill(handle) },
+  ])('ignores malformed or unsupported context %j', bad => {
+    expect(normalizeTurnContext(bad)).toBeUndefined();
+  });
+  it('does not claim history was recovered when the server included no history', () => {
+    expect(normalizeTurnContext({ ...context, history_items: 0 })?.recovered).toBe(false);
+    expect(normalizeTurnContext({ ...context, recovery_used: false })?.recovered).toBe(false);
   });
 });

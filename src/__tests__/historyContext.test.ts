@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Message } from '../types';
-import { serializeConversationHistory } from '../services/historyContext';
+import { prepareHistory, serializeConversationHistory } from '../services/historyContext';
 
 const row = (rawContent: string, role: Message['role'] = 'user', status?: Message['status']): Message => ({
   id: rawContent, timestamp: 0, rawContent, role, status,
@@ -49,4 +49,15 @@ describe('turn context for reset and same-turn history recovery', () => {
     ]);
     expect(history.every(item => new TextEncoder().encode(item.content).length <= 4_000)).toBe(true);
   });
+});
+
+it('flags only omitted or shortened seed text and keeps the sent history format', () => {
+  const twenty = Array.from({ length: 20 }, (_, i) => row(String(i)));
+  expect(prepareHistory([row('Welcome to WindowsForum.com!', 'ai'), ...twenty]).limited).toBe(false);
+  expect(prepareHistory([row('failed', 'user', 'failed'), ...twenty]).limited).toBe(false);
+  expect(prepareHistory([row('another message'), ...twenty])).toEqual({
+    limited: true, history: serializeConversationHistory(twenty),
+  });
+  expect(prepareHistory([row('🪟'.repeat(1000))]).limited).toBe(false);
+  expect(prepareHistory([row('🪟'.repeat(1001))]).limited).toBe(true);
 });

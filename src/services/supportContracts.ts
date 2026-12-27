@@ -68,6 +68,27 @@ export const normalizeLineage = (value: unknown): ConversationLineage | undefine
   return parent && fork && family ? { parent_conversation_id: parent, fork_message_id: fork, family_id: family } : undefined;
 };
 
+/** Per-response only. Never put a recovery notice or the server's handle list in a transcript. */
+export interface TurnContext {
+  recovered: boolean;
+  truncated: boolean;
+  included: string[];
+}
+
+export function normalizeTurnContext(value: unknown): TurnContext | undefined {
+  if (!record(value) || value.mode !== 'chat' || !integer(value.history_items, 20)
+    || typeof value.recovery_used !== 'boolean'
+    || (value.history_truncated !== undefined && typeof value.history_truncated !== 'boolean')) return;
+  const included = value.included_attachment_ids;
+  if (!Array.isArray(included) || included.length > 4
+    || !included.every(key => typeof key === 'string' && /^att_[a-f0-9]{32}$/.test(key))) return;
+  return {
+    recovered: value.recovery_used && value.history_items > 0,
+    truncated: value.history_truncated === true,
+    included,
+  };
+}
+
 export const normalizeEvidence = (value: unknown): ChatEvidence[] => {
   if (!Array.isArray(value)) return [];
   return value.slice(0, 20).flatMap(item => {

@@ -41,13 +41,12 @@ async function draftAndOutcome(browser, origin, fixturePage) {
     await input.press('Enter');
     await page.waitForFunction(() => globalThis.chatLab.events.some(e => e.event === 'chat_first_frame'));
     const answer = page.locator('[role=log] article').last();
-    await answer.getByRole('button', { name: 'Message actions' }).click();
-    const outcome = answer.getByRole('menuitem', { name: 'Solved my problem' });
+    const outcome = answer.getByRole('button', { name: 'Solved my problem' });
     await outcome.waitFor();
     assert(await outcome.evaluate(atCenter), 'Outcome action was clipped');
     await outcome.click();
     const { events, tokens, requests } = await page.evaluate(() => globalThis.chatLab);
-    const votes = events.filter(e => e.event === 'message_feedback');
+    const votes = events.filter(e => e.event === 'message_feedback' && e.outcome !== 'prompt_shown');
     const completion = events.find(e => e.event === 'chat_completed');
     const frame = events.find(e => e.event === 'chat_first_frame');
     assert.equal(votes.length, 1);
@@ -86,8 +85,7 @@ async function memberOutcome(browser, origin, fixturePage) {
       writes: globalThis.chatLab.requests.filter(action => action === 'upsertSavedConversation').length,
       time: globalThis.chatLab.saved[0].updated_at,
     }));
-    await page.locator('[role=log] article').last().getByRole('button', { name: 'Message actions' }).click();
-    await page.getByRole('menuitem', { name: 'Still unresolved' }).click();
+    await page.getByRole('button', { name: 'Still unresolved' }).click();
     await page.getByText('Unresolved', { exact: true }).waitFor();
     // A label-only change must not turn into a delayed cloud save.
     await page.waitForTimeout(1350);
@@ -95,7 +93,7 @@ async function memberOutcome(browser, origin, fixturePage) {
       writes: globalThis.chatLab.requests.filter(action => action === 'upsertSavedConversation').length,
       time: globalThis.chatLab.saved[0].updated_at,
       sends: globalThis.chatLab.tokens.length,
-      outcomes: globalThis.chatLab.events.filter(e => e.event === 'message_feedback').map(e => e.outcome),
+      outcomes: globalThis.chatLab.events.filter(e => e.event === 'message_feedback' && e.outcome !== 'prompt_shown').map(e => e.outcome),
     }));
     assert.deepEqual(result, { ...initial, sends: 1, outcomes: ['unresolved'] });
     assert.deepEqual(errors, []);

@@ -108,7 +108,7 @@ export const SharedChatView: React.FC<SharedChatViewProps> = ({
       </div>
       <div className="chat-messages-container" role="region" aria-label="Shared chat messages" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         {!conversation && !error && (
-          <div role="status" className="wf-app-center">
+          <div role="status" className="wf-revalidating-card">
             <Spinner aria-hidden />
             Loading shared chat…
           </div>
@@ -124,7 +124,7 @@ export const SharedChatView: React.FC<SharedChatViewProps> = ({
           </div>
         )}
         {conversation?.messages.map(message => (
-        <MessageComponent
+          <MessageComponent
             key={message.id}
             msg={message}
             userAvatar=""

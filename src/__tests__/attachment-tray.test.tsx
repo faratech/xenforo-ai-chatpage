@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
@@ -440,10 +441,16 @@ describe('AttachmentTray', () => {
       id: `att_${String(index).padStart(32, 'a')}`,
       name: `long-diagnostic-file-${index}.txt`,
     }));
-    render(<Harness compact initial={attachments} />);
+    render(
+      <div id="react-chat-container">
+        <style>{readFileSync('src/App.css', 'utf8')}</style>
+        <Harness compact initial={attachments} />
+      </div>,
+    );
 
     const row = screen.getByLabelText('Attached files');
     expect(row.children).toHaveLength(8);
+    expect(window.getComputedStyle(row).display).toBe('flex');
     expect(window.getComputedStyle(row).flexWrap).toBe('nowrap');
     expect(window.getComputedStyle(row).overflowX).toBe('auto');
   });

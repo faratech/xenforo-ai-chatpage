@@ -13,14 +13,14 @@ interface HeadingProps {
 
 export function ManagementHeading({ id, title, subtitle, closeLabel, disabled, onClose }: HeadingProps) {
   return (
-    <NativeDialogTitle id={id} style={{ position: 'relative', paddingRight: 52 }}>
+    <NativeDialogTitle id={id} className="wf-management-title">
       {title}
-      <div className="wf-detail" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 400 }}>
+      <div className="wf-detail">
         {subtitle}
       </div>
       <Tooltip title="Close">
         <button type="button" className="wf-icon-btn" aria-label={closeLabel} onClick={onClose}
-          disabled={disabled} style={{ position: 'absolute', right: 12, top: 12 }}>
+          disabled={disabled}>
           <Icon name="close" />
         </button>
       </Tooltip>

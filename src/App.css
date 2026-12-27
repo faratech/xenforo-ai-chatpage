@@ -548,6 +548,8 @@
   #react-chat-container .wf-sidebar-desktop,
   #react-chat-container .wf-source-panel-host,
   #react-chat-container .wf-chat-header,
+  #react-chat-container .wf-supplied,
+  #react-chat-container .wf-outcome,
   #react-chat-container .message-actions,
   #react-chat-container .wf-input-area,
   #react-chat-container .wf-chat-ad { display: none !important; }
@@ -741,6 +743,17 @@
   font-size: 13px;
   line-height: 1.4;
 }
+#react-chat-container .wf-btn.wf-ask { margin: 0 0 6px 8px; }
+#react-chat-container .wf-quote {
+  margin: 0 8px 6px;
+  border-inline-start: 3px solid var(--wf-primary);
+}
+#react-chat-container #wf-quote {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 4.2em;
+  overflow: auto;
+}
 #react-chat-container .wf-starters button:focus-visible {
   outline: 2px solid var(--wf-focus-ring);
   outline-offset: 1px;
@@ -819,6 +832,21 @@
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
+}
+#react-chat-container .wf-row.wf-outcome {
+  margin-top: 8px;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+#react-chat-container .wf-outcome .wf-btn {
+  padding-inline: 5px;
+  min-height: 34px;
+  text-wrap: balance;
+  text-align: center;
+}
+@media (pointer: coarse) {
+  #react-chat-container .wf-btn.wf-ask,
+  #react-chat-container .wf-outcome .wf-btn { min-height: 44px; }
 }
 #react-chat-container .wf-msg-time {
   color: var(--wf-muted);
@@ -948,6 +976,7 @@
   color: var(--wf-muted);
   font-size: 13px;
 }
+#react-chat-container .wf-supplied { overflow-wrap: anywhere; }
 #react-chat-container .wf-source-row {
   display: list-item;
   padding: 4px 8px;
@@ -1049,7 +1078,44 @@
   gap: 4px;
   padding: 0 8px 8px;
 }
-#react-chat-container .wf-composer-row [aria-label='Attached files'] { padding-top: 8px; }
+#react-chat-container .wf-staged-files {
+  order: -1;
+  flex: 1 0 100%;
+  min-width: 0;
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 8px 0 2px;
+}
+#react-chat-container .wf-attach {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  flex: none;
+  border-radius: 10px;
+}
+#react-chat-container .wf-attach.is-dragging {
+  background: var(--wf-hover);
+  outline: 1px dashed var(--wf-primary);
+}
+#react-chat-container .wf-upload {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+#react-chat-container .wf-upload span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#react-chat-container .wf-upload-progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  accent-color: var(--wf-primary);
+}
 #react-chat-container .wf-composer-field {
   flex: 1 0 100%;
   min-width: 0;
@@ -2315,6 +2381,36 @@
   font: inherit;
   font-weight: 600;
   font-size: 12px;
+}
+
+#react-chat-container .wf-btn.wf-export {
+  width: 100%;
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  text-align: left;
+}
+#react-chat-container .wf-export .wf-detail {
+  display: block;
+  margin: 0;
+  font-weight: 400;
+  line-height: 1.4;
+}
+#react-chat-container .wf-management-title {
+  position: relative;
+  padding-right: 52px;
+}
+#react-chat-container .wf-management-title .wf-icon-btn {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+}
+#react-chat-container .wf-management-title .wf-detail {
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 #react-chat-container .wf-section-divided {

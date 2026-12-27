@@ -106,3 +106,23 @@ describe('turn details and branches', () => {
     expect(body()).toMatchObject({ action: 'forkConversation', source_conversation_id: 'conv_source', expected_revision: 7, fork_message_id: 'user_1', kind: 'regenerate', attachment_ids: ['att_1'], _xfToken: 'csrf_test' });
   });
 });
+
+it('accepts a bounded recovery frame across chunks without putting it in saved details', async () => {
+  const handle = 'att_' + '1'.repeat(32);
+  const context = {
+    mode: 'chat', included_attachment_ids: [handle], history_items: 20, history_limit: 20,
+    recovery_used: true, history_truncated: true, history_item_bytes: 4000, raw: 'not-for-users',
+  };
+  const frames = sse({ type: 'chat.context', context })
+    + sse({ type: 'response.completed' })
+    + sse({ type: 'chat.context', context: { mode: 'other' } })
+    + sse({ type: 'response.output_text.delta', delta: 'Restored reply' })
+    + sse({ type: 'chat.stream.completed', replayed: true });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response([frames.slice(0, 27), frames.slice(27)])));
+  const onDetails = vi.fn();
+  const result = await ChatAPI.sendMessage('Continue', { onDetails, turnId: 'restored' });
+  expect(result.context).toEqual({ included: [handle], recovered: true, truncated: true });
+  expect(result.details).toBeUndefined();
+  expect(onDetails).not.toHaveBeenCalled();
+  expect(JSON.stringify(result)).not.toContain('not-for-users');
+});

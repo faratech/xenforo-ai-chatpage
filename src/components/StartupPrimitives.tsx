@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 
 export function useMediaQuery(query: string, fallback = false): boolean {
-  const [matches, setMatches] = useState(() => window.matchMedia?.(query).matches ?? fallback);
+  const [matches, setMatches] = useState(() => globalThis.matchMedia?.(query).matches ?? fallback);
   useEffect(() => {
     const media = window.matchMedia?.(query);
     if (!media) return;

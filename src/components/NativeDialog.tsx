@@ -186,6 +186,7 @@ export interface NativeTextFieldProps {
   autoFocus?: boolean;
   multiline?: boolean;
   minRows?: number;
+  maxRows?: number;
   maxLength?: number;
   min?: number;
   max?: number;
@@ -195,6 +196,7 @@ export interface NativeTextFieldProps {
   monospace?: boolean;
   className?: string;
   style?: React.CSSProperties;
+  inputRef?: React.Ref<HTMLInputElement & HTMLTextAreaElement>;
 }
 
 /** Keep input, textarea and select labels and help linked the same way. */
@@ -222,12 +224,12 @@ function Field({ id, className, style, label, helperText, error, children }: {
 
 export const NativeTextField: React.FC<NativeTextFieldProps> = ({
   id: providedId, label, helperText, error, autoFocus, multiline, minRows = 3, monospace,
-  className, style, min, max, step, type = 'text', ...input
+  className, style, min, max, step, type = 'text', inputRef, maxRows: _maxRows, ...input
 }) => {
   const autoId = useId();
   const id = providedId ?? autoId;
   const control = {
-    ...input, id,
+    ...input, id, ref: inputRef,
     className: `wf-field-control${error ? ' is-error' : ''}${monospace ? ' is-mono' : ''}`,
     'aria-invalid': error || undefined,
     'aria-describedby': helperText ? `${id}-helper` : undefined,

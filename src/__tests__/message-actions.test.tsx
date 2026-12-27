@@ -224,3 +224,76 @@ describe('copied and printed answers', () => {
     expect(hidden).toBeLessThan(css.indexOf('@media print'));
   });
 });
+
+describe('file and source boundaries', () => {
+  afterEach(cleanup);
+  it('shows evidence-only files without fake links, repeating names, handles or internal excerpts', () => {
+    const id = 'att_' + '1'.repeat(32);
+    const { container } = renderMessage({
+      msg: {
+        id: 'files', role: 'ai', rawContent: 'Read the log.', timestamp: 1, status: 'complete',
+        details: { evidence: [
+          { id: 'diag', attachment_id: id, kind: 'diagnostic', title: 'reviewed.log', line_start: 1, line_end: 247,
+            excerpt: 'private log excerpt', url: 'https://example.com/secret' },
+          { id: 'diag2', kind: 'diagnostic', title: 'v2_recent_activity.md' },
+          { id: 'ms', kind: 'microsoft', title: 'Retrieved only', url: 'https://example.com/not-cited' },
+        ] },
+      },
+      answerContext: { recovery: 'limited', supplied: [
+        { id, name: 'reviewed.log', size: 1000, mime: 'text/plain' },
+        { id: 'untitled', name: 'Settings.png', size: 123, mime: 'image/png' },
+      ] },
+    });
+    expect(screen.getByText('Files supplied')).toBeVisible();
+    expect(screen.getByText('reviewed.log · lines 1–247')).toBeVisible();
+    expect(screen.getByText('Settings.png')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent('Only part');
+    expect(screen.queryByText('Cited links')).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(container.textContent?.match(/reviewed\.log/g)).toHaveLength(1);
+    expect(container.innerHTML).not.toMatch(/att_1111|private log excerpt|v2_recent_activity|Retrieved only|example\.com/);
+  });
+
+  it('separates supplied files from numbered citations and never uses an opaque ID as a label', () => {
+    const { container } = renderMessage({
+      msg: { id: 'sources', role: 'ai', rawContent: 'See [example.com](https://example.com/doc).',
+        timestamp: 1, status: 'complete', annotations: [
+          { type: 'url_citation', url: 'https://example.com/doc', title: 'Documentation' },
+          { type: 'container_file_citation', containerId: 'private_container_id', fileId: 'private_file_id',
+            filename: 'private_container_id' },
+          { type: 'file_path', fileId: 'private_file_id' },
+        ],
+        details: { evidence: [{ id: 'uploaded', kind: 'diagnostic', title: 'setup.log' }] } },
+    });
+    expect(screen.getAllByRole('link', { name: 'Documentation' })).toHaveLength(1);
+    expect(screen.getByRole('listitem', { name: 'Source 1: Documentation' })).toBeVisible();
+    expect(screen.getByText('setup.log')).toBeVisible();
+    expect(container.innerHTML).not.toMatch(/private_(container|file)_id/);
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+
+  it('keeps code and paragraph boundaries in the keyboard picker without control labels or markup', () => {
+    renderMessage({
+      msg: { id: 'keyboard', role: 'ai', status: 'complete', timestamp: 1,
+        rawContent: 'See **Settings**.\n\n```powershell\nGet-Date\n\nGet-Help\n```\n\nSee [example.com](https://example.com/doc).' },
+      onQuote: vi.fn(), onCopyPermalink: vi.fn(),
+    });
+    fireEvent.click(screen.getByLabelText('Message actions'));
+    fireEvent.click(screen.getByText('Ask about selection'));
+    const field = screen.getByLabelText<HTMLTextAreaElement>('Select text from the answer');
+    expect(field.value).toContain('See Settings.\n');
+    expect(field.value).toContain('Get-Date\n\nGet-Help');
+    expect(field.value).not.toMatch(/Wrap|Copy|Download|https:|\*\*|```/);
+  });
+
+  it.each(['interrupted', 'stopped', 'sending', 'failed'] as const)('excludes %s rows from quoting and voting', status => {
+    const { container } = renderMessage({
+      msg: { id: 'unfinished', role: 'ai', rawContent: 'Partial', status, timestamp: 1 },
+      isStreaming: status === 'sending', onQuote: vi.fn(), onAnswerAction: vi.fn(),
+    });
+    expect(container.querySelector('[data-wf-answer]')).toBeNull();
+    expect(screen.queryByText('Still unresolved')).toBeNull();
+    if (status !== 'sending') fireEvent.click(screen.getByLabelText('Message actions'));
+    expect(screen.queryByText('Ask about selection')).toBeNull();
+  });
+});

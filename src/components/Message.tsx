@@ -23,12 +23,28 @@ import { downloadFile } from '../utils/downloadFile';
 import { ASSISTANT_NAME } from '../config/brand';
 import { focusFirstMenuItem, moveMenuFocus } from '../utils/menuFocus';
 import { loadOptionalModule } from '../services/lazyImport';
+import { reportClientEvent, reportSourceOpened } from '../services/telemetry';
+
+export { QuoteSelection } from './QuoteSelection';
+
 const MessageOverlays = lazy(() => loadOptionalModule(async () => {
   const module = await import('./MessageOverlays');
   return { default: module.MessageOverlays };
 }));
-import { reportClientEvent, reportSourceOpened } from '../services/telemetry';
 
+/** Quote the same rendered text a reader sees, without toolbar labels, raw
+ * Markdown addresses or citation buttons. Leave the actual answer untouched. */
+function selectableAnswer(article: HTMLElement): string {
+  const body = article.querySelector('.message-content')!.cloneNode(true) as HTMLElement;
+  body.querySelectorAll('button,.wf-code-toolbar').forEach(control => control.remove());
+  // Marked usually supplies the newline between blocks. Add only missing
+  // boundaries, keeping blank lines inside code and logs exactly as shown.
+  body.querySelectorAll('br,p,li,pre,tr,h1,h2,h3,h4,h5,h6').forEach(block => {
+    if (!block.nextSibling?.textContent?.startsWith('\n')) block.after('\n');
+  });
+  body.querySelectorAll('td,th').forEach(cell => cell.after('\t'));
+  return body.textContent.trimEnd();
+}
 
 const fileLabels = {
   file_citation: 'File',
@@ -325,8 +341,24 @@ function AnswerStart({ article }: { article: React.RefObject<HTMLElement | null>
   );
 }
 
+// A historical line range describes the submitted derivative, never a
+// download link or proof that the model cited a particular line.
+const fileName = (name?: string) => name && !/^(?:v2_.*\.md|(?:diagnostic_)?att_[a-f0-9]{32})$/i.test(name.trim())
+  ? name.trim() : 'File';
+
+function suppliedFiles(details: MessageProps['msg']['details'], context: MessageProps['answerContext']) {
+  const files = new Map(context?.supplied.map(file => [file.id, fileName(file.name)]));
+  for (const item of details?.evidence ?? []) {
+    if (item.kind !== 'diagnostic') continue;
+    const lines = item.line_start && item.line_end ? ` · lines ${item.line_start}–${item.line_end}` : '';
+    files.set(item.attachment_id ?? item.id, fileName(item.title) + lines);
+  }
+  return [...files.values()];
+}
+
 const SourcesList = ({
   annotations,
+  files,
   eventId,
   expanded,
   highlightedIndex,
@@ -335,6 +367,7 @@ const SourcesList = ({
   onClose,
 }: {
   annotations: Annotation[];
+  files: string[];
   eventId?: string;
   expanded: boolean;
   highlightedIndex: number | null;
@@ -356,8 +389,11 @@ const SourcesList = ({
           <button type="button" className="wf-icon-btn" aria-label="Close sources" onClick={onClose}>
             <Icon name="close" />
           </button>
-        ) : <span className="wf-sources-count">{annotations.length}</span>}
+        ) : <span className="wf-sources-count">{annotations.length + files.length}</span>}
       </div>
+      {annotations.length > 0 && <h4 className="wf-detail">
+        {annotations.every(item => item.type === 'url_citation') ? 'Cited links' : 'Cited sources'}
+      </h4>}
       <ol id={listId} className="wf-sources-list">
         {annotations.map((annotation, index) => {
           // Only validated http(s) URLs become links; everything else is text.
@@ -368,7 +404,9 @@ const SourcesList = ({
           // File and container handles are private, even when no label was supplied.
           const label = annotation.type === 'url_citation'
             ? annotation.title?.trim() || safeUrl?.hostname || meta
-            : annotation.filename?.trim() || meta;
+            : annotation.filename && annotation.filename !== annotation.fileId
+              && (annotation.type !== 'container_file_citation' || annotation.filename !== annotation.containerId)
+              ? fileName(annotation.filename) : meta;
           const showMeta = meta.replace(/^www\./, '').toLowerCase()
             !== label.trim().replace(/^www\./, '').toLowerCase();
           const highlighted = highlightedIndex === index + 1;
@@ -417,6 +455,14 @@ const SourcesList = ({
         >
           {expanded ? 'Show fewer sources' : `Show ${hiddenCount} more ${hiddenCount === 1 ? 'source' : 'sources'}`}
         </button>
+      )}
+      {files.length > 0 && (
+        <div className="wf-supplied">
+          <h4 className="wf-detail">Files supplied</h4>
+          <ul className="wf-sources-list">
+            {files.map((label, i) => <li key={i} className="wf-source-row"><bdi>{label}</bdi></li>)}
+          </ul>
+        </div>
       )}
     </section>
   );
@@ -516,6 +562,60 @@ function StreamingMarkdown({ content }: { content: string }) {
   );
 }
 
+// Only the latest eligible answer mounts an observer. A long answer can
+// finish well before its footer reaches the reader.
+function AnswerActions({ id, action, unresolved, canBranch, menu }: {
+  id: string;
+  action: NonNullable<MessageProps['onAnswerAction']>;
+  unresolved?: boolean;
+  canBranch: boolean;
+  menu: React.RefObject<HTMLButtonElement | null>;
+}) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (unresolved || !row.current || typeof IntersectionObserver === 'undefined') return;
+    const element = row.current;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting || document.hidden) return;
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', observe);
+      action(id, 'prompt_shown');
+    });
+    function observe() {
+      observer.disconnect();
+      if (!document.hidden) observer.observe(element);
+    }
+    observe();
+    document.addEventListener('visibilitychange', observe);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', observe);
+    };
+  }, [action, id, unresolved]);
+
+  return (
+    <div className="wf-row wf-outcome" ref={row} role="group" aria-label={unresolved ? 'Next steps' : 'Did this solve your problem?'}>
+      <button type="button" className="wf-btn wf-btn-sm wf-btn-outlined"
+        onClick={() => {
+          if (!unresolved) menu.current?.focus({ preventScroll: true });
+          action(id, unresolved ? 'describe' : 'resolved');
+        }}>
+        {!unresolved && <Icon name="check" size={16} />}
+        {unresolved ? 'Tell us what happened' : 'Solved my problem'}
+      </button>
+      {(!unresolved || canBranch) && (
+        <button type="button" className="wf-btn wf-btn-sm" onClick={event => {
+          if (event.detail > 1) return;
+          if (!unresolved) row.current?.querySelector('button')?.focus({ preventScroll: true });
+          action(id, unresolved ? 'branch' : 'unresolved');
+        }}>
+          {unresolved ? 'Try another approach' : 'Still unresolved'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /**
  * Message Component — WindowsForum "Ask the AI" bubble layout.
  * User messages are right-aligned neutral bubbles; answers are plain text with
@@ -540,10 +640,14 @@ export const Message = memo<MessageComponentProps>(({ msg,
   feedback,
   feedbackPending = false,
   onFeedback,
-  onOutcome,
+  onAnswerAction,
+  answerContext,
+  onQuote,
+  unresolved,
   onCopyPermalink,
 }) => {
   const isUser = msg.role === 'user';
+  const canQuote = !!onQuote && !isUser && !isStreaming && msg.status === 'complete';
   const [isEditing, setIsEditing] = useState(false);
   const [editText, setEditText] = useState('');
   const [editError, setEditError] = useState('');
@@ -576,7 +680,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
     const menu = actionsMenuWrapRef.current?.querySelector<HTMLElement>('[role="menu"]');
     const pane = actionsMenuAnchor.closest('.chat-messages-container');
     if (!menu || !pane) return;
-    // Account for extra outcome actions, wrapped labels and a narrow or
+    // Account for wrapped labels and a narrow or
     // resized transcript. The rest of the message rows need no observer.
     const fit = () => {
       const bounds = pane.getBoundingClientRect();
@@ -679,6 +783,9 @@ export const Message = memo<MessageComponentProps>(({ msg,
     () => isStreaming ? [] : mergeSourceAnnotations(renderedAnswer.citations, annotations),
     [annotations, isStreaming, renderedAnswer.citations],
   );
+
+  const files = useMemo(() => suppliedFiles(msg.details, answerContext), [msg.details, answerContext]);
+  const hasSources = visibleAnnotations.length > 0 || files.length > 0;
 
   const copyResetRef = useRef<number | null>(null);
   useEffect(() => () => {
@@ -843,6 +950,17 @@ export const Message = memo<MessageComponentProps>(({ msg,
 
   const handleEdit = useCallback(() => {
     if (isEditing) {
+      if (!isUser) {
+        const field = editInputRef.current;
+        const text = field?.value.slice(field.selectionStart, field.selectionEnd) ?? '';
+        if (!text.trim()) {
+          setEditError('Select text in the answer first.');
+          field?.focus();
+        } else if (onQuote?.(msg.id, text)) {
+          setIsEditing(false);
+        }
+        return;
+      }
       const trimmed = editText.trim();
       const bytes = editEncoder.encode(trimmed).byteLength;
       if (!trimmed) {
@@ -863,11 +981,11 @@ export const Message = memo<MessageComponentProps>(({ msg,
       }
       closeEditorAndRestoreFocus();
     } else {
-      setEditText(msg.rawContent);
+      setEditText(isUser ? msg.rawContent : selectableAnswer(articleRef.current!));
       setEditError('');
       setIsEditing(true);
     }
-  }, [closeEditorAndRestoreFocus, isEditing, editText, msg.id, msg.rawContent, onEdit]);
+  }, [closeEditorAndRestoreFocus, isEditing, editText, msg.id, msg.rawContent, onEdit, isUser, onQuote]);
 
   const handleCopyPermalink = useCallback(async () => {
     if (!onCopyPermalink) return;
@@ -899,6 +1017,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
       dir="auto"
       onClick={handleRichContentClick}
       onKeyDown={handleRichContentKeyDown}
+      data-wf-answer={canQuote ? msg.id : undefined}
       dangerouslySetInnerHTML={{ __html: renderedContent }}
     />
   );
@@ -963,7 +1082,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
         </>
       )}
 
-      {(onCopyPermalink || onOutcome
+      {(onCopyPermalink || canQuote
         || (isUser && (isLastUserMessage || canBranch) && !isBusy)
         || (!isUser && Boolean(onSpeak))) && (
         <div ref={actionsMenuWrapRef} className="wf-msg-menu-wrap">
@@ -1003,17 +1122,10 @@ export const Message = memo<MessageComponentProps>(({ msg,
                   <span>Copy link to this message</span>
                 </button>
               )}
-              {onOutcome && !isUser && (
-                <>
-                  <div className="wf-menu-divider" role="separator" />
-                  {(['resolved', 'unresolved'] as const).map(outcome => (
-                    <button key={outcome} type="button" role="menuitem" className="wf-msg-menu-item"
-                      onClick={() => onOutcome(msg.id, outcome)}>
-                      {outcome === 'resolved' ? 'Solved my problem' : 'Still unresolved'}
-                    </button>
-                  ))}
-                  <div className="wf-menu-divider" role="separator" />
-                </>
+              {canQuote && (
+                <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={handleEdit}>
+                  <Icon name="chat" />Ask about selection
+                </button>
               )}
               {isUser && (isLastUserMessage || canBranch) && !isBusy && (
                 <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={handleEdit}>
@@ -1042,7 +1154,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
         </div>
       )}
 
-      {usesSourcePanel && visibleAnnotations.length > 0 && (
+      {usesSourcePanel && hasSources && (
         <button
           ref={sourceTriggerRef}
           type="button"
@@ -1051,7 +1163,8 @@ export const Message = memo<MessageComponentProps>(({ msg,
           aria-controls={sourcePanelOpen ? SOURCE_PANEL_ID : undefined}
           onClick={sourcePanelOpen ? closeSourcePanel : openSourcePanel}
         >
-          {visibleAnnotations.length} {visibleAnnotations.length === 1 ? 'source' : 'sources'}
+          {visibleAnnotations.length > 0 && `${visibleAnnotations.length} ${visibleAnnotations.length === 1 ? 'source' : 'sources'}`}
+          {files.length > 0 && `${visibleAnnotations.length ? ' · ' : ''}${files.length} ${files.length === 1 ? 'file' : 'files'} supplied`}
         </button>
       )}
       {!isUser && isLastMessage && <AnswerStart article={articleRef} />}
@@ -1060,17 +1173,20 @@ export const Message = memo<MessageComponentProps>(({ msg,
 
   const sourcePanelHost = sourcePanelOpen ? document.getElementById(SOURCE_PANEL_ID) : null;
 
-  const editor = (
+  const editor = isEditing && (
     <div className="wf-msg-editor">
-      <label className="wf-sr-only" htmlFor={editFieldId}>Edit message</label>
+      <label className={isUser ? 'wf-sr-only' : 'wf-field-label'} htmlFor={editFieldId}>
+        {isUser ? 'Edit message' : 'Select text from the answer'}
+      </label>
       <textarea
         id={editFieldId}
         ref={editInputRef}
         className={editError ? 'wf-msg-editor-input is-error' : 'wf-msg-editor-input'}
+        readOnly={!isUser}
         value={editText}
         onChange={(e) => setEditText(e.target.value)}
         autoFocus
-        rows={3}
+        rows={isUser ? 3 : 7}
         aria-invalid={Boolean(editError) || undefined}
         aria-describedby={editHelpId}
         onKeyDown={(event) => {
@@ -1079,12 +1195,13 @@ export const Message = memo<MessageComponentProps>(({ msg,
         }}
       />
       <div id={editHelpId} className={editError ? 'wf-msg-editor-help is-error' : 'wf-msg-editor-help'}>
-        {editError || `${editEncoder.encode(editText).byteLength} / ${MAX_EDIT_BYTES} bytes`}
+        {editError || (isUser ? `${editEncoder.encode(editText).byteLength} / ${MAX_EDIT_BYTES} bytes`
+          : 'Use Shift and the arrow keys to select a passage.')}
       </div>
       <div className="wf-msg-editor-actions">
         <button type="button" className="wf-btn wf-btn-contained wf-btn-sm" onClick={handleEdit}>
           <Icon name="check" size={16} />
-          Save
+          {isUser ? 'Save' : 'Quote selection'}
         </button>
         <button type="button" className="wf-btn wf-btn-sm" onClick={closeEditorAndRestoreFocus}>
           <Icon name="close" />
@@ -1106,16 +1223,22 @@ export const Message = memo<MessageComponentProps>(({ msg,
     >
       <div className="wf-msg-inner">
         {isUser ? (
-          <UserCard msg={msg} editor={isEditing && editor} actions={actions}>
+          <UserCard msg={msg} editor={editor} actions={actions}>
             {contentBlock}
           </UserCard>
         ) : (
-          <AssistantCard timestamp={msg.timestamp} editor={isEditing && editor} actions={actions}>
+          <AssistantCard timestamp={msg.timestamp} editor={editor} actions={actions}>
             {contentBlock}
-            {!!visibleAnnotations.length && !isStreaming && (
+            {answerContext?.recovery && (
+              <p className="wf-note" role="note">{answerContext.recovery === 'limited'
+                ? 'Only part of the earlier chat was restored. Repeat any missing details.'
+                : 'Earlier messages were restored for this reply.'}</p>
+            )}
+            {hasSources && !isStreaming && (
               <div className={usesSourcePanel ? 'wf-print-sources' : undefined}>
               <SourcesList
                 annotations={visibleAnnotations}
+                files={files}
                 eventId={msg.turnId}
                 expanded={sourcesExpanded}
                 highlightedIndex={highlightedSourceIndex}
@@ -1129,6 +1252,10 @@ export const Message = memo<MessageComponentProps>(({ msg,
             )}
           </AssistantCard>
         )}
+        {onAnswerAction && !isEditing && !isUser && !isStreaming && msg.status === 'complete' && (
+          <AnswerActions id={msg.id} action={onAnswerAction} menu={actionsButtonRef}
+            unresolved={unresolved} canBranch={canBranch} />
+        )}
       </div>
       <div className="wf-sr-only" role="status" aria-live="polite">{actionAnnouncement}</div>
     </article>
@@ -1137,6 +1264,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
       <SourcePanel onClose={closeSourcePanel}>
         <SourcesList
           annotations={visibleAnnotations}
+          files={files}
           eventId={msg.turnId}
           expanded
           highlightedIndex={highlightedSourceIndex}

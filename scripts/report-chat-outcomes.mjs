@@ -19,9 +19,11 @@ WHERE surface = 'chatpage' AND release_id = '${release}'
   AND created_at_ms >= (UNIX_TIMESTAMP() - ${days} * 86400) * 1000
   AND created_at_ms < UNIX_TIMESTAMP() * 1000
   AND (event_name IN ('chat_completed','chat_first_frame','chat_failed','chat_stopped')
-    OR (event_name='message_feedback' AND outcome IN ('resolved','unresolved')));`);
+    OR (event_name='chat_send_started' AND outcome IN ('quoted_send','described_send'))
+    OR (event_name='message_feedback' AND outcome IN ('resolved','unresolved','prompt_shown','describe','branch')));`);
 } else {
   const frames = [], completions = [];
+  const followUps = { prompt_shown: 0, describe: 0, branch: 0, quoted_send: 0, described_send: 0 };
   const votes = { resolved: { count: 0, frames: [], completions: [] }, unresolved: { count: 0, frames: [], completions: [] } };
   let completed = 0, stopped = 0, failed = 0;
   const add = (samples, value, scale = 1) => {
@@ -39,6 +41,12 @@ WHERE surface = 'chatpage' AND release_id = '${release}'
     else if (event === 'chat_completed') { completed++; add(completions, duration); }
     else if (event === 'chat_stopped') stopped++;
     else if (event === 'chat_failed') failed++;
+    else if (event === 'chat_send_started' && (outcome === 'quoted_send' || outcome === 'described_send')) {
+      followUps[outcome]++;
+    }
+    else if (event === 'message_feedback' && ['prompt_shown', 'describe', 'branch'].includes(outcome)) {
+      followUps[outcome]++;
+    }
     else if (event === 'message_feedback' && (outcome === 'resolved' || outcome === 'unresolved')) {
       const group = votes[outcome];
       group.count++;
@@ -58,10 +66,12 @@ WHERE surface = 'chatpage' AND release_id = '${release}'
   const responses = votes.resolved.count + votes.unresolved.count;
   console.log(JSON.stringify({
     release, days: +days, completed, stopped, failed,
+    follow_ups: followUps,
+    votes_per_shown_prompt: followUps.prompt_shown ? responses / followUps.prompt_shown : null,
     first_visible: stats(frames), completion: stats(completions),
     resolved: group(votes.resolved), unresolved: group(votes.unresolved),
     resolved_share_of_votes: responses ? votes.resolved.count / responses : null,
     completed_minus_votes: completed - responses,
-    note: 'Voluntary responses only. Counts are independent and can cross the window boundary. Missing votes are unknown.',
+    note: 'Voluntary votes only. Counts are independent and can cross the window boundary. Exposure can be missing. Missing votes are unknown.',
   }, null, 2));
 }

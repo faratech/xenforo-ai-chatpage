@@ -42,6 +42,9 @@ export const InputArea = memo<InputAreaProps>(({
   starterHint,
   onDismissStarter,
   inputBytes,
+  quote,
+  onRemoveQuote,
+  selectionAction,
   maxMessageBytes,
   onSend,
   onStop,
@@ -52,6 +55,28 @@ export const InputArea = memo<InputAreaProps>(({
   attachmentControls,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  // A document selection can reset a focused textarea to offset zero in
+  // Chromium and WebKit. Restore the last selection made inside this draft.
+  const caret = useRef<{ value: string; start: number; end: number; direction: HTMLTextAreaElement['selectionDirection'] }>(null);
+  useLayoutEffect(() => {
+    const field = textareaRef.current!;
+    const save = () => {
+      caret.current = { value: field.value, start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection };
+    };
+    field.addEventListener('selectionchange', save);
+    field.addEventListener('select', save);
+    return () => {
+      field.removeEventListener('selectionchange', save);
+      field.removeEventListener('select', save);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const field = textareaRef.current;
+    const saved = caret.current;
+    if (quote && field && saved?.value === field.value) {
+      field.setSelectionRange(saved.start, saved.end, saved.direction);
+    }
+  }, [quote]);
   const isOverLimit = inputBytes > maxMessageBytes;
   const isNearLimit = inputBytes >= Math.floor(maxMessageBytes * 0.8);
   const canSend = !!input.trim() && !isLoading && !isOverLimit && !isOffline;
@@ -85,6 +110,17 @@ export const InputArea = memo<InputAreaProps>(({
   return (
     <div className="wf-input-area">
       <div className="wf-composer-inner">
+        {selectionAction}
+        {quote && (
+          <div className="wf-composer-hint wf-quote">
+            <div id="wf-quote" role="region" aria-label="Quoted answer" tabIndex={0} dir="auto">
+              {quote.trimEnd().replace(/^> /gm, '')}
+            </div>
+            <button type="button" className="wf-icon-btn" aria-label="Remove quote" onClick={onRemoveQuote}>
+              <Icon name="close" size={16} />
+            </button>
+          </div>
+        )}
         {hint && (
           <div className="wf-composer-hint">
             <span id="wf-context-hint" role="status">{hint}</span>
@@ -110,7 +146,7 @@ export const InputArea = memo<InputAreaProps>(({
                 onKeyDown={handleKeyDown}
                 placeholder={placeholder}
                 aria-label="Type your message"
-                aria-describedby={hint ? 'wf-context-hint wf-composer-help wf-composer-count' : 'wf-composer-help wf-composer-count'}
+                aria-describedby={`${quote ? 'wf-quote ' : ''}${hint ? 'wf-context-hint ' : ''}wf-composer-help wf-composer-count`}
                 aria-invalid={isOverLimit || undefined}
               />
             </div>
@@ -193,7 +229,7 @@ export const InputArea = memo<InputAreaProps>(({
             className={isNearLimit ? `wf-composer-caption${isOverLimit ? ' is-over-limit' : ''}` : 'wf-sr-only'}
           >
             {isOverLimit
-              ? `Message is ${inputBytes - maxMessageBytes} bytes too long`
+              ? `Message is ${inputBytes - maxMessageBytes} byte${inputBytes - maxMessageBytes === 1 ? '' : 's'} too long`
               : isNearLimit
                 ? `${maxMessageBytes - inputBytes} bytes remaining`
                 : `${inputBytes} / ${maxMessageBytes} bytes`}

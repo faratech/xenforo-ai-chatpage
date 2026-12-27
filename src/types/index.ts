@@ -1,5 +1,5 @@
 // Core types for the XenForo AI Chat application
-import type { ChatResponseDetails, ConversationLineage } from '../services/supportContracts';
+import type { ChatResponseDetails, ConversationLineage, TurnContext } from '../services/supportContracts';
 
 export interface Message {
   id: string;
@@ -174,7 +174,13 @@ export interface StreamDiagnostics {
   elapsedMs: number;
 }
 
+export interface AnswerContext {
+  recovery?: 'restored' | 'limited';
+  supplied: MessageAttachment[];
+}
+
 export interface StreamingResponse {
+  context?: TurnContext;
   text: string;
   annotations: Annotation[];
   responseId?: string;
@@ -252,6 +258,8 @@ export interface UsageData {
   premium_daily_allowance?: number;
 }
 
+export type AnswerAction = 'prompt_shown' | 'resolved' | 'unresolved' | 'describe' | 'branch';
+
 export interface MessageProps {
   msg: Message;
   userAvatar: string;
@@ -272,7 +280,10 @@ export interface MessageProps {
   feedback?: 'up' | 'down';
   feedbackPending?: boolean;
   onFeedback?: (messageId: string, rating: 'up' | 'down', reason?: string) => Promise<void> | void;
-  onOutcome?: (messageId: string, outcome: 'resolved' | 'unresolved') => void;
+  answerContext?: AnswerContext;
+  onAnswerAction?: (messageId: string, action: AnswerAction) => void;
+  unresolved?: boolean;
+  onQuote?: (id: string, text: string) => boolean;
 }
 
 export interface ConversationSidebarProps {
@@ -322,6 +333,9 @@ export interface InputAreaProps {
   voiceEnabled: boolean;
   isOffline?: boolean;
   inputBytes: number;
+  quote?: string;
+  onRemoveQuote?: () => void;
+  selectionAction?: React.ReactNode;
   maxMessageBytes: number;
   onSend: () => void;
   onStop: () => void;

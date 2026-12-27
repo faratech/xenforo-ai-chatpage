@@ -185,7 +185,7 @@ percentiles from different populations cannot establish a bottleneck.
 ## Problem outcomes
 
 The last answer completed in the current session offers **Solved my problem**
-and **Still unresolved** under Message actions. A selection records one
+and **Still unresolved** directly below the reply. A selection records one
 `message_feedback` event with outcome `resolved` or `unresolved`. Its event
 key starts with `resolution.` before the server hashes it, so rating the
 answer up or down remains independent. The browser reuses the answer's
@@ -196,6 +196,22 @@ measurement. A missing frame is unknown.
 The per-chat history label is stored locally with the final answer. A
 replacement, clear or deletion removes it. Reporting an outcome never
 submits a new question. The report uses existing events and makes no model request.
+
+The report uses the existing PHP event and outcome validation. Count only
+`resolved` and `unresolved` as votes. The same `message_feedback` family carries
+ratings (`up`, `down`), a first visible prompt (`prompt_shown`, key prefix
+`shown.`) and the first follow-up choice (`describe` or `branch`, prefix
+`next.`). The observer runs only for the eligible answer and ignores hidden tabs.
+New follow-up counters in `chat_send_started` distinguish an explicit
+`quoted_send` from a `described_send` made while the follow-up hint is active.
+A quote takes precedence when both apply. These events contain no quoted
+passage, diagnostic name, conversation ID, or error text.
+
+`votes_per_shown_prompt` compares independent counts for the selected build
+and window. It is null without recorded exposures and can exceed one if
+prompts were unobserved, rate-limited or shown before the window. A click
+on an option and a send are separate counts. The report does not join them
+or treat them as completed or resolved turns.
 
 Use a read-only MariaDB connection to the chat database and the original
 deduplicated event table. Set `BUILD` to one generated release ID of the

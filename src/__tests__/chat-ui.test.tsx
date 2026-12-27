@@ -888,13 +888,13 @@ describe('ChatWindow state ownership', () => {
       const open = within(article).getByRole('button', { name: 'Message actions' });
       const votes = () => telemetryMocks.reportClientEvent.mock.calls.filter(([e]) => e === 'message_feedback');
       expect(votes()).toHaveLength(0);
-      fireEvent.click(open);
-      fireEvent.click(within(article).getByRole('menuitem', { name: action }));
+      fireEvent.click(within(article).getByRole('button', { name: action }));
       expect(votes()).toEqual([['message_feedback', {
         eventId: 'resolution.' + apiMocks.sendMessage.mock.calls[0][1].turnId,
         durationMs: expect.any(Number), value: undefined, outcome,
       }]]);
-      expect(open).toHaveFocus();
+      if (outcome === 'resolved') expect(open).toHaveFocus();
+      expect(within(article).queryByRole('button', { name: action })).toBeNull();
       fireEvent.click(open);
       expect(within(article).queryByRole('menuitem', { name: action })).toBeNull();
       expect(apiMocks.submitChatFeedback).not.toHaveBeenCalled();
@@ -903,6 +903,217 @@ describe('ChatWindow state ownership', () => {
       expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
     },
   );
+
+  const answerAndDraft = async (answer = 'Check **Windows Update**.', draft = 'Does this work on Home?', branches = false) => {
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: answer, annotations: [], responseId: 'resp_fixture' });
+    renderThemed(<ChatWindow userAvatar="" userName="Guest" userId="guest_quote"
+      initialCapabilities={{ version: 1, features: { branches }, limits: {} }} />);
+    const composer = await screen.findByLabelText<HTMLTextAreaElement>('Type your message');
+    fireEvent.change(composer, { target: { value: 'Troubleshoot this' } });
+    fireEvent.click(screen.getByLabelText('Send message'));
+    const article = (await screen.findByRole('button', { name: 'Still unresolved' })).closest('article')!;
+    fireEvent.change(composer, { target: { value: draft } });
+    return { composer, article, body: article.querySelector<HTMLElement>('.message-content')! };
+  };
+
+  const selectPassage = (node: Node, end = node) => {
+    const range = document.createRange();
+    range.setStartBefore(node);
+    range.setEndAfter(end);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent(document, new Event('selectionchange'));
+  };
+
+  it('offers help only after the vote, without changing the question or creating a branch', async () => {
+    const { composer } = await answerAndDraft();
+    fireEvent.click(screen.getByRole('button', { name: 'Still unresolved' }));
+    expect(screen.queryByText('Try another approach')).toBeNull();
+    expect(screen.queryByText(/Which step failed/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Tell us what happened' }));
+    expect(composer).toHaveFocus();
+    expect(composer).toHaveValue('Does this work on Home?');
+    expect(screen.getByText(/Which step failed/)).toBeVisible();
+    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+    expect(apiMocks.forkConversation).not.toHaveBeenCalled();
+  });
+
+  it('uses the guest branch flow only after a second explicit action', async () => {
+    await answerAndDraft(undefined, 'keep here', true);
+    fireEvent.click(screen.getByRole('button', { name: 'Still unresolved' }));
+    expect(screen.queryByText('Original approach')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try another approach' }));
+    expect(await screen.findByRole('button', { name: 'Original approach' })).toBeVisible();
+    expect(screen.queryByRole('group', { name: 'Next steps' })).toBeNull();
+    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+    expect(apiMocks.forkConversation).not.toHaveBeenCalled();
+  });
+
+  it('previews only the chosen passage without overwriting the draft, caret, or underlying answer', async () => {
+    const { composer, body } = await answerAndDraft();
+    composer.setSelectionRange(2, 6);
+    selectPassage(body.querySelector('strong')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Ask about selection' }));
+    expect(screen.getByRole('region', { name: 'Quoted answer' })).toHaveTextContent('Windows Update');
+    expect(composer).toHaveFocus();
+    expect(composer).toHaveValue('Does this work on Home?');
+    expect([composer.selectionStart, composer.selectionEnd]).toEqual([2, 6]);
+    expect(body.querySelector('strong')?.textContent).toBe('Windows Update');
+    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+    const update = () => window.dispatchEvent(new Event('wf-chat-save-before-update', { cancelable: true }));
+    act(() => { expect(update()).toBe(false); });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove quote' }));
+    expect(screen.queryByLabelText('Quoted answer')).toBeNull();
+    act(() => { expect(update()).toBe(true); });
+    expect(composer).toHaveFocus();
+    expect(composer).toHaveValue('Does this work on Home?');
+    expect([composer.selectionStart, composer.selectionEnd]).toEqual([2, 6]);
+  });
+
+  it('counts UTF-8 quote bytes, blocks overflow and sends plain quoted code without toolbar text', async () => {
+    const { body, composer } = await answerAndDraft('```ps1\nGet-Date\n# 🔍\n```');
+    selectPassage(body.querySelector('code')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Ask about selection' }));
+    const prefix = '> Get-Date\n> # 🔍\n\n';
+    const limit = 4096 - new TextEncoder().encode(prefix).length;
+    fireEvent.change(composer, { target: { value: 'x'.repeat(limit + 1) } });
+    expect(screen.getByText('Message is 1 byte too long')).toBeVisible();
+    expect(screen.getByLabelText('Send message')).toBeDisabled();
+    fireEvent.keyDown(composer, { key: 'Enter' });
+    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+    fireEvent.change(composer, { target: { value: 'x'.repeat(limit) } });
+    apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Checked', annotations: [] });
+    fireEvent.keyDown(composer, { key: 'Enter' });
+    expect(await screen.findByText('Checked')).toBeVisible();
+    expect(apiMocks.sendMessage.mock.calls[1][0]).toBe(prefix + 'x'.repeat(limit));
+    expect(screen.queryByLabelText('Quoted answer')).toBeNull();
+    expect(JSON.stringify(telemetryMocks.reportClientEvent.mock.calls)).not.toContain('Get-Date');
+  });
+
+  it('rejects a selection across messages and a selection too big to fit alongside a draft', async () => {
+    const { body, composer } = await answerAndDraft(undefined, 'a'.repeat(4095));
+    selectPassage(within(screen.getByRole('log')).getByText('Troubleshoot this'), body.querySelector('strong')!);
+    expect(screen.queryByRole('button', { name: 'Ask about selection' })).toBeNull();
+    selectPassage(body.querySelector('strong')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Ask about selection' }));
+    expect(screen.getByText(/leave room for your question/)).toBeVisible();
+    expect(screen.queryByLabelText('Quoted answer')).toBeNull();
+    expect(composer).toHaveValue('a'.repeat(4095));
+    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+  });
+
+  it('lets keyboard users quote a passage and drops the preview when changing chats', async () => {
+    const { article, composer } = await answerAndDraft();
+    fireEvent.click(within(article).getByLabelText('Message actions'));
+    fireEvent.click(within(article).getByRole('menuitem', { name: 'Ask about selection' }));
+    const picker = within(article).getByLabelText<HTMLTextAreaElement>('Select text from the answer');
+    expect(picker.readOnly).toBe(true);
+    expect(picker).toHaveFocus();
+    expect(picker.value).toBe('Check Windows Update.');
+    picker.setSelectionRange(6, 13);
+    fireEvent.keyDown(picker, { key: 'Enter', ctrlKey: true });
+    expect(screen.getByLabelText('Quoted answer')).toHaveTextContent('Windows');
+    expect(composer).toHaveFocus();
+    fireEvent.click(screen.getAllByLabelText('New chat')[0]);
+    expect(screen.queryByLabelText('Quoted answer')).toBeNull();
+    expect(composer).toHaveValue('');
+    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+  });
+
+  it('keeps an unsent quote out of storage and drops it when the answer is cleared', async () => {
+    const { body, composer } = await answerAndDraft();
+    selectPassage(body.querySelector('strong')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Ask about selection' }));
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    const saved = JSON.parse(localStorage.getItem('chat_store:v5:guest_quote')!);
+    expect(saved.conversations[apiMocks.sendMessage.mock.calls[0][1].conversationId].draft)
+      .toBe('Does this work on Home?');
+    expect(JSON.stringify(saved)).not.toContain('> Windows Update');
+    fireEvent.click(screen.getByLabelText('Chat actions'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Clear messages' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Clear messages?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear messages' }));
+    await waitFor(() => expect(screen.queryByLabelText('Quoted answer')).toBeNull());
+    expect(composer).toHaveValue('Does this work on Home?');
+    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a literal /clear behind confirmation even with a pending quote', async () => {
+    const { body, composer } = await answerAndDraft();
+    selectPassage(body.querySelector('strong')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Ask about selection' }));
+    fireEvent.change(composer, { target: { value: '/clear' } });
+    fireEvent.keyDown(composer, { key: 'Enter' });
+    const dialog = await screen.findByRole('dialog', { name: 'Clear messages?' });
+    expect(apiMocks.clearConversation).not.toHaveBeenCalled();
+    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByLabelText('Quoted answer')).toBeVisible();
+    expect(composer).toHaveValue('/clear');
+  });
+
+  it('replays the same quoted turn through a delayed CAPTCHA and preserves the newer draft', async () => {
+    let verify!: (token: string) => void;
+    window.turnstile = {
+      render: vi.fn((_selector, options) => { verify = options.callback as typeof verify; return 'quote-widget'; }),
+      reset: vi.fn(), remove: vi.fn(),
+    };
+    const { body, composer } = await answerAndDraft();
+    selectPassage(body.querySelector('strong')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Ask about selection' }));
+    let challenge!: (error: Error) => void;
+    apiMocks.sendMessage.mockReturnValueOnce(new Promise((_resolve, reject) => { challenge = reject; }))
+      .mockResolvedValueOnce({ text: 'Verified answer', annotations: [] });
+    fireEvent.click(screen.getByLabelText('Send message'));
+    fireEvent.change(composer, { target: { value: 'Keep this new draft' } });
+    await act(async () => challenge(new CaptchaRequiredError()));
+    await waitFor(() => expect(verify).toBeDefined());
+    await act(async () => verify('verified'));
+    expect(await screen.findByText('Verified answer')).toBeVisible();
+    const [, first, retry] = apiMocks.sendMessage.mock.calls;
+    expect(first[0]).toBe('> Windows Update\n\nDoes this work on Home?');
+    expect(retry[0]).toBe(first[0]);
+    expect(retry[1].turnId).toBe(first[1].turnId);
+    expect(composer).toHaveValue('Keep this new draft');
+    expect(screen.queryByLabelText('Quoted answer')).toBeNull();
+  });
+
+  it.each([
+    [false, false, false, ''],
+    [false, false, true, ''],
+    [true, false, false, 'Earlier messages were restored'],
+    [true, true, false, 'Only part of the earlier chat was restored'],
+    [true, false, true, 'Only part of the earlier chat was restored'],
+  ] as const)('explains recovery only when confirmed (restored %s, server limit %s, local limit %s)',
+    async (recovered, truncated, localLimit, expected) => {
+      const id = 'guest_history_context';
+      const key = 'chat_store:v5:' + id;
+      const text = localLimit ? '🪟'.repeat(1001) : 'Windows Update';
+      const chat = { id: 'conv_history', title: 'Previous', createdAt: 1000, updatedAt: 2000,
+        messages: [{ id: 'm1', role: 'user', rawContent: text, timestamp: 1000, status: 'complete' }] };
+      localStorage.setItem(key, JSON.stringify({ version: 5, conversations: { conv_history: chat },
+        tombstones: {}, pendingServerDeletions: {}, trimmed: {} }));
+      localStorage.setItem('current_conversation_id:v5:' + id, chat.id);
+      apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Current answer', annotations: [],
+        context: { recovered, truncated, included: ['unknown-file'] } });
+      const view = <ChatWindow userAvatar="" userName="Guest" userId={id} />;
+      const { unmount } = renderThemed(view);
+      const field = await screen.findByLabelText('Type your message');
+      fireEvent.change(field, { target: { value: 'What next?' } });
+      fireEvent.keyDown(field, { key: 'Enter' });
+      const article = (await screen.findByText('Current answer')).closest('article')!;
+      const notice = within(article).queryByRole('note');
+      if (expected) expect(notice).toHaveTextContent(expected);
+      else expect(notice).toBeNull();
+      expect(within(article).queryByRole('button', { name: /file supplied/ })).toBeNull();
+      unmount();
+      expect(localStorage.getItem(key)).not.toMatch(/"recovered"|"truncated"|unknown-file/);
+      renderThemed(view);
+      const restored = (await screen.findByText('Current answer')).closest('article')!;
+      expect(within(restored).queryByRole('note')).toBeNull();
+      expect(within(restored).queryByText('Still unresolved')).toBeNull();
+    });
 
   it.each(['Who replied to me?', 'Give me a rundown', 'Post this', 'Write a support post'])(
     'keeps the member request "%s" in the current chat', async prompt => {

@@ -11,18 +11,29 @@ const contentBudget = HISTORY_CONTEXT_ITEM_BYTES - encoder.encode(HISTORY_TRUNCA
 const INTERRUPTION_MARKER = /(?:^|\n\n)_(?:Generation stopped|Response interrupted)\._$/;
 
 export function serializeConversationHistory(messages: readonly Message[]): ChatMessageHistoryItem[] {
-  if (!messages.some(message => message.role === 'user')) return [];
+  return prepareHistory(messages).history;
+}
+
+/** Track losses before serialization. PHP only sees the bounded seed. */
+export function prepareHistory(messages: readonly Message[]) {
   const history: ChatMessageHistoryItem[] = [];
+  let limited = false;
+  if (!messages.some(message => message.role === 'user')) return { history, limited };
   let buffer: Uint8Array | undefined;
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
-    // The server seeds the last 20 messages, but sends the files of all of them again.
-    if (history.length >= HISTORY_CONTEXT_ITEMS && !message.attachments) continue;
     if (message.status === 'failed' || message.status === 'sending' || !isTranscriptMessage(message)) continue;
+    // Don't read old bodies to count omitted turns. A greeting is display-only.
+    if (history.length >= HISTORY_CONTEXT_ITEMS && !message.attachments) {
+      if (i !== 0 || message.role === 'user' || !message.rawContent.startsWith('Welcome to WindowsForum.com')) limited = true;
+      continue;
+    }
     const text = message.rawContent.trim();
     if (i === 0 && message.role === 'ai' && text.startsWith('Welcome to WindowsForum.com')) continue;
     let content = text.replace(INTERRUPTION_MARKER, '').trim();
     if (!content) continue;
+    // Older files can still be restored independently of the text seed.
+    if (history.length >= HISTORY_CONTEXT_ITEMS) limited = true;
 
     // Each UTF-16 code unit costs at most three UTF-8 bytes. For longer
     // messages encodeInto returns the last complete code point that fits.
@@ -30,10 +41,11 @@ export function serializeConversationHistory(messages: readonly Message[]): Chat
       buffer ??= new Uint8Array(HISTORY_CONTEXT_ITEM_BYTES);
       if (encoder.encodeInto(content, buffer).read < content.length) {
         const { read } = encoder.encodeInto(content, buffer.subarray(0, contentBudget));
+        limited = true;
         content = content.slice(0, read) + HISTORY_TRUNCATION_MARKER;
       }
     }
     history.push({ role: message.role === 'ai' ? 'assistant' : 'user', content, attachments: message.attachments });
   }
-  return history.reverse();
+  return { history: history.reverse(), limited };
 }

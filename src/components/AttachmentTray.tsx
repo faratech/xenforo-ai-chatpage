@@ -116,7 +116,7 @@ const attachmentKind = (file: File, diagnostics = false): AttachmentKind | 'mism
 const validateFile = (file: File, capability?: DiagnosticAttachmentCapability): string | null => {
   const kind = attachmentKind(file, capability?.enabled);
   if (kind === 'mismatch') {
-    return `${file.name}: file type and extension mismatch — the content type and filename extension point to different file kinds. Rename the file or choose a file whose type and extension agree.`;
+    return `${file.name}: file type and extension mismatch. Check the file format or choose another file.`;
   }
   if (!kind) return `${file.name}: choose a JPG, PNG, WebP, TXT, CSV, or JSON${capability?.enabled ? ', LOG, XML, or text NFO' : ''} file.`;
   if (file.size < 1) return `${file.name}: empty files cannot be uploaded.`;
@@ -124,7 +124,7 @@ const validateFile = (file: File, capability?: DiagnosticAttachmentCapability): 
     ? capability?.maxImageBytes ?? ATTACHMENT_MAX_IMAGE_BYTES
     : capability?.maxTextFileBytes ?? ATTACHMENT_MAX_TEXT_BYTES;
   if (file.size > limit) {
-    if (capability?.enabled) return `${file.name}: exceeds the ${formatAttachmentSize(limit)} ${kind === 'image' ? 'image' : 'original text file'} limit. Export a smaller file; nothing was uploaded.`;
+    if (capability?.enabled) return `${file.name}: exceeds the ${formatAttachmentSize(limit)} ${kind === 'image' ? 'image' : 'original text file'} limit. Export a smaller file. Nothing was uploaded.`;
     return `${file.name}: ${kind === 'image' ? 'images must be 8 MB or smaller' : 'text files must be 1 MB or smaller'}.`;
   }
   return null;
@@ -513,8 +513,8 @@ function useAttachments({
       <dialogs.DialogContent dividers>
         <div className="wf-stack">
           <BannerAlert severity="info" role="note">
-            Originals stay on your device during review. Only included files and the edited UTF-8 text below will be uploaded after you approve.
-            Diagnostic line references will refer to the uploaded text. Automated redaction suggestions can miss private information; check the text yourself.
+            Originals stay on your device during review. Approve only the files and edited UTF-8 text you want to upload.
+            Line numbers refer to the uploaded text. Check for private details the suggested redactions may miss.
           </BannerAlert>
           {review?.omissions.map((omission, index) => <BannerAlert severity="warning" key={index}>{omission}</BannerAlert>)}
           {review?.files.map(({ file, text, included }, index) => {
@@ -526,10 +526,10 @@ function useAttachments({
                   onChange={event => changeReview(index, { included: event.target.checked })}
                   label={`Include ${file.name}`}
                 />
-                {!included && <p role="status" style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--wf-muted)' }}>{file.name} will be excluded.</p>}
+                {!included && <p role="status" className="wf-note">{file.name} will be excluded.</p>}
                 {text !== undefined ? (
                   <div className="wf-stack-sm" style={{ marginTop: 8 }}>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
+                    <span className="wf-detail">
                       Uploaded name: {file.name}.reviewed.txt · {utf8Size(text).toLocaleString()} UTF-8 bytes · {text.split('\n').length} lines
                     </span>
                     <dialogs.TextField
@@ -555,7 +555,7 @@ function useAttachments({
                       </button>
                     )}
                     <details>
-                      <summary style={{ cursor: 'pointer', fontSize: '0.85rem', color: 'var(--wf-muted)' }}>
+                      <summary className="wf-note" style={{ cursor: 'pointer' }}>
                         Preview numbered uploaded lines for {file.name}
                       </summary>
                       <pre aria-label={`Numbered uploaded lines for ${file.name}`} className="wf-pre-box">
@@ -563,11 +563,11 @@ function useAttachments({
                       </pre>
                     </details>
                   </div>
-                ) : <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--wf-muted)' }}>Image · {formatAttachmentSize(file.size)}</p>}
+                ) : <p className="wf-note">Image · {formatAttachmentSize(file.size)}</p>}
               </div>
             );
           })}
-          <p role="status" style={{ margin: 0, fontSize: '0.85rem', color: 'var(--wf-muted)' }}>
+          <p role="status" className="wf-note">
             {selectedReviewFiles.length} files selected; {review ? review.files.length - selectedReviewFiles.length : 0} excluded.
             {' '}Existing attachments also count toward message limits.
           </p>
@@ -586,8 +586,8 @@ function useAttachments({
   const percent = progress ? Math.round(100 * progress.completed / progress.total) : 0;
   const uploadProgress = busy && progress && (
     <div aria-live="polite" style={rowStyle}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 4, fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+      <div className="wf-detail wf-upload">
+        <span>
           Uploading {Math.min(progress.completed + 1, progress.total)} of {progress.total}: {progress.fileName}
         </span>
         {!compact && <span>{percent}%</span>}
@@ -597,7 +597,7 @@ function useAttachments({
         value={percent}
         aria-valuenow={percent}
         aria-label="Attachment upload progress"
-        style={{ display: 'block', width: '100%', height: 4, accentColor: 'var(--wf-primary)' }}
+        className="wf-upload-progress"
       />
     </div>
   );
@@ -605,19 +605,7 @@ function useAttachments({
   const chips = attachments.length > 0 && (
     <div
       aria-label="Attached files"
-      className={compact ? undefined : 'wf-row'}
-      style={compact ? {
-        order: -1,
-        flex: '1 0 100%',
-        width: '100%',
-        minWidth: 0,
-        display: 'flex',
-        flexWrap: 'nowrap',
-        gap: 4,
-        overflowX: 'auto',
-        overscrollBehaviorX: 'contain',
-        paddingBottom: 2,
-      } : undefined}
+      className={compact ? 'wf-staged-files' : 'wf-row'}
     >
       {attachments.map(attachment => (
         <NativeChip
@@ -644,16 +632,14 @@ function useAttachments({
         <BannerAlert
           severity="info"
           style={rowStyle}
+          onClose={() => setPastedDraft(null)}
           action={(
-            <>
-              <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={reviewPastedText} disabled={unavailable || remaining === 0}>
-                Review pasted text
-              </button>
-              <button type="button" className="wf-icon-btn" aria-label="Close" onClick={() => setPastedDraft(null)}>×</button>
-            </>
+            <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={reviewPastedText} disabled={unavailable || remaining === 0}>
+              Review pasted text
+            </button>
           )}
         >
-          This draft exceeds the message limit. You can review the pasted text as a diagnostic attachment.
+          This draft exceeds the message limit. Review the pasted text as a file.
         </BannerAlert>
       )}
 
@@ -662,16 +648,14 @@ function useAttachments({
           severity="success"
           role="status"
           style={rowStyle}
+          onClose={() => setUploadedPaste(null)}
           action={(
-            <>
-              <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={selectUploadedPaste}>
-                Select pasted text
-              </button>
-              <button type="button" className="wf-icon-btn" aria-label="Close" onClick={() => setUploadedPaste(null)}>×</button>
-            </>
+            <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={selectUploadedPaste}>
+              Select pasted text
+            </button>
           )}
         >
-          Diagnostic attached. The original text remains in your draft; remove it if you do not want to send it as a message.
+          Diagnostic attached. The original text remains in your draft. Remove it to avoid sending it twice.
         </BannerAlert>
       )}
 
@@ -709,16 +693,7 @@ export const ComposerAttachmentTray = (props: ActiveTrayProps) => {
         role="region"
         aria-label="File attachment drop zone"
         aria-describedby={`${inputId}-guidance`}
-        style={{
-          minHeight: 34,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 5,
-          flex: '0 0 auto',
-          borderRadius: 10,
-          background: dragActive ? 'var(--wf-hover)' : 'transparent',
-          outline: dragActive ? '1px dashed var(--wf-primary)' : 'none',
-        }}
+        className={dragActive ? 'wf-attach is-dragging' : 'wf-attach'}
       >
         <Tooltip title={remaining === 0 ? 'Attachment limit reached' : 'Attach screenshots or files'}>
           <span>

@@ -12,6 +12,21 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
+## Unreleased
+
+- Highlight part of an answer to ask a follow-up. Keyboard users can choose
+  **Ask about selection** in the message menu. A quote can contain up to 1,024
+  UTF-8 bytes. Its plain-text prefix counts toward the 4,096-byte question limit.
+  Removing the quote keeps the draft. Switching chats or reloading drops the
+  unsent quote. Sending includes it in the ordinary transcript.
+- The latest completed answer offers two outcome buttons. Readers who are
+  still stuck can describe what happened or choose another approach.
+- Sources distinguish cited links from files supplied to the model. A temporary
+  notice explains when earlier chat history was restored or shortened.
+- Shared citation, download, form and request handling reduces JavaScript.
+  The build keeps the existing size limits and CI displays deltas against
+  the pre-change build.
+
 ## 2026-12-25 — Files and long chats survive a change of device
 
 Issues #108 to #127.

@@ -43,7 +43,10 @@ const renderBootstrapFailure = (): void => {
 
   const panel = document.createElement('div');
   panel.setAttribute('role', 'alert');
-  panel.style.cssText = 'box-sizing:border-box;max-width:38rem;margin:4rem auto;padding:1.5rem;font:16px/1.5 system-ui,sans-serif;text-align:center;color:#1a1b1b;background:#fff;border:1px solid #d5d8dc;border-radius:8px';
+  // Reuse the shell's styles without importing React. If the stylesheet
+  // is missing too, the native retry button still works.
+  panel.id = 'react-chat-container';
+  panel.style.cssText = 'padding:24px;text-align:center';
 
   const message = document.createElement('p');
   message.textContent = 'The chat interface could not load. Your message history is still safe in this browser.';
@@ -51,7 +54,7 @@ const renderBootstrapFailure = (): void => {
   const retry = document.createElement('button');
   retry.type = 'button';
   retry.textContent = 'Retry loading chat';
-  retry.style.cssText = 'padding:.6rem 1rem;font:inherit;font-weight:600;color:#fff;background:#0f6cbd;border:0;border-radius:8px;cursor:pointer';
+  retry.className = 'wf-btn wf-btn-contained';
   retry.addEventListener('click', () => window.location.reload());
 
   panel.append(message, retry);

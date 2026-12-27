@@ -12,6 +12,8 @@ import { SOURCE_PANEL_ID, SourcePanelContext } from './sourcePanel';
 
 import type {
   Annotation,
+  AnswerAction,
+  AnswerContext,
   ChatWindowProps,
   Conversation,
   ConversationMap,
@@ -21,7 +23,7 @@ import type {
   StreamingResponse,
   UsageData,
 } from '../types';
-import { serializeConversationHistory } from '../services/historyContext';
+import { prepareHistory } from '../services/historyContext';
 import { useChatDialogs, useChatPanels, useMessageModule, type ChatPanels, type MessageModule, type MessageView } from '../services/chatPanels';
 import { registerAfterStartupImports } from '../services/pwa';
 import { PendingMessage } from './PendingMessage';
@@ -671,7 +673,17 @@ type ConversationUpdate = Partial<Conversation> | ((conversation: Conversation) 
 
 type TurnKind = 'send' | 'edit' | 'regenerate' | 'retry';
 
+interface AnswerQuote {
+  chat: string;
+  id: string;
+  source: string;
+  prefix: string;
+}
+
 interface TurnParams {
+  /** Kept in memory only, for the captured CAPTCHA turn. */
+  quotedDraft?: { quote: AnswerQuote; input: string };
+  describing?: boolean;
   conversationId: string;
   /** A challenge resumes the original logical turn. */
   turnId?: string;
@@ -961,6 +973,9 @@ const StreamingTurnView = memo<StreamingTurnViewProps>(({
 
 interface ComposerSectionProps {
   inputStore: ExternalStore<string>;
+  quote?: string;
+  onRemoveQuote: () => void;
+  selectionAction?: React.ReactNode;
   setInput: (value: string) => void;
   isLoading: boolean;
   busyAction?: string;
@@ -991,7 +1006,7 @@ const ComposerSection = memo<ComposerSectionProps>(({
   ...rest
 }) => {
   const input = useSyncExternalStore(inputStore.subscribe, inputStore.getSnapshot);
-  const inputBytes = byteLength(input);
+  const inputBytes = byteLength((rest.quote ?? '') + input);
   return <InputArea {...rest} input={input} inputBytes={inputBytes} />;
 });
 
@@ -1084,8 +1099,11 @@ const ChatSession = ({
   });
   // Streaming activities & elapsed time live in streamingStore so updates
   // re-render only StreamingTurnView instead of ChatSession.
-  /** How long the newest answer of this visit took. It is not stored with the chat. */
-  const [lastDuration, setLastDuration] = useState<{ messageId: string; durationMs: number }>();
+  /** Timing and recovery for the latest answer. Never stored in the transcript. */
+  const [lastAnswer, setLastAnswer] = useState<{
+    chat: string; messageId: string; durationMs: number; context?: AnswerContext;
+    outcome?: 'resolved' | 'unresolved';
+  }>();
   const [captchaAttempt, setCaptchaAttempt] = useState<PendingCaptchaTurn>();
   const [captchaNotice, setCaptchaNotice] = useState('');
   const captchaMessageId = captchaAttempt?.userMessageId;
@@ -1146,8 +1164,7 @@ const ChatSession = ({
   const dialogs = useChatDialogs(needsDialogs);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [exportConversationOpen, setExportConversationOpen] = useState(false);
-  const [starter, setStarter] = useState<{ conversationId: string; hint: string }>();
-  const starterHint = starter?.conversationId === currentConversationId ? starter.hint : undefined;
+  const [starter, setStarter] = useState<{ conversationId: string; hint: string; answer?: string }>();
   const dismissStarter = useCallback(() => setStarter(undefined), []);
   const [exportCollectionIds, setExportCollectionIds] = useState<readonly string[]>([]);
   const [feedbackByMessage, setFeedbackByMessage] = useState<Record<string, FeedbackRating>>({});
@@ -1213,9 +1230,10 @@ const ChatSession = ({
   const storageLoadUnavailableRef = useRef(initialChatState.unavailable);
   const activeTurnRef = useRef<ActiveTurn | null>(null);
   const lastAnswerFrame = useRef<(FrameClock & {
-    conversation: string; message: string; completedMs: number; voted?: boolean; visibleAtEnd: boolean;
+    conversation: string; message: string; completedMs: number;
+    voted?: boolean; shown?: boolean; next?: boolean; visibleAtEnd: boolean;
   }) | null>(null);
-  const [outcomeFor, setOutcomeFor] = useState<string>();
+  const [quote, setQuote] = useState<AnswerQuote>();
   const pendingCaptchaRef = useRef<PendingCaptchaTurn | null>(null);
   const draftRevisionRef = useRef(0);
   const turnstileWidgetRef = useRef<string | null>(null);
@@ -1339,6 +1357,15 @@ const ChatSession = ({
   const currentConversation = useMemo(() => captchaMessageId
     ? { ...selectedConversation, messages: selectedConversation.messages.filter(m => m.id !== captchaMessageId) }
     : selectedConversation, [selectedConversation, captchaMessageId]);
+
+  // A fork can retain message IDs. A quote belongs to the exact answer in
+  // this chat and goes away on replacement, clear or navigation.
+  const currentQuote = quote?.chat === currentConversationId && currentConversation.messages.some(
+    item => item.id === quote.id && item.role === 'ai' && item.rawContent === quote.source && item.status === 'complete'
+  ) ? quote : undefined;
+  if (quote && !currentQuote) setQuote(undefined);
+  const starterHint = starter?.conversationId === currentConversationId
+    && (!starter.answer || starter.answer === currentConversation.localOutcome?.messageId) ? starter.hint : undefined;
 
   useLayoutEffect(() => {
     const pending = lastAnswerFrame.current;
@@ -1514,6 +1541,11 @@ const ChatSession = ({
 
   useEffect(() => {
     const saveBeforeUpdate = (event: Event) => {
+      if (currentQuote && !pendingCaptchaRef.current) {
+        event.preventDefault();
+        setAnnouncement('Send your question or remove the quote before updating.');
+        return;
+      }
       const hasStagedAttachments = Object.values(composerAttachmentsRef.current)
         .some(attachments => attachments.length > 0);
       const hasOpenDialog = Boolean(document.querySelector(
@@ -1561,7 +1593,7 @@ const ChatSession = ({
     };
     window.addEventListener('wf-chat-save-before-update', saveBeforeUpdate);
     return () => window.removeEventListener('wf-chat-save-before-update', saveBeforeUpdate);
-  }, [dialogs, persistScrollPositions, persistStore]);
+  }, [currentQuote, dialogs, persistScrollPositions, persistStore]);
 
   const enforceCapWithLocalTrim = useCallback((
     next: ConversationMap,
@@ -3397,7 +3429,7 @@ const ChatSession = ({
     const resetConversation = Boolean(params.forceReset || existingConversation.needsServerResync);
     // ChatAPI sends only the availability flag on resume. Keep the same
     // bounded snapshot for resets and a history_required retry of this turn.
-    const history = serializeConversationHistory(baseMessages);
+    const { history, limited } = prepareHistory(baseMessages);
 
     stopListening();
     stopAudioIfLoaded();
@@ -3451,6 +3483,7 @@ const ChatSession = ({
       }, conversationId);
     });
     if (consumeDraft) {
+      setQuote(undefined);
       inputRef.current = '';
       setInput('');
     }
@@ -3516,7 +3549,7 @@ const ChatSession = ({
       reportChatLifecycle('chat_send_started', {
         eventId: turn.turnId,
         durationMs: dispatchedMs,
-        outcome: params.kind,
+        outcome: params.quotedDraft ? 'quoted_send' : params.describing ? 'described_send' : params.kind,
         value: turnAttachments.length,
       });
     };
@@ -3628,7 +3661,6 @@ const ChatSession = ({
         startedAt: turn.startedAt, firstFrameMs: turn.firstFrameMs, completedMs,
         visibleAtEnd: document.visibilityState === 'visible',
       };
-      setOutcomeFor(answerId);
       updateConversationById(conversationId, conversation => ({
         messages: [...conversation.messages, {
           id: answerId,
@@ -3647,7 +3679,19 @@ const ChatSession = ({
       setAnnouncement(assistantCompletionAnnouncement(result.text));
       announceCompletedConversation();
       clearSentAttachments(conversationId, turnAttachments);
-      setLastDuration({ messageId: answerId, durationMs: completedMs });
+      // A supplied file is not necessarily a citation. Only the server can
+      // confirm which earlier files made it through expiry and size checks.
+      const { context } = result;
+      setLastAnswer({
+        chat: conversationId, messageId: answerId, durationMs: completedMs,
+        context: context && {
+          recovery: context.recovered ? (limited || context.truncated ? 'limited' : 'restored') : undefined,
+          supplied: context.included.length
+            ? [...turnAttachments, ...history.flatMap(item => item.attachments ?? [])]
+              .filter(file => context.included.includes(file.id))
+            : [],
+        },
+      });
       reportChatLifecycle('chat_completed', {
         eventId: turn.turnId,
         durationMs: completedMs,
@@ -3666,9 +3710,10 @@ const ChatSession = ({
       if (error instanceof APIError && (error.code === 'conversation_cleared' || error.code === 'clear_pending')) {
         clearActiveTurn(requestId);
         if (consumeDraft && draftRevision === draftRevisionRef.current) {
-          inputRef.current = content;
-          setInput(content);
-          setConversationDraft(conversationId, content);
+          const draft = params.quotedDraft?.input ?? content;
+          inputRef.current = draft;
+          setInput(draft);
+          setConversationDraft(conversationId, draft);
         }
         setErrorMessage('This chat was cleared elsewhere. Refreshing its history before you send again.');
         setCloudRefreshGeneration(value => value + 1);
@@ -3685,9 +3730,13 @@ const ChatSession = ({
         pendingCaptchaRef.current = { params: { ...params, draftRevision, turnId: turn.turnId }, userMessageId: userMessage.id };
         clearActiveTurn(requestId);
         if (consumeDraft && draftRevision === draftRevisionRef.current) {
-          inputRef.current = content;
-          setInput(content);
-          setConversationDraft(conversationId, content);
+          const draft = params.quotedDraft?.input ?? content;
+          inputRef.current = draft;
+          setInput(draft);
+          setConversationDraft(conversationId, draft);
+        }
+        if (params.quotedDraft && consumeDraft && draftRevision === draftRevisionRef.current) {
+          setQuote(params.quotedDraft.quote);
         }
         setCaptchaNotice('');
         setCaptchaAttempt(pendingCaptchaRef.current);
@@ -3765,23 +3814,27 @@ const ChatSession = ({
 
   useEffect(() => { runTurnRef.current = runTurn; }, [runTurn]);
 
-  const handleSendMessage = useCallback(async (messageContent: string | null = null) => {
+  const handleSendMessage = useCallback(async () => {
     if (!mutedRef.current) unlockVoice();
     if (attachmentBusyRef.current) {
       setErrorMessage('Wait for the current file upload to finish before sending.');
       return;
     }
-    const content = messageContent === null ? inputRef.current : messageContent;
+    const input = inputRef.current;
+    const quote = /^\/(clear|usage)$/i.test(input.trim()) ? undefined : currentQuote;
+    const content = (quote?.prefix ?? '') + input;
     const conversationId = currentConversationIdRef.current;
     await runTurn({
       conversationId,
       content,
       kind: 'send',
+      quotedDraft: quote ? { quote, input } : undefined,
+      describing: Boolean(starterHint && starter?.answer),
       attachments: (composerAttachmentsRef.current[conversationId] ?? []).map(
         ({ id, name, mime, size }) => ({ id, name, mime, size }),
       ),
     });
-  }, [runTurn]);
+  }, [currentQuote, runTurn, starterHint, starter?.answer]);
 
   useEffect(() => {
     // A retry can replace a challenge without closing the dialog.
@@ -4255,11 +4308,57 @@ const ChatSession = ({
     }
   }, []);
 
-  const recordOutcome = useCallback((id: string, outcome: 'resolved' | 'unresolved') => {
+  const removeQuote = useCallback(() => {
+    draftRevisionRef.current++;
+    setQuote(undefined);
+    textFieldRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
+  }, []);
+  const askAbout = useCallback((id: string, selection: string) => {
+    const chat = conversationsRef.current[currentConversationIdRef.current];
+    const source = chat?.messages.find(message => message.id === id);
+    if (!source || source.role !== 'ai' || source.status !== 'complete' || pendingCaptchaRef.current) return false;
+    // Preserve indentation in selected commands and code.
+    const text = storableText(selection).replace(/^\n+|\n+$/g, '');
+    const prefix = '> ' + text.replace(/\n/g, '\n> ') + '\n\n';
+    if (!text.trim() || byteLength(text) > 1024 || byteLength(prefix + inputRef.current) > MAX_MESSAGE_BYTES) {
+      setErrorMessage('Select up to 1,024 bytes and leave room for your question.');
+      return false;
+    }
+    setErrorMessage('');
+    draftRevisionRef.current++;
+    setQuote({ chat: chat.id, id, source: source.rawContent, prefix });
+    // Clearing a document selection after focus would also reset Chrome's
+    // textarea caret. Leave the unsent draft's own selection intact.
+    window.getSelection()?.removeAllRanges();
+    textFieldRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
+    return true;
+  }, []);
+
+  const recordOutcome = useCallback((id: string, outcome: AnswerAction) => {
     const clock = lastAnswerFrame.current;
-    if (!clock || clock.voted || clock.message !== id || clock.conversation !== currentConversationIdRef.current) return;
+    const chat = conversationsRef.current[currentConversationIdRef.current];
+    if (!clock || clock.message !== id || clock.conversation !== chat?.id || latestAnswer(chat.messages)?.id !== id) return;
+    if (outcome === 'describe' || outcome === 'branch') {
+      if (chat.localOutcome?.result !== 'unresolved') return;
+      if (outcome === 'branch') {
+        if (!capabilities.features.branches) return;
+        handleBranchConversation();
+      } else {
+        setStarter({ conversationId: chat.id, answer: id, hint: 'Which step failed? Include any error code and what you saw.' });
+        textFieldRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
+      }
+      if (!clock.next) reportClientEvent('message_feedback', { eventId: `next.${clock.turnId}`, outcome });
+      clock.next = true;
+      return;
+    }
+    if (clock.voted) return;
+    if (outcome === 'prompt_shown') {
+      if (!clock.shown) reportClientEvent('message_feedback', { eventId: `shown.${clock.turnId}`, outcome });
+      clock.shown = true;
+      return;
+    }
     clock.voted = true;
-    setOutcomeFor(undefined);
+    setLastAnswer(previous => previous?.messageId === id ? { ...previous, outcome } : previous);
     // Keep the label local without advancing the transcript or sync clocks.
     setConversations(previous => {
       const chat = previous[clock.conversation];
@@ -4275,7 +4374,7 @@ const ChatSession = ({
       value: clock.firstFrameMs === undefined ? undefined : clock.firstFrameMs / 1000,
     });
     setAnnouncement('Thank you for reporting the outcome.');
-  }, []);
+  }, [capabilities.features.branches, handleBranchConversation]);
 
   const handleMenuUsage = useCallback(() => {
     void handleUsageCommand(currentConversationIdRef.current, { clearComposer: false });
@@ -4944,7 +5043,7 @@ const ChatSession = ({
         onChange={handleComposerAttachmentsChange}
         onBusyChange={handleAttachmentBusyChange}
         onRemoveAttachment={handleRemoveComposerAttachment}
-        maxMessageBytes={MAX_MESSAGE_BYTES}
+        maxMessageBytes={MAX_MESSAGE_BYTES - (currentQuote ? byteLength(currentQuote.prefix) : 0)}
         disabled={!optionsReady || isLoading || showCaptcha || !isOnline}
         diagnosticCapability={{
           enabled: capabilities.features.diagnostics,
@@ -4959,6 +5058,7 @@ const ChatSession = ({
   ), [
     currentComposerAttachments,
     currentConversationId,
+    currentQuote,
     handleAttachmentBusyChange,
     handleComposerAttachmentsChange,
     handleRemoveComposerAttachment,
@@ -5230,6 +5330,8 @@ const ChatSession = ({
                     const isLast = index === currentConversation.messages.length - 1
                       && Boolean(lastUserMessageId);
                     const isLastUser = message.id === lastUserMessageId;
+                    const recent = lastAnswer?.chat === currentConversationId && lastAnswer.messageId === message.id
+                      ? lastAnswer : undefined;
                     const relatedApproaches = relatedApproachesByMessage.get(message.id) ?? [];
                     return (
                       <React.Fragment key={message.id}>
@@ -5239,7 +5341,7 @@ const ChatSession = ({
                         <ActivityTrail
                           id={message.id}
                           activities={message.activities ?? []}
-                          durationMs={lastDuration?.messageId === message.id ? lastDuration.durationMs : undefined}
+                          durationMs={recent?.durationMs}
                         />
                         <MessageComponent
                           msg={message}
@@ -5259,7 +5361,11 @@ const ChatSession = ({
                           feedback={feedbackByMessage[message.id]}
                           feedbackPending={Boolean(feedbackPending[message.id])}
                           onFeedback={handleSubmitFeedback}
-                          onOutcome={isLast && message.id === outcomeFor && !isLoading ? recordOutcome : undefined}
+                          answerContext={recent?.context}
+                          onQuote={index > 0 ? askAbout : undefined}
+                          onAnswerAction={isLast && recent && recent.outcome !== 'resolved'
+                            && !isLoading && !showCaptcha ? recordOutcome : undefined}
+                          unresolved={recent?.outcome === 'unresolved'}
                           onCopyPermalink={handleCopyMessagePermalink}
                         />
                         {relatedApproaches.length > 0 && (
@@ -5427,6 +5533,10 @@ const ChatSession = ({
         {usagePanel !== undefined && <UsagePanel value={usagePanel} onDismiss={dismissUsage} />}
         <ComposerSection
           inputStore={inputStore}
+          quote={currentQuote?.prefix}
+          onRemoveQuote={removeQuote}
+          selectionAction={messageModule && !isNewChat && !showCaptcha && !currentQuote
+            && <messageModule.QuoteSelection key={currentConversationId} pane={messagesContainerRef} onQuote={askAbout} />}
           setInput={handleComposerInput}
           isLoading={isLoading}
           busyAction={busyAction}
@@ -5442,7 +5552,7 @@ const ChatSession = ({
           onStartListening={handleStartListening}
           onStopListening={finishListening}
           placeholder={isNewChat ? 'Describe the problem or paste an error' : 'Reply'}
-          starterHint={isNewChat && showExamples ? starterHint : undefined}
+          starterHint={starter?.answer || (isNewChat && showExamples) ? starterHint : undefined}
           onDismissStarter={dismissStarter}
           textFieldRef={textFieldRef}
           attachmentControls={attachmentControls}

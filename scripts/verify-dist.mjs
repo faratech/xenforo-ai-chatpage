@@ -482,10 +482,24 @@ const validateCssNodes = (nodes, context) => {
 };
 
 const cssText = await readFile(path.join(dist, 'static/css/main.css'), 'utf8');
-if (gzipSync(cssText, { level: 9 }).byteLength > 10 * 1024) {
+const cssGzipBytes = gzipSync(cssText, { level: 9 }).byteLength;
+if (cssGzipBytes > 10 * 1024) {
   throw new Error('Stylesheet budget exceeded: main.css must fit in 10 KiB gzip.');
 }
 validateCssNodes(parseCssBlock(cssText), '');
+
+if (process.env.CI) {
+  // This reference is informational. The independent limits above are the gates.
+  console.log('Gzip bytes compared with 32d57e4 (Node 26.15.1)');
+  const compare = (bytes, baseline) => ({ bytes, baseline, delta: bytes - baseline });
+  console.table({
+    allJavaScript: compare(totalJsGzipBytes, 204776),
+    startup: compare(initialJsGzipBytes, 127666),
+    main: compare(mainGzipBytes, 1495),
+    ChatWindow: compare(chatWindowGzipBytes, 41528),
+    stylesheet: compare(cssGzipBytes, 9231),
+  });
+}
 
 console.log(
   `Verified ${requiredFiles.length} release files, ${referencedFiles.size} HTML references, `
