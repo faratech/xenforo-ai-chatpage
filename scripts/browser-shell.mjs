@@ -93,6 +93,26 @@ export async function smallScreens(browser, origin, openPage) {
       const label = viewport.width + 'x' + viewport.height;
       const room = await pane.evaluate(element => element.clientHeight);
       if (viewport.height === 360) assert(room >= 90, label + ' shows only ' + room + 'px of the chat');
+      if (viewport.width === 390) {
+        // Standard XenForo can append a push prompt well after startup.
+        // It is a sibling of the isolated page body, above the tab bar.
+        await page.evaluate(() => {
+          globalThis.document.documentElement.classList.remove('wf-phone');
+          const notice = globalThis.document.createElement('div');
+          notice.className = 'u-bottomFixer';
+          notice.style.cssText = 'position:fixed;inset:auto 0 0;height:71px;z-index:800';
+          globalThis.document.body.append(notice);
+        });
+        const fits = () => page.waitForFunction(() => {
+          const doc = globalThis.document;
+          const bottom = selector => doc.querySelector(selector).getBoundingClientRect().bottom;
+          const edge = doc.querySelector('.u-bottomFixer')?.getBoundingClientRect().top;
+          return Math.abs(bottom('.wf-input-area') - (edge ?? bottom('#root'))) < 2;
+        });
+        await fits();
+        await page.locator('.u-bottomFixer').evaluate(el => { el.style.height = '119px'; });
+        await fits();
+      }
 
       const actions = page.getByRole('button', { name: 'Chat actions' });
       const closed = async (selector, what) => {
@@ -113,6 +133,13 @@ export async function smallScreens(browser, origin, openPage) {
       await closed('.wf-dialog-surface[data-open=true] .wf-dialog-title, .wf-dialog-surface[data-open=true] .wf-dialog-actions button', 'Account data');
       await page.keyboard.press('Escape');
       await page.locator('.wf-dialog-surface[data-open=true]').waitFor({ state: 'hidden' });
+      if (viewport.width === 390) {
+        await page.locator('.u-bottomFixer').evaluate(el => el.remove());
+        await page.waitForFunction(() => Math.abs(
+          globalThis.document.querySelector('.wf-input-area').getBoundingClientRect().bottom
+          - globalThis.document.getElementById('root').getBoundingClientRect().bottom
+        ) < 2);
+      }
       if (viewport.width < 900) {
         await page.getByRole('button', { name: 'Open chat history' }).click();
         await page.locator('.wf-history-mobile-drawer').waitFor();

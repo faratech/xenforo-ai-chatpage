@@ -80,7 +80,7 @@
 }
 
 #react-chat-container {
-  margin: 0;
+  margin: 0 0 var(--wf-shell-notice, 0);
   padding: 0;
   font-family: var(--wf-font);
   background-color: var(--wf-page);
@@ -1977,11 +1977,10 @@
 #react-chat-container .wf-sidebar-footer {
   padding: 8px;
 }
-/* The forum's page body is a layer of its own, and its phone theme paints the
-   header and tab bar above that layer. Lift it while one of our panels is open,
-   or they cover the panel's title and buttons. */
-#XF.wf-phone:has(#react-chat-container :is(.wf-dialog-surface[data-open='true'], .wf-mobile-modal, .wf-floating-menu, .wf-floating-popover)) .p-body {
-  z-index: 300 !important;
+/* The forum isolates its page body. Native chat overlays need to clear
+   both the phone tabs and the sticky forum notices (z-index 800). */
+#XF .p-body:has(#react-chat-container :is(.wf-dialog-surface[data-open='true'], .wf-mobile-modal, .wf-floating-menu, .wf-floating-popover)) {
+  z-index: 810 !important;
 }
 #react-chat-container .wf-swipe-area {
   position: fixed;

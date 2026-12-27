@@ -73,6 +73,38 @@ it('a complete proposal needs explicit acceptance and can be undone', async () =
   expect(field('Your copy')).toHaveValue('original');
 });
 
+it('unwraps a mirrored edit envelope only on completion and can show the original reply', async () => {
+  const document = '- [ ] Check build\n- [ ] Windows Update\n\n';
+  const raw = JSON.stringify({ format: 'md', document });
+  vi.spyOn(ChatAPI, 'sendMessage').mockResolvedValue({ text: raw, annotations: [] });
+  render(<WorkspaceDialog {...common()} initial={{ answer: 'original' }} generation="0" />);
+  set('Request an AI edit', 'Make a checklist');
+  click('Propose edit');
+  await screen.findByText('Apply edit');
+  expect(field('Proposed edit')).toHaveValue(document);
+  click('Show raw reply');
+  expect(field('Proposed edit')).toHaveValue(raw);
+  click('Show document text');
+  expect(field('Your copy')).toHaveValue('original');
+  click('Apply edit');
+  expect(field('Your copy')).toHaveValue(document);
+});
+
+it.each([
+  ['{"format":"md","document":"old"}', '{"format":"md","document":"new"}'],
+  ['text', '{"format":"conf","document":"new"}'],
+  ['text', '{"format":"md","document":"new","more":true}'],
+  ['text', '{"format":"md","document":'],
+])('leaves JSON documents, unrelated formats and literal braces as received (%s)', async (answer, text) => {
+  vi.spyOn(ChatAPI, 'sendMessage').mockResolvedValue({ text, annotations: [] });
+  render(<WorkspaceDialog {...common()} initial={{ answer }} generation="0" />);
+  set('Request an AI edit', 'Revise');
+  click('Propose edit');
+  await screen.findByText('Apply edit');
+  expect(field('Proposed edit')).toHaveValue(text);
+  expect(screen.queryByText('Show raw reply')).toBeNull();
+});
+
 it('cannot acknowledge a truncated save, change the source or silently leave a dirty form', async () => {
   const props = common();
   vi.spyOn(ChatAPI, 'saveChatItem').mockResolvedValue({ item: { ...base, revision: 1, title: 'Answer copy',

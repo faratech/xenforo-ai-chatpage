@@ -1,5 +1,5 @@
 /**
- * Publishes where the chat shell must start as `--wf-shell-top`.
+ * Publishes the available space between the forum header and its sticky notices.
  *
  * On the XenForo page node the chat is a viewport-pinned shell (`#root` is
  * `position: fixed`, see `_page_node.313`) because the document is not a
@@ -28,11 +28,24 @@ export const trackHostShellOffset = (): (() => void) => {
   if (!header) return () => {};
 
   let last = -1;
+  let lastInset = 0;
+  const root = document.getElementById('root');
+  let notices = document.querySelector<HTMLElement>('.u-bottomFixer');
   const publish = () => {
     const bottom = Math.max(0, Math.round(header.getBoundingClientRect().bottom));
-    if (bottom === last) return;
-    last = bottom;
-    document.documentElement.style.setProperty(CSS_VAR, `${bottom}px`);
+    // Some phone styles have already reserved room for navigation below
+    // #root. Only reserve the overlap with a visible bottom notice.
+    const rect = notices?.getBoundingClientRect();
+    const edge = rect?.height && root ? root.getBoundingClientRect().bottom : 0;
+    const inset = rect?.height && rect.bottom >= edge - 1 ? Math.max(0, Math.ceil(edge - rect.top)) : 0;
+    if (bottom !== last) {
+      last = bottom;
+      document.documentElement.style.setProperty(CSS_VAR, `${bottom}px`);
+    }
+    if (lastInset !== inset) {
+      lastInset = inset;
+      root?.style.setProperty('--wf-shell-notice', `${inset}px`);
+    }
   };
 
   publish();
@@ -55,6 +68,11 @@ export const trackHostShellOffset = (): (() => void) => {
     const bind = () => {
       resize.disconnect();
       resize.observe(header);
+      notices = document.querySelector<HTMLElement>('.u-bottomFixer');
+      if (notices) {
+        resize.observe(notices);
+        if (root) resize.observe(root);
+      }
       if (wrapper) {
         resize.observe(wrapper);
         for (const child of wrapper.children) resize.observe(child);
@@ -69,6 +87,8 @@ export const trackHostShellOffset = (): (() => void) => {
       // newly added siblings are watched too.
       const mutation = new MutationObserver(bind);
       mutation.observe(wrapper, { childList: true });
+      // XenForo may append the bottom fixer after the asynchronous chat entry.
+      if (wrapper !== document.body) mutation.observe(document.body, { childList: true });
       cleanups.push(() => mutation.disconnect());
     }
   }

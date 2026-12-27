@@ -30,12 +30,27 @@ function editedText(source: string, value: string) {
   return value.replace(/\n/g, () => endings[index++] ?? endings[0]);
 }
 
+/** Some replies mirror the request envelope. Offer only its exact document
+ * field for review, keep the raw reply and leave JSON source files alone. */
+function proposedDocument(reply: string, source: Copy) {
+  if (!reply.trimStart().startsWith('{')) return;
+  try { JSON.parse(source.text); return; } catch { /* Ordinary text document. */ }
+  try {
+    const parsed = JSON.parse(reply) as Record<string, unknown>;
+    if (parsed.format === source.format && Object.keys(parsed).length === 2
+      && typeof parsed.document === 'string' && parsed.document.trim() && !parsed.document.includes('\0')) {
+      return parsed.document;
+    }
+  } catch { /* Plain text beginning with a brace. */ }
+}
+
 export function AnswerEditor({ body, title, update, editing, setEditing }: {
   body: Copy; title: string; update: (body: Copy) => void; editing: boolean; setEditing: (busy: boolean) => void;
 }) {
   const [undo, setUndo] = useState<Copy[]>([]);
   const [instruction, setInstruction] = useState('');
   const [proposal, setProposal] = useState<string>();
+  const [raw, showRaw] = useState(false);
   const [notice, setNotice] = useState('');
   const [challenge, setChallenge] = useState<{ resume: (token: string) => void }>();
   const controller = useRef<AbortController | null>(null);
@@ -43,6 +58,9 @@ export function AnswerEditor({ body, title, update, editing, setEditing }: {
   const code = useMemo(() => snippet(body.original), [body.original]);
   const length = bytes(body.text);
   const previewing = proposal !== undefined;
+  const documentText = useMemo(() => !editing && proposal ? proposedDocument(proposal, body) : undefined,
+    [editing, proposal, body]);
+  const displayed = raw ? proposal : documentText ?? proposal;
 
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
@@ -76,6 +94,7 @@ export function AnswerEditor({ body, title, update, editing, setEditing }: {
     const abort = controller.current = new AbortController();
     const revision = { format: body.format, text: body.text };
     setEditing(true);
+    showRaw(false);
     setProposal('');
     const request = async (captchaToken?: string) => {
       if (abort.signal.aborted) return;
@@ -148,16 +167,18 @@ export function AnswerEditor({ body, title, update, editing, setEditing }: {
             <button className="wf-btn wf-btn-sm" type="button" onClick={download}><Icon name="download" size={16} />Download</button>
           </div>
         </div>
-        {proposal !== undefined && <div className="wf-stack-sm" ref={proposalPane}>
-          <NativeTextField multiline minRows={10} readOnly monospace spellCheck={false} label="Proposed edit" value={proposal}
+        {displayed !== undefined && <div className="wf-stack-sm" ref={proposalPane}>
+          <NativeTextField multiline minRows={10} readOnly monospace spellCheck={false} label="Proposed edit" value={displayed}
             onChange={() => {}} helperText={editing ? 'Waiting for a complete revision…' : 'Review the changes before applying.'} />
           {challenge && <div id="turnstile-container" role="group" aria-label="Security check" />}
           {editing ? <div className="wf-row">
             <button className="wf-btn wf-btn-outlined" type="button" onClick={() => finish(undefined, 'Edit stopped. Your copy is unchanged.')}>Stop edit</button>
             {challenge && <button className="wf-btn" type="button" onClick={() => setChallenge({ ...challenge })}>Retry check</button>}
           </div> : <div className="wf-row">
-            <button className="wf-btn wf-btn-contained" type="button" onClick={() => { change({ text: proposal }); setInstruction(''); }}>Apply edit</button>
+            <button className="wf-btn wf-btn-contained" type="button" onClick={() => { change({ text: displayed }); setInstruction(''); }}>Apply edit</button>
             <button className="wf-btn" type="button" onClick={() => setProposal(undefined)}>Discard proposal</button>
+            {documentText !== undefined && <button className="wf-btn wf-btn-sm" type="button" onClick={() => showRaw(!raw)}>
+              {raw ? 'Show document text' : 'Show raw reply'}</button>}
           </div>}
         </div>}
       </div>
