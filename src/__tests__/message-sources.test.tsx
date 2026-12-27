@@ -206,6 +206,19 @@ describe('source side panel', () => {
     expect(row).toHaveAttribute('data-source-highlighted', 'true');
   });
 
+  it('keeps focus in the composer if the reader starts a reply while sources close', () => {
+    renderWithPanel();
+    const { getByRole } = render(<textarea aria-label="Reply" />);
+    fireEvent.click(screen.getAllByRole('button', { name: '1 source' })[0]);
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run));
+    fireEvent.click(screen.getByRole('button', { name: 'Close sources' }));
+    const reply = getByRole('textbox', { name: 'Reply' });
+    reply.focus();
+    frames.forEach(run => run(0));
+    expect(reply).toHaveFocus();
+  });
+
   it('shows one answer at a time and returns focus when closed', async () => {
     const panel = renderWithPanel();
     const triggers = screen.getAllByRole('button', { name: '1 source' });

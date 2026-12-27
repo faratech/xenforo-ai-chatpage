@@ -878,31 +878,28 @@ describe('ChatWindow state ownership', () => {
     expect(screen.queryByRole('button', { name: 'Copy message content' })).toBeNull();
   });
 
-  it.each([['Solved my problem', 'resolved'], ['Still unresolved', 'unresolved']])(
-    'records %s as one optional outcome independently of ratings and follow-ups', async (action, outcome) => {
-      apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Private answer', annotations: [], responseId: 'resp_private' });
-      renderThemed(<ChatWindow userAvatar="" userName="Guest" userId="guest_outcome" />);
-      fireEvent.change(await screen.findByLabelText('Type your message'), { target: { value: 'Private question' } });
-      fireEvent.click(screen.getByLabelText('Send message'));
-      const article = (await screen.findByText('Private answer')).closest('article')!;
-      const open = within(article).getByRole('button', { name: 'Message actions' });
-      const votes = () => telemetryMocks.reportClientEvent.mock.calls.filter(([e]) => e === 'message_feedback');
-      expect(votes()).toHaveLength(0);
-      fireEvent.click(within(article).getByRole('button', { name: action }));
-      expect(votes()).toEqual([['message_feedback', {
-        eventId: 'resolution.' + apiMocks.sendMessage.mock.calls[0][1].turnId,
-        durationMs: expect.any(Number), value: undefined, outcome,
-      }]]);
-      if (outcome === 'resolved') expect(open).toHaveFocus();
-      expect(within(article).queryByRole('button', { name: action })).toBeNull();
-      fireEvent.click(open);
-      expect(within(article).queryByRole('menuitem', { name: action })).toBeNull();
-      expect(apiMocks.submitChatFeedback).not.toHaveBeenCalled();
-      expect(await screen.findByText(outcome === 'resolved' ? 'Solved' : 'Unresolved')).toBeInTheDocument();
-      expect(apiMocks.upsertSavedConversation).not.toHaveBeenCalled();
-      expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
-    },
-  );
+  it.each([
+    ['What is DNS?', 'DNS maps domain names to network addresses.'],
+    ['What did I miss this week?', 'Here are the major Windows stories.'],
+    ['Write a PowerShell example.', 'Use `Get-Date` for the current time.'],
+    ['Troubleshoot Windows Update error 0x80070005.', 'Open Windows Update in Settings.'],
+  ])('leaves feedback and follow-ups to the reader after %s', async (question, text) => {
+    apiMocks.sendMessage.mockResolvedValueOnce({ text, annotations: [], responseId: 'resp_example' });
+    renderThemed(<ChatWindow userAvatar="" userName="Guest" userId="guest_feedback" />);
+    const composer = await screen.findByLabelText('Type your message');
+    if (question.startsWith('Troubleshoot')) fireEvent.click(screen.getByText('Troubleshoot a problem'));
+    fireEvent.change(composer, { target: { value: question } });
+    fireEvent.click(screen.getByLabelText('Send message'));
+    const article = (await screen.findByRole('button', { name: 'Helpful' })).closest('article')!;
+    expect(within(article).getByRole('button', { name: 'Not helpful' })).toBeVisible();
+    expect(screen.queryByText(/Solved my problem|Still unresolved|Tell us what happened|Which step failed|Try another approach/)).toBeNull();
+    fireEvent.click(within(article).getByRole('button', { name: 'Message actions' }));
+    expect(screen.queryByRole('menuitem', { name: /solved|unresolved/i })).toBeNull();
+    expect(within(article).getByRole('menuitem', { name: 'Ask about selection' })).toBeVisible();
+    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+    expect(apiMocks.submitChatFeedback).not.toHaveBeenCalled();
+    expect(telemetryMocks.reportClientEvent.mock.calls.filter(([event]) => event === 'message_feedback')).toHaveLength(0);
+  });
 
   const answerAndDraft = async (answer = 'Check **Windows Update**.', draft = 'Does this work on Home?', branches = false) => {
     apiMocks.sendMessage.mockResolvedValueOnce({ text: answer, annotations: [], responseId: 'resp_fixture' });
@@ -911,10 +908,35 @@ describe('ChatWindow state ownership', () => {
     const composer = await screen.findByLabelText<HTMLTextAreaElement>('Type your message');
     fireEvent.change(composer, { target: { value: 'Troubleshoot this' } });
     fireEvent.click(screen.getByLabelText('Send message'));
-    const article = (await screen.findByRole('button', { name: 'Still unresolved' })).closest('article')!;
+    const article = (await screen.findByRole('button', { name: 'Helpful' })).closest('article')!;
     fireEvent.change(composer, { target: { value: draft } });
     return { composer, article, body: article.querySelector<HTMLElement>('.message-content')! };
   };
+
+  it('prevents duplicate feedback while saving and allows a failed rating to be retried', async () => {
+    const { composer, article } = await answerAndDraft();
+    const up = within(article).getByRole('button', { name: 'Helpful' });
+    const down = within(article).getByRole('button', { name: 'Not helpful' });
+    let fail!: () => void;
+    apiMocks.submitChatFeedback.mockReturnValueOnce(new Promise((_, reject) => {
+      fail = () => reject(new Error('offline'));
+    }));
+    fireEvent.click(down);
+    expect(up).toBeDisabled();
+    expect(down).toBeDisabled();
+    fireEvent.click(up);
+    expect(apiMocks.submitChatFeedback).toHaveBeenCalledOnce();
+    fail();
+    expect(await screen.findByText(/Feedback could not be saved/)).toBeVisible();
+    expect(down).toBeEnabled();
+    expect(down).toHaveAttribute('aria-pressed', 'false');
+    expect(telemetryMocks.reportClientEvent.mock.calls.filter(([event]) => event === 'message_feedback')).toHaveLength(0);
+    fireEvent.click(down);
+    await waitFor(() => expect(down).toHaveAttribute('aria-pressed', 'true'));
+    expect(apiMocks.submitChatFeedback).toHaveBeenCalledTimes(2);
+    expect(composer).toHaveValue('Does this work on Home?');
+    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+  });
 
   const selectPassage = (node: Node, end = node) => {
     const range = document.createRange();
@@ -926,26 +948,12 @@ describe('ChatWindow state ownership', () => {
     fireEvent(document, new Event('selectionchange'));
   };
 
-  it('offers help only after the vote, without changing the question or creating a branch', async () => {
-    const { composer } = await answerAndDraft();
-    fireEvent.click(screen.getByRole('button', { name: 'Still unresolved' }));
-    expect(screen.queryByText('Try another approach')).toBeNull();
-    expect(screen.queryByText(/Which step failed/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Tell us what happened' }));
-    expect(composer).toHaveFocus();
-    expect(composer).toHaveValue('Does this work on Home?');
-    expect(screen.getByText(/Which step failed/)).toBeVisible();
-    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
-    expect(apiMocks.forkConversation).not.toHaveBeenCalled();
-  });
-
-  it('uses the guest branch flow only after a second explicit action', async () => {
+  it('keeps guest branching available from Chat actions without a rating', async () => {
     await answerAndDraft(undefined, 'keep here', true);
-    fireEvent.click(screen.getByRole('button', { name: 'Still unresolved' }));
-    expect(screen.queryByText('Original approach')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Try another approach' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chat actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Branch to new chat' }));
     expect(await screen.findByRole('button', { name: 'Original approach' })).toBeVisible();
-    expect(screen.queryByRole('group', { name: 'Next steps' })).toBeNull();
+    expect(apiMocks.submitChatFeedback).not.toHaveBeenCalled();
     expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
     expect(apiMocks.forkConversation).not.toHaveBeenCalled();
   });
@@ -3267,31 +3275,35 @@ describe('authenticated history, feedback, and sharing', () => {
     expect(apiMocks.setSavedConversationState).not.toHaveBeenCalled();
   });
 
-  it('submits response feedback with its response and turn identifiers', async () => {
+  it('submits either thumb directly and lets the reader change a rating without touching the draft', async () => {
     apiMocks.sendMessage.mockResolvedValueOnce({ text: 'Answer with ids', annotations: [], responseId: 'resp_1' });
     renderThemed(<ChatWindow userAvatar="/avatar.webp" userName="Member" userId="42" />);
-    fireEvent.change(await screen.findByLabelText('Type your message'), { target: { value: 'Question with feedback' } });
+    const composer = await screen.findByLabelText('Type your message');
+    fireEvent.change(composer, { target: { value: 'Question with feedback' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-    await screen.findByText('Answer with ids');
+    const article = (await screen.findByText('Answer with ids')).closest('article')!;
+    fireEvent.change(composer, { target: { value: 'My next question' } });
 
-    const answerArticle = screen.getByText('Answer with ids').closest('article');
-    expect(answerArticle).not.toBeNull();
-    fireEvent.click(within(answerArticle as HTMLElement).getByRole('button', { name: 'Not helpful' }));
-    fireEvent.change(await screen.findByLabelText('Reason (optional)'), { target: { value: 'Missed the key step' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send feedback' }));
-
-    await waitFor(() => expect(apiMocks.submitChatFeedback).toHaveBeenCalledWith(
-      expect.objectContaining({
-        responseId: 'resp_1',
-        turnId: expect.any(String),
-        rating: 'down',
-        reason: 'Missed the key step',
-      }),
-    ));
-    expect(telemetryMocks.reportClientEvent).toHaveBeenCalledWith('message_feedback', {
-      eventId: expect.any(String),
-      outcome: 'down',
-    });
+    for (const [label, rating] of [['Not helpful', 'down'], ['Helpful', 'up']]) {
+      const button = within(article).getByRole('button', { name: label });
+      fireEvent.click(button);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
+      expect(apiMocks.submitChatFeedback).toHaveBeenLastCalledWith({
+        responseId: 'resp_1', turnId: apiMocks.sendMessage.mock.calls[0][1].turnId,
+        conversationId: apiMocks.sendMessage.mock.calls[0][1].conversationId, rating,
+      });
+      expect(telemetryMocks.reportClientEvent).toHaveBeenCalledWith('message_feedback', {
+        eventId: apiMocks.sendMessage.mock.calls[0][1].turnId, outcome: rating,
+      });
+      fireEvent.click(button);
+      expect(composer).toHaveValue('My next question');
+      expect(screen.queryByLabelText('Reason (optional)')).toBeNull();
+      expect(screen.queryByText(/Which step failed|Tell us what happened/)).toBeNull();
+    }
+    expect(apiMocks.submitChatFeedback).toHaveBeenCalledTimes(2);
+    expect(apiMocks.sendMessage).toHaveBeenCalledOnce();
+    expect(apiMocks.forkConversation).not.toHaveBeenCalled();
   });
 
   it('copies a stable link to an individual message in the current chat', async () => {

@@ -12,7 +12,6 @@ import { SOURCE_PANEL_ID, SourcePanelContext } from './sourcePanel';
 
 import type {
   Annotation,
-  AnswerAction,
   AnswerContext,
   ChatWindowProps,
   Conversation,
@@ -683,7 +682,6 @@ interface AnswerQuote {
 interface TurnParams {
   /** Kept in memory only, for the captured CAPTCHA turn. */
   quotedDraft?: { quote: AnswerQuote; input: string };
-  describing?: boolean;
   conversationId: string;
   /** A challenge resumes the original logical turn. */
   turnId?: string;
@@ -1102,7 +1100,6 @@ const ChatSession = ({
   /** Timing and recovery for the latest answer. Never stored in the transcript. */
   const [lastAnswer, setLastAnswer] = useState<{
     chat: string; messageId: string; durationMs: number; context?: AnswerContext;
-    outcome?: 'resolved' | 'unresolved';
   }>();
   const [captchaAttempt, setCaptchaAttempt] = useState<PendingCaptchaTurn>();
   const [captchaNotice, setCaptchaNotice] = useState('');
@@ -1164,7 +1161,7 @@ const ChatSession = ({
   const dialogs = useChatDialogs(needsDialogs);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [exportConversationOpen, setExportConversationOpen] = useState(false);
-  const [starter, setStarter] = useState<{ conversationId: string; hint: string; answer?: string }>();
+  const [starter, setStarter] = useState<{ conversationId: string; hint: string }>();
   const dismissStarter = useCallback(() => setStarter(undefined), []);
   const [exportCollectionIds, setExportCollectionIds] = useState<readonly string[]>([]);
   const [feedbackByMessage, setFeedbackByMessage] = useState<Record<string, FeedbackRating>>({});
@@ -1230,8 +1227,7 @@ const ChatSession = ({
   const storageLoadUnavailableRef = useRef(initialChatState.unavailable);
   const activeTurnRef = useRef<ActiveTurn | null>(null);
   const lastAnswerFrame = useRef<(FrameClock & {
-    conversation: string; message: string; completedMs: number;
-    voted?: boolean; shown?: boolean; next?: boolean; visibleAtEnd: boolean;
+    conversation: string; message: string; visibleAtEnd: boolean;
   }) | null>(null);
   const [quote, setQuote] = useState<AnswerQuote>();
   const pendingCaptchaRef = useRef<PendingCaptchaTurn | null>(null);
@@ -1364,8 +1360,7 @@ const ChatSession = ({
     item => item.id === quote.id && item.role === 'ai' && item.rawContent === quote.source && item.status === 'complete'
   ) ? quote : undefined;
   if (quote && !currentQuote) setQuote(undefined);
-  const starterHint = starter?.conversationId === currentConversationId
-    && (!starter.answer || starter.answer === currentConversation.localOutcome?.messageId) ? starter.hint : undefined;
+  const starterHint = starter?.conversationId === currentConversationId ? starter.hint : undefined;
 
   useLayoutEffect(() => {
     const pending = lastAnswerFrame.current;
@@ -3549,7 +3544,7 @@ const ChatSession = ({
       reportChatLifecycle('chat_send_started', {
         eventId: turn.turnId,
         durationMs: dispatchedMs,
-        outcome: params.quotedDraft ? 'quoted_send' : params.describing ? 'described_send' : params.kind,
+        outcome: params.quotedDraft ? 'quoted_send' : params.kind,
         value: turnAttachments.length,
       });
     };
@@ -3658,7 +3653,7 @@ const ChatSession = ({
       const completedMs = performance.now() - turn.startedAt;
       lastAnswerFrame.current = {
         conversation: conversationId, message: answerId, turnId: turn.turnId,
-        startedAt: turn.startedAt, firstFrameMs: turn.firstFrameMs, completedMs,
+        startedAt: turn.startedAt, firstFrameMs: turn.firstFrameMs,
         visibleAtEnd: document.visibilityState === 'visible',
       };
       updateConversationById(conversationId, conversation => ({
@@ -3829,12 +3824,11 @@ const ChatSession = ({
       content,
       kind: 'send',
       quotedDraft: quote ? { quote, input } : undefined,
-      describing: Boolean(starterHint && starter?.answer),
       attachments: (composerAttachmentsRef.current[conversationId] ?? []).map(
         ({ id, name, mime, size }) => ({ id, name, mime, size }),
       ),
     });
-  }, [currentQuote, runTurn, starterHint, starter?.answer]);
+  }, [currentQuote, runTurn]);
 
   useEffect(() => {
     // A retry can replace a challenge without closing the dialog.
@@ -4277,7 +4271,6 @@ const ChatSession = ({
   const handleSubmitFeedback = useCallback(async (
     messageId: string,
     rating: FeedbackRating,
-    reason?: string,
   ) => {
     const conversation = conversationsRef.current[currentConversationIdRef.current];
     const message = conversation?.messages.find(candidate => candidate.id === messageId);
@@ -4289,7 +4282,6 @@ const ChatSession = ({
         turnId: message.turnId,
         conversationId: conversation.id,
         rating,
-        ...(reason ? { reason } : {}),
       });
       setFeedbackByMessage(previous => ({ ...previous, [messageId]: rating }));
       setAnnouncement('Feedback saved.');
@@ -4333,48 +4325,6 @@ const ChatSession = ({
     textFieldRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
     return true;
   }, []);
-
-  const recordOutcome = useCallback((id: string, outcome: AnswerAction) => {
-    const clock = lastAnswerFrame.current;
-    const chat = conversationsRef.current[currentConversationIdRef.current];
-    if (!clock || clock.message !== id || clock.conversation !== chat?.id || latestAnswer(chat.messages)?.id !== id) return;
-    if (outcome === 'describe' || outcome === 'branch') {
-      if (chat.localOutcome?.result !== 'unresolved') return;
-      if (outcome === 'branch') {
-        if (!capabilities.features.branches) return;
-        handleBranchConversation();
-      } else {
-        setStarter({ conversationId: chat.id, answer: id, hint: 'Which step failed? Include any error code and what you saw.' });
-        textFieldRef.current?.querySelector('textarea')?.focus({ preventScroll: true });
-      }
-      if (!clock.next) reportClientEvent('message_feedback', { eventId: `next.${clock.turnId}`, outcome });
-      clock.next = true;
-      return;
-    }
-    if (clock.voted) return;
-    if (outcome === 'prompt_shown') {
-      if (!clock.shown) reportClientEvent('message_feedback', { eventId: `shown.${clock.turnId}`, outcome });
-      clock.shown = true;
-      return;
-    }
-    clock.voted = true;
-    setLastAnswer(previous => previous?.messageId === id ? { ...previous, outcome } : previous);
-    // Keep the label local without advancing the transcript or sync clocks.
-    setConversations(previous => {
-      const chat = previous[clock.conversation];
-      if (!chat || latestAnswer(chat.messages)?.id !== id) return previous;
-      return { ...previous, [chat.id]: { ...chat, localOutcome: { messageId: id, result: outcome } } };
-    });
-    // A separate deduplication key lets the same reply be helpful and still
-    // unresolved. Only this session knows the originating build and timing.
-    reportClientEvent('message_feedback', {
-      eventId: `resolution.${clock.turnId}`,
-      outcome,
-      durationMs: clock.completedMs,
-      value: clock.firstFrameMs === undefined ? undefined : clock.firstFrameMs / 1000,
-    });
-    setAnnouncement('Thank you for reporting the outcome.');
-  }, [capabilities.features.branches, handleBranchConversation]);
 
   const handleMenuUsage = useCallback(() => {
     void handleUsageCommand(currentConversationIdRef.current, { clearComposer: false });
@@ -5363,9 +5313,6 @@ const ChatSession = ({
                           onFeedback={handleSubmitFeedback}
                           answerContext={recent?.context}
                           onQuote={index > 0 ? askAbout : undefined}
-                          onAnswerAction={isLast && recent && recent.outcome !== 'resolved'
-                            && !isLoading && !showCaptcha ? recordOutcome : undefined}
-                          unresolved={recent?.outcome === 'unresolved'}
                           onCopyPermalink={handleCopyMessagePermalink}
                         />
                         {relatedApproaches.length > 0 && (
@@ -5552,7 +5499,7 @@ const ChatSession = ({
           onStartListening={handleStartListening}
           onStopListening={finishListening}
           placeholder={isNewChat ? 'Describe the problem or paste an error' : 'Reply'}
-          starterHint={starter?.answer || (isNewChat && showExamples) ? starterHint : undefined}
+          starterHint={isNewChat && showExamples ? starterHint : undefined}
           onDismissStarter={dismissStarter}
           textFieldRef={textFieldRef}
           attachmentControls={attachmentControls}

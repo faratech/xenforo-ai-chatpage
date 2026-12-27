@@ -6,7 +6,7 @@ const atCenter = node => {
   return node.contains(globalThis.document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
 };
 
-async function draftAndOutcome(browser, origin, fixturePage) {
+async function draftAndRating(browser, origin, fixturePage) {
   const { context, errors } = await prepare(browser, { mobile: true, viewport: { width: 390, height: 844 } });
   try {
     const page = await fixturePage(context);
@@ -41,19 +41,14 @@ async function draftAndOutcome(browser, origin, fixturePage) {
     await input.press('Enter');
     await page.waitForFunction(() => globalThis.chatLab.events.some(e => e.event === 'chat_first_frame'));
     const answer = page.locator('[role=log] article').last();
-    const outcome = answer.getByRole('button', { name: 'Solved my problem' });
-    await outcome.waitFor();
-    assert(await outcome.evaluate(atCenter), 'Outcome action was clipped');
-    await outcome.click();
-    const { events, tokens, requests } = await page.evaluate(() => globalThis.chatLab);
-    const votes = events.filter(e => e.event === 'message_feedback' && e.outcome !== 'prompt_shown');
-    const completion = events.find(e => e.event === 'chat_completed');
-    const frame = events.find(e => e.event === 'chat_first_frame');
-    assert.equal(votes.length, 1);
-    assert.equal(votes[0].outcome, 'resolved');
-    assert.equal(votes[0].duration_ms, completion.duration_ms);
-    assert.equal(votes[0].event_id, 'resolution.' + completion.event_id);
-    assert(Math.abs(votes[0].value * 1000 - frame.duration_ms) <= 1);
+    const helpful = answer.getByRole('button', { name: 'Helpful', exact: true });
+    await helpful.waitFor();
+    assert(await helpful.evaluate(atCenter), 'Helpful button was clipped');
+    await helpful.click();
+    await answer.locator('[aria-label="Helpful"][aria-pressed="true"]').waitFor();
+    const { events, tokens, requests, ratings } = await page.evaluate(() => globalThis.chatLab);
+    assert.deepEqual(ratings, ['up']);
+    assert.deepEqual(events.filter(e => e.event === 'message_feedback').map(e => e.outcome), ['up']);
     assert(!JSON.stringify(events).includes('0x80070005'));
     assert.deepEqual(tokens.map(entry => entry.message), [initial]);
     assert(!requests.includes('upload'));
@@ -61,14 +56,15 @@ async function draftAndOutcome(browser, origin, fixturePage) {
     await page.reload();
     await page.locator(composer).waitFor();
     await page.getByRole('button', { name: 'Open chat history' }).click();
-    await page.getByText('Solved', { exact: true }).waitFor();
+    await page.getByRole('searchbox', { name: 'Search chat history' }).waitFor();
+    assert.equal(await page.getByText(/^(Solved|Unresolved)$/).count(), 0);
     assert.equal(await page.evaluate(() => globalThis.chatLab.tokens.length), 0);
     assert(!await page.evaluate(() => globalThis.chatLab.events.some(e => e.event === 'message_feedback')));
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 }
 
-async function memberOutcome(browser, origin, fixturePage) {
+async function memberRating(browser, origin, fixturePage) {
   const { context, errors } = await prepare(browser, { member: true });
   try {
     const page = await fixturePage(context);
@@ -85,17 +81,24 @@ async function memberOutcome(browser, origin, fixturePage) {
       writes: globalThis.chatLab.requests.filter(action => action === 'upsertSavedConversation').length,
       time: globalThis.chatLab.saved[0].updated_at,
     }));
-    await page.getByRole('button', { name: 'Still unresolved' }).click();
-    await page.getByText('Unresolved', { exact: true }).waitFor();
-    // A label-only change must not turn into a delayed cloud save.
+    assert.equal(await page.getByText(/Solved my problem|Still unresolved/).count(), 0);
+    const draft = 'Which stories cover Windows 11?';
+    await input.fill(draft);
+    await input.evaluate(el => el.setSelectionRange(6, 13));
+    await page.getByRole('button', { name: 'Not helpful', exact: true }).click();
+    await page.locator('[aria-label="Not helpful"][aria-pressed="true"]').waitFor();
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    assert.equal(await input.inputValue(), draft);
+    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [6, 13]);
+    // Rating an answer must never schedule another transcript write.
     await page.waitForTimeout(1350);
     const result = await page.evaluate(() => ({
       writes: globalThis.chatLab.requests.filter(action => action === 'upsertSavedConversation').length,
       time: globalThis.chatLab.saved[0].updated_at,
       sends: globalThis.chatLab.tokens.length,
-      outcomes: globalThis.chatLab.events.filter(e => e.event === 'message_feedback' && e.outcome !== 'prompt_shown').map(e => e.outcome),
+      outcomes: globalThis.chatLab.events.filter(e => e.event === 'message_feedback').map(e => e.outcome),
     }));
-    assert.deepEqual(result, { ...initial, sends: 1, outcomes: ['unresolved'] });
+    assert.deepEqual(result, { ...initial, sends: 1, outcomes: ['down'] });
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
 }
@@ -188,7 +191,7 @@ async function returnToAnswer(browser, origin, fixturePage) {
 }
 
 export async function checkChatNavigation(browser, origin, fixturePage) {
-  await draftAndOutcome(browser, origin, fixturePage);
-  await memberOutcome(browser, origin, fixturePage);
+  await draftAndRating(browser, origin, fixturePage);
+  await memberRating(browser, origin, fixturePage);
   await returnToAnswer(browser, origin, fixturePage);
 }

@@ -1220,7 +1220,7 @@ try {
         await check(browser, server.origin, fixturePage);
       }
       if (name === 'chromium') await readAloudLongAfterTap(launch, server.origin, fixturePage);
-      console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus, history restore, offline dialogs, keyboard controls, forum styles, printed sources, leaving a shared chat, reading aloud, reader scrolling, two tabs at rest, reading position, long chats, finished answers, small screens, typing on return, selection, outcomes and supplied files passed');
+      console.log(name, browser.version(), 'preloads, quota, progressive history, formatted stop, delayed startup, local file review, control hints, multi-tab drafts, CAPTCHA replay, CRLF streaming, focus, history restore, offline dialogs, keyboard controls, forum styles, printed sources, leaving a shared chat, reading aloud, reader scrolling, two tabs at rest, reading position, long chats, finished answers, small screens, typing on return, selection, one-click ratings and supplied files passed');
     } finally {
       await browser.close();
     }

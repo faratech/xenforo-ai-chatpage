@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Tooltip } from './Tooltip';
-import { latestAnswer } from '../services/localMessages';
 import { useCompactLayout } from './StartupPrimitives';
 import { BrandMark, Icon } from './icons';
 import type { Conversation, ConversationSidebarProps } from '../types';
@@ -184,8 +183,6 @@ function sameSidebar(previous: ConversationSidebarProps, next: ConversationSideb
     const b = after[i];
     return a === b || (a.id === b.id && a.title === b.title && a.updatedAt === b.updatedAt
       && a.messages === b.messages && a.lineage === b.lineage
-      && a.localOutcome?.messageId === b.localOutcome?.messageId
-      && a.localOutcome?.result === b.localOutcome?.result
       && a.pinnedAt === b.pinnedAt && a.archivedAt === b.archivedAt
       && Boolean(a.draft?.trim()) === Boolean(b.draft?.trim()));
   }));
@@ -889,9 +886,6 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
               const isCurrent = conversation.id === currentConversationId;
               const isSelected = selectedConversationIds.has(conversation.id);
               const resultIndex = resultIndexById.get(conversation.id) ?? 0;
-              const resultLabel = conversation.localOutcome
-                && conversation.localOutcome.messageId === latestAnswer(conversation.messages)?.id
-                ? (conversation.localOutcome.result === 'resolved' ? 'Solved' : 'Unresolved') : null;
               const secondaryLabel = normalizedQuery ? null
                 : conversation.lineage ? 'Alternate approach'
                   : conversation.archivedAt ? 'Archived'
@@ -929,7 +923,6 @@ export const ConversationSidebar = memo<ConversationSidebarProps>(({
                         <span className={isCurrent ? 'wf-sidebar-row-title is-current' : 'wf-sidebar-row-title'}>
                           {normalizedQuery ? highlightMatches(conversation.title, normalizedQuery) : conversation.title}
                         </span>
-                        {resultLabel && <div className="wf-sidebar-row-secondary">{resultLabel}</div>}
                         {normalizedQuery ? (
                           <div className="wf-sidebar-row-secondary is-search">
                             <span className="wf-sidebar-excerpt">

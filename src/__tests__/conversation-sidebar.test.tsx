@@ -130,6 +130,19 @@ afterEach(() => {
 });
 
 describe('ConversationSidebar search', () => {
+  it.each(['resolved', 'unresolved'] as const)('hides a legacy %s label and keeps the draft indicator', result => {
+    const row = conversation('updates', 'Windows Update', 'My question', {
+      draft: 'My next question',
+      localOutcome: { messageId: 'answer', result },
+    });
+    row.messages.push({ id: 'answer', role: 'ai', rawContent: 'Reply', status: 'complete', timestamp: Date.now() });
+    const { container } = render(<Harness conversations={[row]} />);
+    const desktop = within(container.querySelector<HTMLElement>('.MuiDrawer-docked')!);
+    expect(desktop.getByText('Draft saved')).toBeInTheDocument();
+    expect(desktop.queryByText(/^(Solved|Unresolved)$/)).not.toBeInTheDocument();
+    expect(row.localOutcome).toEqual({ messageId: 'answer', result });
+  });
+
   it('keeps draft labels, search hits and changed callbacks current across draft-only edits', () => {
     const row = conversation('one', 'Old title', 'Original body');
     const actions = {

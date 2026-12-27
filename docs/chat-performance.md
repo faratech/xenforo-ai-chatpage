@@ -184,28 +184,20 @@ percentiles from different populations cannot establish a bottleneck.
 
 ## Problem outcomes
 
-The last answer completed in the current session offers **Solved my problem**
-and **Still unresolved** directly below the reply. A selection records one
-`message_feedback` event with outcome `resolved` or `unresolved`. Its event
-key starts with `resolution.` before the server hashes it, so rating the
-answer up or down remains independent. The browser reuses the answer's
-completion duration in milliseconds and the first visible frame in seconds
-when available. Time spent reading or deciding does not contribute to either
-measurement. A missing frame is unknown.
+A successful thumb rating records a `message_feedback` event with outcome
+`up` or `down`. It describes how helpful the reader found the reply. It
+does not establish whether a problem was solved. Neither thumb asks the
+reader for a comment, changes the draft or sends another message. An
+explicit reply with a quote still records `quoted_send` in `chat_send_started`
+without including the passage in telemetry.
 
-The per-chat history label is stored locally with the final answer. A
-replacement, clear or deletion removes it. Reporting an outcome never
-submits a new question. The report uses existing events and makes no model request.
+### Historical reports
 
-The report uses the existing PHP event and outcome validation. Count only
-`resolved` and `unresolved` as votes. The same `message_feedback` family carries
-ratings (`up`, `down`), a first visible prompt (`prompt_shown`, key prefix
-`shown.`) and the first follow-up choice (`describe` or `branch`, prefix
-`next.`). The observer runs only for the eligible answer and ignores hidden tabs.
-New follow-up counters in `chat_send_started` distinguish an explicit
-`quoted_send` from a `described_send` made while the follow-up hint is active.
-A quote takes precedence when both apply. These events contain no quoted
-passage, diagnostic name, conversation ID, or error text.
+The report below supports builds that asked readers whether an answer
+solved their problem. It counts only `resolved` and `unresolved` as resolution
+votes. Builds with thumbs alone emit no resolution votes, prompt exposures
+(`prompt_shown`), follow-up choices (`describe` or `branch`) or `described_send`
+events. Old browser data can retain a previous outcome without displaying it.
 
 `votes_per_shown_prompt` compares independent counts for the selected build
 and window. It is null without recorded exposures and can exceed one if

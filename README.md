@@ -14,10 +14,9 @@ highlight the passage and choose **Ask about selection**. The same command
 in **Message actions** opens a keyboard-selectable copy. You can remove the
 quote before sending. The quote preview is temporary and stays out of saved drafts.
 
-The latest completed reply offers **Solved my problem** and **Still unresolved**.
-An unresolved vote offers a follow-up or, where available, a separate branch.
-Voting leaves the composer untouched. The history label belongs to the current
-browser and chat identity. See [outcomes and timing](docs/chat-performance.md#problem-outcomes).
+Use the **Helpful** or **Not helpful** thumb to rate a reply in one click.
+Choose the other thumb to change your rating. Neither action opens a form,
+changes your draft, or sends a follow-up.
 
 This repository contains the frontend only. It does not contain a XenForo
 add-on, XenForo templates, or the production `chat.php` / `tts.php` backends.
@@ -341,7 +340,7 @@ All commands are the `scripts` in `package.json`; there are no others.
 | `npm run test:browser` | Browser smoke and chat regressions | Chromium tests with synthetic API/SSE responses, including multi-tab drafts, delayed verification and restored history. |
 | `npm run test:browsers` | Chat regressions across three engines | Run the same recovery cases in Chromium, Firefox and WebKit. Install the matching Playwright browser binaries first. |
 | `npm run measure:chat` | `node scripts/measure-chat.mjs` | [Compare local production builds](docs/chat-performance.md) with synthetic startup, first-action, memory, typing and streaming workloads. |
-| `npm run report:outcomes` | `node scripts/report-chat-outcomes.mjs` | [Aggregate optional outcomes and speed](docs/chat-performance.md#problem-outcomes) for one release using a read-only event projection. |
+| `npm run report:outcomes` | `node scripts/report-chat-outcomes.mjs` | [Review historical problem outcomes and timing](docs/chat-performance.md#problem-outcomes) for one release using a read-only event projection. |
 | `npm run test:public` | Node's test runner | Offline evaluation, outcome reporting and embedded startup tests for a public checkout. |
 | `npm run test:retrieval` | `node scripts/evaluate-chat-retrieval.mjs` | [Validate the 40-case corpus or compare reviewed retrieval trials](docs/chat-retrieval.md). |
 | `npm run test:ops` | `node --test scripts/__tests__/*.node.mjs` | Node tests for the ops/eval scripts. |

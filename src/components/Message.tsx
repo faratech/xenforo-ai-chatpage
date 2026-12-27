@@ -562,60 +562,6 @@ function StreamingMarkdown({ content }: { content: string }) {
   );
 }
 
-// Only the latest eligible answer mounts an observer. A long answer can
-// finish well before its footer reaches the reader.
-function AnswerActions({ id, action, unresolved, canBranch, menu }: {
-  id: string;
-  action: NonNullable<MessageProps['onAnswerAction']>;
-  unresolved?: boolean;
-  canBranch: boolean;
-  menu: React.RefObject<HTMLButtonElement | null>;
-}) {
-  const row = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (unresolved || !row.current || typeof IntersectionObserver === 'undefined') return;
-    const element = row.current;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting || document.hidden) return;
-      observer.disconnect();
-      document.removeEventListener('visibilitychange', observe);
-      action(id, 'prompt_shown');
-    });
-    function observe() {
-      observer.disconnect();
-      if (!document.hidden) observer.observe(element);
-    }
-    observe();
-    document.addEventListener('visibilitychange', observe);
-    return () => {
-      observer.disconnect();
-      document.removeEventListener('visibilitychange', observe);
-    };
-  }, [action, id, unresolved]);
-
-  return (
-    <div className="wf-row wf-outcome" ref={row} role="group" aria-label={unresolved ? 'Next steps' : 'Did this solve your problem?'}>
-      <button type="button" className="wf-btn wf-btn-sm wf-btn-outlined"
-        onClick={() => {
-          if (!unresolved) menu.current?.focus({ preventScroll: true });
-          action(id, unresolved ? 'describe' : 'resolved');
-        }}>
-        {!unresolved && <Icon name="check" size={16} />}
-        {unresolved ? 'Tell us what happened' : 'Solved my problem'}
-      </button>
-      {(!unresolved || canBranch) && (
-        <button type="button" className="wf-btn wf-btn-sm" onClick={event => {
-          if (event.detail > 1) return;
-          if (!unresolved) row.current?.querySelector('button')?.focus({ preventScroll: true });
-          action(id, unresolved ? 'branch' : 'unresolved');
-        }}>
-          {unresolved ? 'Try another approach' : 'Still unresolved'}
-        </button>
-      )}
-    </div>
-  );
-}
-
 /**
  * Message Component — WindowsForum "Ask the AI" bubble layout.
  * User messages are right-aligned neutral bubbles; answers are plain text with
@@ -640,10 +586,8 @@ export const Message = memo<MessageComponentProps>(({ msg,
   feedback,
   feedbackPending = false,
   onFeedback,
-  onAnswerAction,
   answerContext,
   onQuote,
-  unresolved,
   onCopyPermalink,
 }) => {
   const isUser = msg.role === 'user';
@@ -654,8 +598,6 @@ export const Message = memo<MessageComponentProps>(({ msg,
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [actionAnnouncement, setActionAnnouncement] = useState('');
   const [selectedImage, setSelectedImage] = useState<{ src: string; alt: string } | null>(null);
-  const [feedbackDialogOpen, setFeedbackDialogOpen] = useState(false);
-  const [feedbackReason, setFeedbackReason] = useState('');
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const usesSourcePanel = use(SourcePanelContext);
   const [sourcePanelOpen, setSourcePanelOpen] = useState(false);
@@ -672,7 +614,6 @@ export const Message = memo<MessageComponentProps>(({ msg,
   const editInputRef = useRef<HTMLTextAreaElement | null>(null);
   const editFieldId = useId();
   const editHelpId = useId();
-  const [overlaysMounted, setOverlaysMounted] = useState(false);
   const actionsMenuWrapRef = useRef<HTMLDivElement | null>(null);
 
   useLayoutEffect(() => {
@@ -824,7 +765,10 @@ export const Message = memo<MessageComponentProps>(({ msg,
 
   const closeSourcePanel = useCallback(() => {
     setSourcePanelOpen(false);
-    requestAnimationFrame(() => sourceTriggerRef.current?.focus());
+    requestAnimationFrame(() => {
+      // Leave focus alone if the reader already moved on to the composer.
+      if (document.activeElement === document.body) sourceTriggerRef.current?.focus();
+    });
   }, []);
 
   useEffect(() => {
@@ -929,7 +873,6 @@ export const Message = memo<MessageComponentProps>(({ msg,
 
     const image = target.closest<HTMLImageElement>('img.wf-answer-image');
     if (image) {
-      setOverlaysMounted(true);
       setSelectedImage({ src: image.currentSrc || image.src, alt: image.alt || 'Answer image' });
     }
   }, [focusSource, msg.turnId]);
@@ -939,7 +882,6 @@ export const Message = memo<MessageComponentProps>(({ msg,
     const target = event.target;
     if (!(target instanceof HTMLImageElement) || !target.classList.contains('wf-answer-image')) return;
     event.preventDefault();
-    setOverlaysMounted(true);
     setSelectedImage({ src: target.currentSrc || target.src, alt: target.alt || 'Answer image' });
   }, []);
 
@@ -1050,37 +992,23 @@ export const Message = memo<MessageComponentProps>(({ msg,
         </IdleAction>
       )}
 
-      {!isUser && msg.responseId && msg.turnId && onFeedback && (
-        <>
-          <Tooltip title="Helpful">
+      {!isUser && msg.responseId && msg.turnId && onFeedback && (['up', 'down'] as const).map(rating => {
+        const label = rating === 'up' ? 'Helpful' : 'Not helpful';
+        return (
+          <Tooltip key={rating} title={label}>
             <button
               type="button"
               className="wf-icon-btn"
-              aria-label="Helpful"
-              aria-pressed={feedback === 'up'}
+              aria-label={label}
+              aria-pressed={feedback === rating}
               disabled={feedbackPending}
-              onClick={() => { void onFeedback(msg.id, 'up'); }}
+              onClick={() => { if (feedback !== rating) void onFeedback(msg.id, rating); }}
             >
-              <Icon name="thumbUp" />
+              <Icon name={rating === 'up' ? 'thumbUp' : 'thumbDown'} />
             </button>
           </Tooltip>
-          <Tooltip title="Not helpful">
-            <button
-              type="button"
-              className="wf-icon-btn"
-              aria-label="Not helpful"
-              aria-pressed={feedback === 'down'}
-              disabled={feedbackPending}
-              onClick={() => {
-                setOverlaysMounted(true);
-                setFeedbackDialogOpen(true);
-              }}
-            >
-              <Icon name="thumbDown" />
-            </button>
-          </Tooltip>
-        </>
-      )}
+        );
+      })}
 
       {(onCopyPermalink || canQuote
         || (isUser && (isLastUserMessage || canBranch) && !isBusy)
@@ -1252,10 +1180,6 @@ export const Message = memo<MessageComponentProps>(({ msg,
             )}
           </AssistantCard>
         )}
-        {onAnswerAction && !isEditing && !isUser && !isStreaming && msg.status === 'complete' && (
-          <AnswerActions id={msg.id} action={onAnswerAction} menu={actionsButtonRef}
-            unresolved={unresolved} canBranch={canBranch} />
-        )}
       </div>
       <div className="wf-sr-only" role="status" aria-live="polite">{actionAnnouncement}</div>
     </article>
@@ -1276,19 +1200,9 @@ export const Message = memo<MessageComponentProps>(({ msg,
       sourcePanelHost,
     )}
 
-    {overlaysMounted && (
+    {selectedImage && (
       <Suspense fallback={null}>
-        <MessageOverlays
-          msgId={msg.id}
-          feedbackPending={feedbackPending}
-          onFeedback={onFeedback}
-          selectedImage={selectedImage}
-          onCloseImage={() => setSelectedImage(null)}
-          feedbackDialogOpen={feedbackDialogOpen}
-          onCloseFeedbackDialog={() => setFeedbackDialogOpen(false)}
-          feedbackReason={feedbackReason}
-          onChangeFeedbackReason={setFeedbackReason}
-        />
+        <MessageOverlays selectedImage={selectedImage} onCloseImage={() => setSelectedImage(null)} />
       </Suspense>
     )}
     </>

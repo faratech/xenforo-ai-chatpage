@@ -549,7 +549,6 @@
   #react-chat-container .wf-source-panel-host,
   #react-chat-container .wf-chat-header,
   #react-chat-container .wf-supplied,
-  #react-chat-container .wf-outcome,
   #react-chat-container .message-actions,
   #react-chat-container .wf-input-area,
   #react-chat-container .wf-chat-ad { display: none !important; }
@@ -833,20 +832,8 @@
   gap: 8px;
   margin-top: 8px;
 }
-#react-chat-container .wf-row.wf-outcome {
-  margin-top: 8px;
-  gap: 4px;
-  flex-wrap: nowrap;
-}
-#react-chat-container .wf-outcome .wf-btn {
-  padding-inline: 5px;
-  min-height: 34px;
-  text-wrap: balance;
-  text-align: center;
-}
 @media (pointer: coarse) {
-  #react-chat-container .wf-btn.wf-ask,
-  #react-chat-container .wf-outcome .wf-btn { min-height: 44px; }
+  #react-chat-container .wf-btn.wf-ask { min-height: 44px; }
 }
 #react-chat-container .wf-msg-time {
   color: var(--wf-muted);

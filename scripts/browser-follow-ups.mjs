@@ -30,9 +30,8 @@ export async function followUps(browser, origin, openPage, member) {
     await input.fill('Check my build');
     await input.press('Enter');
     const answer = page.locator('[role=log] article').last();
-    const unresolved = answer.getByRole('button', { name: 'Still unresolved' });
-    await unresolved.waitFor();
-    await page.waitForFunction(() => globalThis.chatLab.events.some(e => e.outcome === 'prompt_shown'));
+    await answer.getByRole('button', { name: 'Helpful', exact: true }).waitFor();
+    assert.equal(await page.getByText(/Solved my problem|Still unresolved|Tell us what happened|Try another approach/).count(), 0);
     if (member) {
       await answer.getByText(/Only part/).waitFor();
       await answer.getByRole('button', { name: /1 source.*1 file supplied/ }).click();
@@ -43,17 +42,13 @@ export async function followUps(browser, origin, openPage, member) {
       assert.equal(await panel.getByRole('link').count(), 1);
       assert(!/att_2222/.test(await panel.innerText()));
       await panel.getByRole('button', { name: 'Close sources' }).click();
+      await page.waitForFunction(() => globalThis.document.activeElement?.classList.contains('wf-sources-trigger'));
     }
     const draft = 'Where is this setting?';
     await input.fill(draft);
-    await input.evaluate(field => field.setSelectionRange(2, 6));
-    await unresolved.click();
-    await answer.getByRole('button', { name: 'Tell us what happened' }).click();
-    await page.getByText(/Which step failed/).waitFor();
-    assert(await input.evaluate(field => field === globalThis.document.activeElement));
     assert.equal(await input.inputValue(), draft);
-    assert.deepEqual(await input.evaluate(field => [field.selectionStart, field.selectionEnd]), [2, 6]);
-    await page.getByRole('button', { name: 'Dismiss suggestion' }).click();
+    await input.evaluate(field => field.setSelectionRange(2, 6));
+    await page.waitForFunction(sel => globalThis.document.querySelector(sel).selectionStart === 2, composer);
     await answer.locator('strong').first().evaluate(node => {
       const range = globalThis.document.createRange();
       range.selectNodeContents(node);
@@ -88,8 +83,7 @@ export async function followUps(browser, origin, openPage, member) {
       stored: globalThis.localStorage.getItem(globalThis.chatLab.key),
     }));
     assert.equal(before.sends, 1);
-    assert.equal(before.votes.filter(x => x === 'prompt_shown').length, 1);
-    assert.equal(before.votes.filter(x => x === 'unresolved').length, 1);
+    assert.deepEqual(before.votes, []);
     assert(!/Where is this|Windows Update|reviewed.txt|att_22/.test(before.events));
     assert(!/history_truncated|recovery_used|Only part of|included_attachment_ids|> Windows Update/.test(before.stored));
     await input.press('Enter');

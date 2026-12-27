@@ -286,13 +286,13 @@ describe('file and source boundaries', () => {
     expect(field.value).not.toMatch(/Wrap|Copy|Download|https:|\*\*|```/);
   });
 
-  it.each(['interrupted', 'stopped', 'sending', 'failed'] as const)('excludes %s rows from quoting and voting', status => {
+  it.each(['interrupted', 'stopped', 'sending', 'failed'] as const)('excludes incomplete %s rows from quoting and rating', status => {
     const { container } = renderMessage({
       msg: { id: 'unfinished', role: 'ai', rawContent: 'Partial', status, timestamp: 1 },
-      isStreaming: status === 'sending', onQuote: vi.fn(), onAnswerAction: vi.fn(),
+      isStreaming: status === 'sending', onQuote: vi.fn(),
     });
     expect(container.querySelector('[data-wf-answer]')).toBeNull();
-    expect(screen.queryByText('Still unresolved')).toBeNull();
+    expect(screen.queryByRole('button', { name: /helpful/i })).toBeNull();
     if (status !== 'sending') fireEvent.click(screen.getByLabelText('Message actions'));
     expect(screen.queryByText('Ask about selection')).toBeNull();
   });

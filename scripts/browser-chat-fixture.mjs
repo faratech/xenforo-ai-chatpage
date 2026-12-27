@@ -230,6 +230,13 @@ export async function prepare(browser, {
         (lab.deleted ??= []).push(request.client_conversation_id);
         return reply({ success: true });
       }
+      if (action === 'submitChatFeedback') {
+        if (request.expected_identity_id !== '1'.repeat(64) || request._xfToken !== 'synthetic'
+          || !['up', 'down'].includes(request.rating) || !request.turn_id || !request.response_id || 'reason' in request)
+          throw new Error('Unexpected feedback payload');
+        (lab.ratings ??= []).push(request.rating);
+        return reply({ success: true, feedback: { rating: request.rating } });
+      }
       if (action === 'clientTelemetry') { lab.events.push(request); return reply({ success: true }); }
       if (!message) throw new Error('Unexpected chat action ' + action);
       if (lab.restoreProvider) {
@@ -245,7 +252,7 @@ export async function prepare(browser, {
       }
       const headers = { 'content-type': 'text/event-stream' };
       if (!streaming) {
-        const frame = 'data: {"type":"response.output_text.delta",\r\ndata: "delta":"Success 🌍"}\r\n\r\ndata: {"type":"chat.stream.completed"}\r\n\r\n';
+        const frame = 'data: {"type":"response.output_text.delta",\r\ndata: "delta":"Success 🌍"}\r\n\r\ndata: {"type":"chat.stream.completed","response_id":"resp_synthetic"}\r\n\r\n';
         const bytes = new TextEncoder().encode(frame);
         return new Response(new ReadableStream({ start(controller) {
           for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
@@ -272,7 +279,7 @@ export async function prepare(browser, {
               return;
             }
             if (i === (chunks?.length ?? 32)) {
-              emit({ type: 'chat.stream.completed' });
+              emit({ type: 'chat.stream.completed', response_id: 'resp_synthetic' });
               controller.close();
               return;
             }

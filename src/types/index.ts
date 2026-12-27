@@ -75,7 +75,7 @@ export interface Conversation {
   draft?: string;
   /** Merge clock for drafts; does not reorder the conversation history. */
   draftUpdatedAt?: number;
-  /** Device-only result for the current final answer. Never part of the transcript. */
+  /** Legacy local outcome kept for older tabs. Never part of the transcript. */
   localOutcome?: { messageId: string; result: 'resolved' | 'unresolved' };
   /** Optimistic-lock metadata for authenticated cloud history. */
   cloudRevision?: number;
@@ -258,8 +258,6 @@ export interface UsageData {
   premium_daily_allowance?: number;
 }
 
-export type AnswerAction = 'prompt_shown' | 'resolved' | 'unresolved' | 'describe' | 'branch';
-
 export interface MessageProps {
   msg: Message;
   userAvatar: string;
@@ -279,10 +277,8 @@ export interface MessageProps {
   onStopSpeaking?: () => void;
   feedback?: 'up' | 'down';
   feedbackPending?: boolean;
-  onFeedback?: (messageId: string, rating: 'up' | 'down', reason?: string) => Promise<void> | void;
+  onFeedback?: (messageId: string, rating: 'up' | 'down') => Promise<void> | void;
   answerContext?: AnswerContext;
-  onAnswerAction?: (messageId: string, action: AnswerAction) => void;
-  unresolved?: boolean;
   onQuote?: (id: string, text: string) => boolean;
 }
 

@@ -12,15 +12,17 @@ Entries record *why* a change was needed where that is not recoverable from the
 diff. Several of the causes below were expensive to find and are invisible in
 the markup.
 
-## Unreleased
+## 2026-12-27 — Answer feedback and follow-ups
 
 - Highlight part of an answer to ask a follow-up. Keyboard users can choose
   **Ask about selection** in the message menu. A quote can contain up to 1,024
   UTF-8 bytes. Its plain-text prefix counts toward the 4,096-byte question limit.
   Removing the quote keeps the draft. Switching chats or reloading drops the
   unsent quote. Sending includes it in the ordinary transcript.
-- The latest completed answer offers two outcome buttons. Readers who are
-  still stuck can describe what happened or choose another approach.
+- Use either thumb to rate an answer in one click. Removed the resolution
+  question, follow-up prompts, comment form and history labels. Many chats
+  start with a request for information or code and have no problem to solve.
+- Closing Sources leaves focus in the reply box if you already moved there.
 - Sources distinguish cited links from files supplied to the model. A temporary
   notice explains when earlier chat history was restored or shortened.
 - Shared citation, download, form and request handling reduces JavaScript.
