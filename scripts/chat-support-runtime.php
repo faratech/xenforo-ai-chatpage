@@ -37,6 +37,7 @@ function wfChatSupportFlags(): array
                 ['1', 'true', 'yes', 'on'], true);
         }
     }
+    if (function_exists('wfWorkspaceFlags')) $flags = wfWorkspaceFlags($flags);
     return $flags;
 }
 
@@ -188,7 +189,8 @@ function wfChatSupportForkConversation(array $input, int $owner, $db): void
         $imageBytes = 0;
         foreach ($selected as $attachmentId) {
             $row = $db->fetchRow("SELECT * FROM openai_chatpage_attachments WHERE owner_user_id = ? AND attachment_id = ? AND status = 'ready' AND expires_at > ? FOR UPDATE", [$owner, $attachmentId, time()]);
-            if (!$row || (($row['client_conversation_id'] ?? null) !== $sourceId && !isset($referenced[$attachmentId]))) {
+            if (!$row || (($row['client_conversation_id'] ?? null) !== $sourceId && !isset($referenced[$attachmentId]))
+                || (function_exists('wfStagingPending') && wfStagingPending($db, $owner, $attachmentId))) {
                 throw new \InvalidArgumentException('An attachment is not available to the source conversation');
             }
             if (($row['client_conversation_id'] ?? null) !== null && $row['client_conversation_id'] !== $sourceId) throw new \InvalidArgumentException('An attachment belongs to another conversation');

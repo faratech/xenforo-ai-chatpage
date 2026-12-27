@@ -352,7 +352,8 @@ function suppliedFiles(details: MessageProps['msg']['details'], context: Message
   for (const item of details?.evidence ?? []) {
     if (item.kind !== 'diagnostic') continue;
     const lines = item.line_start && item.line_end ? ` · lines ${item.line_start}–${item.line_end}` : '';
-    files.set(item.attachment_id ?? item.id, fileName(item.title) + lines);
+    const pages = item.page_count ? ` · ${item.page_count} ${item.page_count === 1 ? 'page' : 'pages'}` : '';
+    files.set(item.attachment_id ?? item.id, fileName(item.title) + pages + lines);
   }
   return [...files.values()];
 }
@@ -614,6 +615,7 @@ export const Message = memo<MessageComponentProps>(({ msg,
   onFeedback,
   answerContext,
   onQuote,
+  onEditCopy,
   onCopyPermalink,
 }) => {
   const isUser = msg.role === 'user';
@@ -1000,6 +1002,14 @@ export const Message = memo<MessageComponentProps>(({ msg,
           {copyStatus === 'copied' ? <Icon name="check" /> : <Icon name="copy" />}
         </button>
       </Tooltip>
+
+      {!isUser && msg.status === 'complete' && onEditCopy && !isBusy && (
+        <Tooltip title="Edit a copy">
+          <button type="button" className="wf-icon-btn" onClick={() => onEditCopy(msg.rawContent)} aria-label="Edit a copy">
+            <Icon name="compose" />
+          </button>
+        </Tooltip>
+      )}
 
       {isUser && msg.status === 'failed' && !isBusy && (
         <IdleAction>

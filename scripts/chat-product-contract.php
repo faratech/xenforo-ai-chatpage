@@ -290,6 +290,17 @@ function wfChatProductNormalizeMessages($value, ?string &$error = null): ?array
             }
             $normalized['turnId'] = $turnId;
         }
+        // Only revision references can cross devices for a retry. Names, note
+        // contents and device properties remain outside the conversation.
+        $request = $message['details']['request'] ?? null;
+        if ($role === 'user' && is_array($request) && isset($request['generation'])
+            && function_exists('wfWorkspaceRef') && function_exists('wfChatTurnOptions')) {
+            $options = wfChatTurnOptions([
+                'options_version'=>2, 'reset_conversation'=>true,
+                'attachment_ids'=>array_column(is_array($message['attachments'] ?? null) ? $message['attachments'] : [], 'id'),
+            ] + $request, array_fill_keys(['workspace','staged_files','source_check','public_threads'], true));
+            if (isset($options['generation'])) $normalized['details'] = ['request'=>$options];
+        }
         if (isset($message['annotations'])) {
             if (!is_array($message['annotations']) || count($message['annotations']) > WF_CHAT_PRODUCT_MAX_ANNOTATIONS) {
                 $error = 'invalid_annotations';

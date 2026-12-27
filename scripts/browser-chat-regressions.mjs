@@ -9,6 +9,7 @@ import { finishedAnswerStaysPut, smallScreens, typeOnReturn } from './browser-sh
 import { checkChatNavigation } from './browser-ui-navigation.mjs';
 import { followUps } from './browser-follow-ups.mjs';
 import { checkChatModes } from './browser-chat-modes.mjs';
+import { checkWorkspace } from './browser-workspace.mjs';
 
 const server = await serve('dist', { preload: true });
 // Headless WebKit can report the system network as offline on loopback.
@@ -862,6 +863,9 @@ async function controlHints(browser) {
 
     // Keyboard focus must neither replace the original description nor leave
     // stale IDs when Escape dismisses the hint. Use real keyboard navigation.
+    // Move off the dismissed overlay before switching input modalities.
+    // Otherwise Firefox can dispatch the delayed pointerout during Tab.
+    await page.mouse.move(0, 0);
     await actions.evaluate(element => element.setAttribute('aria-describedby', 'wf-composer-help'));
     await actions.focus();
     await page.keyboard.press('Shift+Tab');
@@ -874,7 +878,6 @@ async function controlHints(browser) {
     assert.equal(await actions.getAttribute('aria-describedby'), 'wf-composer-help');
     await actions.evaluate(element => element.removeAttribute('aria-describedby'));
 
-    await page.mouse.move(0, 0);
     await actions.dispatchEvent('pointerdown', { pointerType: 'touch' });
     await tip.waitFor();
     await actions.dispatchEvent('pointerup', { pointerType: 'touch' });
@@ -1220,6 +1223,7 @@ try {
       await securityCheckRecovery(browser);
       await checkChatNavigation(browser, server.origin, fixturePage);
       await checkChatModes(browser, server.origin, fixturePage);
+      await checkWorkspace(browser, server.origin, fixturePage);
       await followUps(browser, server.origin, fixturePage, false);
       await followUps(browser, server.origin, fixturePage, true);
       await restoreHistory(browser);

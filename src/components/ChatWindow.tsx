@@ -72,6 +72,8 @@ import { announceCompletedConversation } from '../services/completionNotificatio
 import { writeClipboardText } from './managementDialogHelpers';
 import { DEFAULT_CHAT_CAPABILITIES, normalizeCapabilities, normalizeResponseDetails, type ChatCapabilities, type ChatResponseDetails } from '../services/supportContracts';
 import type { ThreadPreview, TurnOptions } from '../services/supportContracts';
+import type { Selection } from '../services/workspace';
+import { clearAccountStages, readStage, stageKey, useStagedFiles, writeStage } from '../services/stagedFiles';
 
 function lazyComponent<P extends object>(load: () => Promise<React.ComponentType<P>>, loadModule = loadLazyModule) {
   return React.lazy(() => loadModule(async () => ({ default: await load() })));
@@ -86,6 +88,7 @@ function lazyDialog<P extends object>(load: () => Promise<React.ComponentType<P>
 const ShareLinksDialog = lazyDialog(async () => (await import('./ShareLinksDialog')).ShareLinksDialog);
 const AccountDataDialog = lazyDialog(async () => (await import('./AccountDataDialog')).AccountDataDialog);
 const PreferencesDialog = lazyDialog(async () => (await import('./PreferencesDialog')).PreferencesDialog);
+const WorkspaceDialog = lazyDialog(async () => (await import('./WorkspaceDialog')).WorkspaceDialog);
 const ExportConversationDialog = lazyDialog(async () => (await import('./ExportConversationDialog')).ExportConversationDialog);
 const ExportConversationCollectionDialog = lazyDialog(async () => (await import('./ExportConversationCollectionDialog')).ExportConversationCollectionDialog);
 // A failed optional import must leave the composer, drafts and active stream
@@ -570,6 +573,18 @@ const telemetryErrorCode = (error: unknown): string => {
   if (error instanceof StreamCancelledError) return 'stream_cancelled';
   return error instanceof Error ? error.name : 'unknown_error';
 };
+
+function retryRequest(message: Message) {
+  const request = message.details?.request;
+  if (!request?.file_intent) return request;
+  if (!message.attachments?.length) {
+    const rest = { ...request };
+    delete rest.file_intent;
+    if (!rest.user_context) delete rest.generation;
+    return Object.keys(rest).length ? rest : undefined;
+  }
+  return request.file_intent === 'staged' && message.turnId ? { ...request, file_intent: message.turnId } : request;
+}
 
 const noopEdit = (_id: string, _content: string) => false;
 const noopRetry = (_id: string) => {};
@@ -1153,6 +1168,11 @@ const ChatSession = ({
   });
   const capabilities = checkedCapabilities ?? DEFAULT_CHAT_CAPABILITIES;
   const optionsReady = !!checkedCapabilities;
+  const workspaceGeneration = !isGuest && capabilities.features.workspace ? capabilities.workspace_generation : undefined;
+  const stageGeneration = !isGuest && capabilities.features.staged_files ? capabilities.workspace_generation : undefined;
+  const [workspace, openWorkspace] = useState<{ answer?: string; id?: string }>();
+  const [selection, setSelection] = useState<Selection>({});
+  const editCopy = useCallback((answer: string) => openWorkspace({ answer }), []);
   const [scope, setScope] = useState<TurnOptions['source_scope']>();
   const [thread, setThread] = useState<{ id: number; preview?: ThreadPreview; failed?: boolean } | undefined>(() =>
     initialChatState.thread ? { id: /^\d{1,10}$/.test(initialChatState.thread) ? Number(initialChatState.thread) : 0 } : undefined);
@@ -1161,6 +1181,8 @@ const ChatSession = ({
     setOptionChat(currentConversationId);
     setScope(undefined);
     setThread(undefined);
+    setSelection({});
+    openWorkspace(undefined);
   }
   const threadDenied = checkedCapabilities !== undefined && !capabilities.features.public_threads;
   useEffect(() => {
@@ -1733,10 +1755,25 @@ const ChatSession = ({
     });
   }, [startComposer]);
 
+  const currentComposerAttachments = useMemo(
+    () => composerAttachments[currentConversationId] ?? [],
+    [composerAttachments, currentConversationId],
+  );
+  const staging = useStagedFiles({
+    user: userId, chat: currentConversationId, generation: stageGeneration, online: isOnline,
+    fresh: currentConversation.composerOnly, busy: attachmentBusy || isLoading || showCaptcha || cloudSyncPaused,
+    files: currentComposerAttachments, apply: setComposerAttachmentsForConversation,
+  });
+
   /** Removes only the handles sent by this turn; later additions must survive. */
   const clearSentAttachments = useCallback((conversationId: string, sent: readonly MessageAttachment[]) => {
     if (!sent.length) return;
     const sentIds = new Set(sent.map(attachment => attachment.id));
+    if (stageGeneration) {
+      const key = stageKey(userId, conversationId);
+      const ids = readStage(key);
+      if (ids) writeStage(key, ids.filter(id => !sentIds.has(id)));
+    }
     setComposerAttachments(previous => {
       const remaining = (previous[conversationId] ?? []).filter(attachment => !sentIds.has(attachment.id));
       const next = { ...previous };
@@ -1745,7 +1782,7 @@ const ChatSession = ({
       composerAttachmentsRef.current = next;
       return next;
     });
-  }, []);
+  }, [stageGeneration, userId]);
 
   const deleteComposerAttachment = useCallback(async (
     conversationId: string,
@@ -2558,6 +2595,7 @@ const ChatSession = ({
   }, [retryPendingDeletions]);
 
   const handleDeleteConversation = useCallback((conversationId: string) => {
+    writeStage(stageKey(userId, conversationId), []);
     const deletedConversation = conversationsRef.current[conversationId];
     if (deletedConversation) void deleteCloudConversation(deletedConversation);
     const pendingAttachments = composerAttachmentsRef.current[conversationId] ?? [];
@@ -2614,7 +2652,7 @@ const ChatSession = ({
       }
       if (import.meta.env.DEV) console.error('Failed to delete server conversation; will retry:', error);
     });
-  }, [abortActiveTurn, cancelPendingCaptcha, deleteCloudConversation, persistScrollPositions, persistStore]);
+  }, [abortActiveTurn, cancelPendingCaptcha, deleteCloudConversation, persistScrollPositions, persistStore, userId]);
 
   const deleteConversations = useCallback((ids: readonly string[]) => {
     // Pick once for the whole batch. React may defer the row removals until
@@ -2717,7 +2755,10 @@ const ChatSession = ({
    * and tombstone every prior id so another open tab cannot merge deleted
    * history back into this one.
    */
-  const handleDeleteAllSavedDataSucceeded = useCallback(async () => {
+  const handleDeleteAllSavedDataSucceeded = useCallback(async (response: { workspace_generation?: string }) => {
+    if (response?.workspace_generation) {
+      setCapabilities(old => old && { ...old, workspace_generation: response.workspace_generation });
+    }
     stopListening();
     abortActiveTurn(false);
     cancelPendingCaptcha();
@@ -2735,6 +2776,7 @@ const ChatSession = ({
       // Saving merges the v4 history into what it writes. Remove it first.
       localStorage.removeItem(keys.legacyStoreV4);
       localStorage.removeItem(keys.legacyCurrentV4);
+      clearAccountStages(userId);
     } catch {
       throw new Error('Browser storage could not be cleared.');
     }
@@ -3463,6 +3505,7 @@ const ChatSession = ({
     // A turn can take the chat past OPENING_MESSAGES. It is open already.
     setHydratedConversationId(conversationId);
     startComposer(conversationId);
+    const logicalTurn = params.turnId ?? generateTurnId();
     const userMessage: Message = {
       id: messageId('_user'),
       role: 'user',
@@ -3470,6 +3513,7 @@ const ChatSession = ({
       timestamp: Date.now(),
       status: 'complete',
       ...(params.request ? { details: { request: params.request } } : {}),
+      ...(params.request?.file_intent ? { turnId: logicalTurn } : {}),
       ...(turnAttachments.length ? {
         attachments: turnAttachments.map(({ id, name, mime, size }) => ({ id, name, mime, size })),
       } : {}),
@@ -3504,7 +3548,7 @@ const ChatSession = ({
     const controller = new AbortController();
     const turn: ActiveTurn = {
       requestId,
-      turnId: params.turnId ?? generateTurnId(),
+      turnId: logicalTurn,
       conversationId,
       controller,
       userMessageId: userMessage.id,
@@ -3693,6 +3737,7 @@ const ChatSession = ({
       if (params.request && params.kind === 'send') {
         setScope(undefined);
         setThread(undefined);
+        setSelection({});
       }
       announceCompletedConversation();
       clearSentAttachments(conversationId, turnAttachments);
@@ -3732,7 +3777,8 @@ const ChatSession = ({
         setConversationDraft(conversationId, draft);
       };
       if (error instanceof APIError && params.request
-          && (error.code === 'thread_changed' || error.code === 'feature_unavailable' || error.code === 'unknown_action')) {
+          && ['thread_changed', 'feature_unavailable', 'unknown_action', 'workspace_changed', 'workspace_reset',
+            'staged_files_changed', 'attachment_unavailable', 'attachment_scope_mismatch'].includes(error.code ?? '')) {
         clearActiveTurn(requestId);
         updateConversationById(conversationId, () => ({
           messages: params.rollbackMessages ?? baseMessages, title: existingConversation.title,
@@ -3853,23 +3899,44 @@ const ChatSession = ({
     }
     const input = inputRef.current;
     if (thread && !thread.preview) return;
+    if (staging.blocked && !/^\/(clear|usage)$/i.test(input.trim())) {
+      setErrorMessage('Review staged files before sending.');
+      return;
+    }
     const request: TurnOptions = {};
     if (scope) request.source_scope = scope;
     if (thread?.preview) request.public_thread = { id: thread.id, revision: thread.preview.revision };
     const quote = /^\/(clear|usage)$/i.test(input.trim()) ? undefined : currentQuote;
     const content = (quote?.prefix ?? '') + input;
     const conversationId = currentConversationIdRef.current;
+    const attachments = composerAttachmentsRef.current[conversationId] ?? [];
+    if (attachments.some(file => file.expires_at <= Date.now()) && stageGeneration) {
+      staging.refresh();
+      return;
+    }
+    if (workspaceGeneration && (selection.device || selection.project)) {
+      request.generation = workspaceGeneration;
+      request.user_context = {};
+      for (const kind of ['device', 'project'] as const) {
+        const item = selection[kind];
+        if (item) request.user_context[kind] = { id: item.id, revision: item.revision };
+      }
+    }
+    if (stageGeneration && attachments.length) {
+      request.generation = stageGeneration;
+      request.file_intent = 'staged';
+    }
     await runTurn({
       conversationId,
       content,
       kind: 'send',
-      request: scope || thread ? request : undefined,
+      request: Object.keys(request).length ? request : undefined,
       quotedDraft: quote ? { quote, input } : undefined,
-      attachments: (composerAttachmentsRef.current[conversationId] ?? []).map(
+      attachments: attachments.map(
         ({ id, name, mime, size }) => ({ id, name, mime, size }),
       ),
     });
-  }, [currentQuote, runTurn, scope, thread]);
+  }, [currentQuote, runTurn, scope, thread, stageGeneration, workspaceGeneration, selection, staging]);
 
   useSecurityCheck(dialogs ? captchaAttempt : undefined, (pending, token) => {
     if (pendingCaptchaRef.current !== pending || currentConversationIdRef.current !== pending.params.conversationId) return;
@@ -4024,6 +4091,7 @@ const ChatSession = ({
         // branched transcript keeps the visible text but cannot inherit those
         // handles as if they belonged to the new conversation.
         delete copy.attachments;
+        if (copy.details?.request?.generation) delete copy.details;
         return copy;
       }),
       createdAt: now,
@@ -4077,6 +4145,7 @@ const ChatSession = ({
       conversationId: conversation.id,
       content: newContent,
       kind: 'edit',
+      request: retryRequest(sourceMessage),
       baseMessages: conversation.messages.slice(0, index),
       rollbackMessages: conversation.messages,
       rollbackTitle: conversation.title,
@@ -4104,6 +4173,7 @@ const ChatSession = ({
       conversationId: conversation.id,
       content: sourceMessage.rawContent,
       kind: 'regenerate',
+      request: retryRequest(sourceMessage),
       baseMessages: conversation.messages.slice(0, lastUserIndex),
       rollbackMessages: conversation.messages,
       rollbackTitle: conversation.title,
@@ -4118,11 +4188,15 @@ const ChatSession = ({
     const index = conversation.messages.findIndex(message => message.id === id && message.role === 'user');
     if (index < 0) return;
     const sourceMessage = conversation.messages[index];
+    if (sourceMessage.attachments?.length && staging.blocked) {
+      setErrorMessage('Review staged files before retrying.');
+      return;
+    }
     void runTurn({
       conversationId: conversation.id,
       content: sourceMessage.rawContent,
       kind: 'retry',
-      request: sourceMessage.details?.request,
+      request: retryRequest(sourceMessage),
       // Ask again at the end: later questions and answers stay in the chat.
       baseMessages: conversation.messages.filter((_, at) => at !== index),
       rollbackMessages: conversation.messages,
@@ -4130,7 +4204,7 @@ const ChatSession = ({
       forceReset: true,
       attachments: sourceMessage.attachments?.map(attachment => ({ ...attachment })),
     });
-  }, [branchGuard, runTurn]);
+  }, [branchGuard, runTurn, staging.blocked]);
 
   useEffect(() => () => {
     keepListeningRef.current = false;
@@ -4354,7 +4428,10 @@ const ChatSession = ({
     // Bind the tray to its rendered conversation. A response may arrive after
     // selection changed synchronously but before React cleans up the old tray.
     setComposerAttachmentsForConversation(currentConversationId, attachments);
-  }, [currentConversationId, setComposerAttachmentsForConversation]);
+    if (stageGeneration && tombstonesRef.current[currentConversationId] === undefined) {
+      writeStage(stageKey(userId, currentConversationId), attachments.map(item => item.id));
+    }
+  }, [currentConversationId, setComposerAttachmentsForConversation, stageGeneration, userId]);
   const handleRemoveComposerAttachment = useCallback((attachment: ChatAttachment) => (
     deleteComposerAttachment(currentConversationId, attachment)
   ), [currentConversationId, deleteComposerAttachment]);
@@ -4979,10 +5056,6 @@ const ChatSession = ({
     && !saveWarning(currentConversation) && !currentConversation.clearPending
     && Boolean(currentConversation.cloudRevision)
     && currentConversation.cloudSyncedLocalUpdatedAt === currentConversation.updatedAt;
-  const currentComposerAttachments = useMemo(
-    () => composerAttachments[currentConversationId] ?? [],
-    [composerAttachments, currentConversationId],
-  );
   const attachmentControls = useMemo(() => isGuest ? undefined : (
     <React.Suspense fallback={(
       // Reserve the compact button footprint. A text placeholder here can
@@ -4996,11 +5069,13 @@ const ChatSession = ({
         signedIn
         conversationId={currentConversationId}
         attachments={currentComposerAttachments}
+        generation={stageGeneration}
+        pdfReview={capabilities.features.pdf_review}
         onChange={handleComposerAttachmentsChange}
         onBusyChange={handleAttachmentBusyChange}
         onRemoveAttachment={handleRemoveComposerAttachment}
         maxMessageBytes={MAX_MESSAGE_BYTES - (currentQuote ? byteLength(currentQuote.prefix) : 0)}
-        disabled={!optionsReady || isLoading || showCaptcha || !isOnline}
+        disabled={!optionsReady || isLoading || showCaptcha || !isOnline || (staging.blocked && staging.state !== 'missing')}
         diagnosticCapability={{
           enabled: capabilities.features.diagnostics,
           maxAttachments: capabilities.limits.max_attachments,
@@ -5024,6 +5099,9 @@ const ChatSession = ({
     optionsReady,
     showCaptcha,
     capabilities,
+    stageGeneration,
+    staging.state,
+    staging.blocked,
   ]);
   const localOnlyReason = !isGuest && saveWarning(currentConversation);
   const pausedElsewhere = !isGuest && !localOnlyReason && Object.values(conversations).some(saveWarning);
@@ -5255,6 +5333,7 @@ const ChatSession = ({
                 onTemporary();
               } : undefined}
               onPreferences={() => setPreferencesOpen(true)}
+              onWorkspace={workspaceGeneration && !showCaptcha ? () => openWorkspace({}) : undefined}
               onAccountData={() => setAccountDataOpen(true)}
               onClear={handleMenuClear}
               onDelete={() => requestDeleteConversation(currentConversationIdRef.current)}
@@ -5329,6 +5408,7 @@ const ChatSession = ({
                           onFeedback={handleSubmitFeedback}
                           answerContext={recent?.context}
                           onQuote={index > 0 ? askAbout : undefined}
+                          onEditCopy={index > 0 && capabilities.features.answer_editor && !isLoading && !showCaptcha ? editCopy : undefined}
                           onCopyPermalink={handleCopyMessagePermalink}
                         />
                         {relatedApproaches.length > 0 && (
@@ -5499,6 +5579,34 @@ const ChatSession = ({
           quote={currentQuote?.prefix}
           onRemoveQuote={removeQuote}
           selectionAction={<>
+            {(['device', 'project'] as const).map(kind => {
+              const chosen = selection[kind];
+              return chosen && <div key={kind} className="wf-composer-hint">
+                <button className="wf-btn wf-btn-sm" type="button" disabled={isLoading || showCaptcha}
+                  onClick={() => openWorkspace({ id: chosen.id })}>
+                  <Icon name={kind === 'device' ? 'install' : 'pin'} size={16} />
+                  {chosen.title} · This question
+                </button>
+                <button className="wf-icon-btn" aria-label={`Remove ${kind} context`} type="button" disabled={isLoading || showCaptcha}
+                  onClick={() => setSelection(current => ({ ...current, [kind]: undefined }))}><Icon name="close" size={16} /></button>
+              </div>;
+            })}
+            {stageGeneration && !isLoading && !attachmentBusy && !showCaptcha && staging.state !== 'ready' && staging.state !== 'checking' && (
+              <div className="wf-composer-hint" role="status">
+                {staging.state === 'reset' ? <>
+                  Your saved chat data changed. Reload to sync your workspace.
+                  <button type="button" className="wf-btn wf-btn-sm" onClick={() => { if (mayReloadChat()) window.location.reload(); }}>Reload chat</button>
+                </> : staging.state === 'failed' ? <>
+                  Could not verify files. Your draft is safe.
+                  <button type="button" className="wf-btn wf-btn-sm" onClick={staging.refresh}>Retry file check</button>
+                </> : <>
+                  {staging.state === 'storage' ? 'Files verified. Browser storage is full.' : 'A file was removed, used or expired. Attach it again or continue without it.'}
+                  <button type="button" className="wf-btn wf-btn-sm" onClick={staging.acknowledge}>
+                    {staging.state === 'storage' ? 'Dismiss' : 'Continue without missing files'}
+                  </button>
+                </>}
+              </div>
+            )}
             {thread && (
               <div className="wf-composer-hint">
                 <span>
@@ -5516,7 +5624,16 @@ const ChatSession = ({
             {messageModule && !isNewChat && !showCaptcha && !currentQuote
               && <messageModule.QuoteSelection key={currentConversationId} pane={messagesContainerRef} onQuote={askAbout} />}
           </>}
-          sourceControl={capabilities.features.source_check && (
+          sourceControl={<>
+            {workspaceGeneration && !showCaptcha && (
+              <Tooltip title="Use a device or project">
+                <button type="button" className="wf-icon-btn wf-work-open" aria-label="Use a device or project"
+                  disabled={isLoading || attachmentBusy} onClick={() => openWorkspace({})}>
+                  <Icon name="pin" size={17} />
+                </button>
+              </Tooltip>
+            )}
+            {capabilities.features.source_check && (
             <label className="wf-btn wf-btn-sm wf-scope">
               <Icon name="search" size={16} />
               <span>{scope === 'microsoft' ? 'Microsoft' : scope === 'forum' ? 'Forum' : 'Automatic'}</span>
@@ -5528,10 +5645,12 @@ const ChatSession = ({
                 <option value="forum">Find similar forum threads</option>
               </select>
             </label>
-          )}
+            )}
+          </>}
           setInput={handleComposerInput}
           isLoading={isLoading}
-          busyAction={thread && !thread.preview ? 'Review thread' : busyAction}
+          busyAction={thread && !thread.preview ? 'Review thread' : busyAction || (!isLoading && staging.blocked
+            ? staging.state === 'checking' ? 'Checking files…' : 'Review files' : undefined)}
           isListening={isListening}
           isSpeechRecognitionSupported={isSpeechRecognitionSupported}
           isMuted={isMuted}
@@ -5708,6 +5827,26 @@ const ChatSession = ({
             conversationRevision={currentCloudSynced ? currentConversation.cloudRevision : undefined}
             onShareCreated={() => setAnnouncement('A new share link was created. Its token is shown only in the share-links dialog.')}
           />
+        </React.Suspense>
+      )}
+
+      {workspace && (
+        <React.Suspense fallback={<div role="status">Opening workspace…</div>}>
+          <WorkspaceDialog initial={workspace} generation={workspaceGeneration} selection={selection} onSelection={setSelection}
+            onClose={() => openWorkspace(undefined)}
+            currentChat={currentConversationId}
+            onOpenChat={async (id, signal) => {
+              const saved = conversationsRef.current[id] ? undefined : (await ChatAPI.getSavedConversation(id, { signal })).conversation;
+              if (signal.aborted) return;
+              if (tombstonesRef.current[id] !== undefined || (saved && saved.id !== id)) throw new Error('This chat is unavailable.');
+              const chat = conversationsRef.current[id] ?? (saved && savedConversationToLocal(saved));
+              if (!chat) throw new Error('Refresh your chat history and try again.');
+              if (!conversationsRef.current[id]) {
+                setConversations(previous => enforceCapWithLocalTrim({ ...previous, [id]: chat }, id));
+              }
+              openWorkspace(undefined);
+              handleSelectConversation(id, true, chat);
+            }} />
         </React.Suspense>
       )}
 

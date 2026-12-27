@@ -125,7 +125,7 @@ export function savedHistories(conversations = histories(3, 9)) {
 
 export async function prepare(browser, {
   conversations, mobile = false, member = false, streaming = false, holdCapabilities = false, saved = [], modes = false,
-  holdIdentity = false, detailDelays = {}, forumReplay = false, allowWorker = false,
+  holdIdentity = false, detailDelays = {}, forumReplay = false, allowWorker = false, workspace = false,
   viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
 } = {}) {
   const context = await browser.newContext({
@@ -137,7 +137,7 @@ export async function prepare(browser, {
     // The browser's note that a resize is delivered one frame later.
     if (!e.message.startsWith('ResizeObserver loop')) errors.push(e.message);
   }));
-  await context.addInitScript(({ conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay, modes }) => {
+  await context.addInitScript(({ conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay, modes, workspace }) => {
     if (globalThis.top !== globalThis || globalThis.location.hostname !== (forumReplay ? 'windowsforum.com' : '127.0.0.1')) return;
     const user = member ? '42' : 'guest_lab';
     const key = 'chat_store:v5:' + user;
@@ -151,7 +151,10 @@ export async function prepare(browser, {
     const lab = globalThis.chatLab = { key, requests: [], tokens: [], events: [], attempts: [], details: [], saved };
     const capabilities = {
       success: true, version: 1, modes: ['chat'],
-      features: { branches: true, diagnostics: true, ...(modes ? { source_check: true, public_threads: true, temporary: true } : {}) },
+      ...(workspace && member ? { workspace_generation: '0' } : {}),
+      features: { branches: true, diagnostics: true, ...(modes ? { source_check: true, public_threads: true, temporary: true } : {}),
+        ...(workspace ? { answer_editor: true } : {}),
+        ...(workspace && member ? { workspace: true, staged_files: true, pdf_review: true } : {}) },
       limits: { max_attachments: 4, max_image_bytes: 8388608, max_text_file_bytes: 1048576, max_total_text_bytes: 131072, max_total_image_bytes: 10485760 },
     };
     globalThis.turnstile = {
@@ -162,6 +165,15 @@ export async function prepare(browser, {
     globalThis.fetch = async (url, options) => {
       if (forumReplay && !String(url).endsWith('/chat.php')) return browserFetch(url, options);
       if (!String(url).endsWith('/chat.php')) throw new Error('Unexpected fixture request');
+      if (workspace) {
+        const data = options.body instanceof FormData ? Object.fromEntries(options.body) : JSON.parse(options.body);
+        if (data.file) data.file = { name: data.file.name, text: await data.file.text(), size: data.file.size };
+        const result = await globalThis.workspaceFixture(data, options.headers?.['X-WF-Turn-Id']);
+        if (result) return new Response(result.stream ?? JSON.stringify(result.data), {
+          status: result.status ?? 200,
+          headers: { 'content-type': result.stream ? 'text/event-stream' : 'application/json' },
+        });
+      }
       if (options.body instanceof FormData) {
         lab.requests.push('upload');
         throw new Error('No upload expected in this fixture');
@@ -317,6 +329,6 @@ export async function prepare(browser, {
         },
       }), { headers });
     };
-  }, { conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay, modes });
+  }, { conversations, member, streaming, holdCapabilities, saved, holdIdentity, detailDelays, forumReplay, modes, workspace });
   return { context, errors };
 }

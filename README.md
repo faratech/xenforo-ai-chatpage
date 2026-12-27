@@ -32,6 +32,12 @@ Choose **Chat actions → Temporary chat** for a text-only conversation outside
 saved history. Ending it, changing accounts, reloading or leaving the page
 clears the in-memory thread. See [chat options and retention](docs/chat-options.md).
 
+Use the pin beside the composer or **Chat actions → My workspace** to save
+device details, group chats into projects, or reopen private answer copies.
+Choose **Edit a copy** under a completed answer to revise it without changing
+the chat. Members can also review PDF text and recover unsent attachments.
+See [Workspace and privacy](docs/chat-workspace.md) for limits and controls.
+
 This repository contains the frontend only. It does not contain a XenForo
 add-on, XenForo templates, or the production `chat.php` / `tts.php` backends.
 Those live on the XenForo host; this app expects them at the endpoints
@@ -184,6 +190,11 @@ Successful responses are JSON objects whose exact shapes are typed in
 | `previewChatThread` | Reads the public title, canonical link, excerpt count and revision for a numeric thread ID. |
 | `chatWithOptions` | Sends a question with a source selection, a public thread reference, or both. Returns an event stream. |
 | `temporaryChat` | Sends text and bounded history on the separate temporary route. Returns an event stream. |
+| `listChatItems` / `getChatItem` / `saveChatItem` / `deleteChatItem` | Read or change a member's device, project or answer copy at a specific revision. |
+| `listProjectChats` | Search saved titles and messages, optionally within a private project. |
+| `reviseChatCopy` | Request a streamed proposal using the current text, format and editing instruction. |
+| `extractChatPdf` | Extract text from an explicitly approved PDF for review. Returns pages. |
+| `stageChatAttachment` / `validateChatStaging` | Stage a reviewed file or image and revalidate a bounded list of opaque handles. |
 | `verifyCaptcha` | Body `{ action, token, expected_identity_id }`; returns `{ success }`. |
 | `clientTelemetry` | Fire-and-forget client events (also sent by `src/bootstrap.ts` on load failure). |
 | `clearConversation` / `deleteConversation` | Resets provider context or deletes the conversation. Context recovery preserves the account transcript. |
@@ -191,7 +202,7 @@ Successful responses are JSON objects whose exact shapes are typed in
 | `listSavedConversations` / `getSavedConversation` / `upsertSavedConversation` / `deleteSavedConversation` / `setSavedConversationState` | Saved-conversation CRUD with cursor paging and revision checks (`expected_revision`). |
 | `submitChatFeedback` | Per-response rating with `response_id` and `turn_id`. |
 | `uploadChatAttachment` | `multipart/form-data` upload (`file`, `_xfToken`); 60-second deadline. Not JSON. |
-| `deleteChatAttachment` | Deletes an uploaded attachment by `attachment_id`. |
+| `deleteChatAttachment` | Removes a pending file. A file already sent stays available for retry until expiry or account data deletion. |
 | `listConversationShares` / `createConversationShare` / `getConversationShare` / `revokeConversationShare` | Share-link lifecycle; `getConversationShare` takes only a `token`. |
 | `forkConversation` | Conversation branching. See [Diagnostics and branches](#diagnostics-and-branches). |
 | `exportSavedChatData` / `deleteAllSavedChatData` | Account data export and deletion. |

@@ -6,6 +6,10 @@ All three features are optional. A version 1 capability response can include
 payload, streaming terminal event, conversation and replay lifecycle. Servers
 must reject unknown actions before inspecting message text.
 
+When a member also selects a device, project or staged file, the combined
+request uses `options_version=2`. [Workspace and privacy](chat-workspace.md)
+describes the one-question behavior and the separate answer editor.
+
 ## Check a claim
 
 Choose a source in the composer, optionally after highlighting a passage and

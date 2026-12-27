@@ -10,7 +10,11 @@ export interface ConversationLineage {
 export interface ChatCapabilities {
   success: true;
   version: 1;
-  features: { diagnostics: boolean; branches: boolean; source_check?: true; public_threads?: true; temporary?: true };
+  features: {
+    diagnostics: boolean; branches: boolean; source_check?: true; public_threads?: true; temporary?: true;
+    workspace?: true; answer_editor?: true; staged_files?: true; pdf_review?: true;
+  };
+  workspace_generation?: string;
   limits: {
     max_attachments: number;
     max_image_bytes: number;
@@ -44,12 +48,16 @@ export interface ChatEvidence {
   published_at?: string;
   line_start?: number;
   line_end?: number;
+  page_count?: number;
   attachment_id?: string;
 }
 
 export interface TurnOptions {
   source_scope?: 'microsoft' | 'forum';
   public_thread?: { id: number; revision: string };
+  generation?: string;
+  file_intent?: string;
+  user_context?: Partial<Record<'device' | 'project', { id: string; revision: number }>>;
 }
 
 export interface ThreadPreview {
@@ -148,6 +156,7 @@ export const normalizeEvidence = (value: unknown): ChatEvidence[] => {
     }
     if (integer(item.line_start, 1_000_000) && item.line_start > 0) result.line_start = item.line_start;
     if (integer(item.line_end, 1_000_000) && item.line_end >= (result.line_start ?? 1)) result.line_end = item.line_end;
+    if (integer(item.page_count, 40) && item.page_count > 0) result.page_count = item.page_count;
     return [result];
   });
 };
@@ -162,11 +171,28 @@ export const normalizeResponseDetails = (value: unknown): ChatResponseDetails | 
       && typeof public_thread.revision === 'string' && /^[a-f0-9]{64}$/.test(public_thread.revision)) {
       request.public_thread = { id: public_thread.id, revision: public_thread.revision };
     }
-    if (request.source_scope || request.public_thread) return { request };
+    const { generation, file_intent, user_context } = value.request;
+    if (validGeneration(generation)) {
+      if (typeof file_intent === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(file_intent)) request.file_intent = file_intent;
+      if (record(user_context)) {
+        for (const kind of ['device', 'project'] as const) {
+          const ref = user_context[kind];
+          if (record(ref) && typeof ref.id === 'string' && /^[0-9a-f]{32}$/.test(ref.id)
+            && integer(ref.revision, Number.MAX_SAFE_INTEGER) && ref.revision > 0) {
+            (request.user_context ??= {})[kind] = { id: ref.id, revision: ref.revision };
+          }
+        }
+      }
+      if (request.file_intent || request.user_context) request.generation = generation;
+    }
+    if (Object.keys(request).length) return { request };
   }
   const evidence = normalizeEvidence(value.evidence);
   return evidence.length ? { evidence } : undefined;
 };
+
+const validGeneration = (value: unknown): value is string =>
+  typeof value === 'string' && /^(?:0|[a-f0-9]{32})$/.test(value);
 
 export const normalizeCapabilities = (value: unknown): ChatCapabilities => {
   if (!record(value) || value.version !== 1 || !record(value.features) || !record(value.limits)) return DEFAULT_CHAT_CAPABILITIES;
@@ -176,8 +202,16 @@ export const normalizeCapabilities = (value: unknown): ChatCapabilities => {
     features: { diagnostics: flags.diagnostics === true, branches: flags.branches === true },
     limits: { ...DEFAULT_CHAT_CAPABILITIES.limits },
   };
-  for (const key of ['source_check', 'public_threads', 'temporary'] as const) {
+  for (const key of ['source_check', 'public_threads', 'temporary', 'answer_editor'] as const) {
     if (flags[key] === true) result.features[key] = true;
+  }
+  if (validGeneration(value.workspace_generation)) {
+    result.workspace_generation = value.workspace_generation;
+    if (flags.workspace === true) result.features.workspace = true;
+    if (flags.staged_files === true) {
+      result.features.staged_files = true;
+      if (flags.pdf_review === true && result.features.diagnostics) result.features.pdf_review = true;
+    }
   }
   for (const key of Object.keys(result.limits) as Array<keyof ChatCapabilities['limits']>) {
     if (integer(limits[key], DEFAULT_CHAT_CAPABILITIES.limits[key]) && limits[key] > 0) result.limits[key] = limits[key];

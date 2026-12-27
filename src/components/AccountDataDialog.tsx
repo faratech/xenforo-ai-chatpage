@@ -209,7 +209,7 @@ export const AccountDataDialog = ({
                   <div style={{ maxWidth: 420, flex: '1 1 240px' }}>
                     <h3 id="account-export-heading" className="wf-section-title">Download a copy</h3>
                     <p className="wf-note">
-                      Download JSON containing saved conversations, feedback, attachment metadata, and share records.
+                      Download JSON containing saved conversations, devices, projects, answer copies, feedback, attachment metadata, and share records.
                     </p>
                     <p className="wf-detail">
                       Uploaded file contents and provider conversation mappings are not embedded in this export.
@@ -234,7 +234,7 @@ export const AccountDataDialog = ({
                   <div style={{ maxWidth: 420, flex: '1 1 240px' }}>
                     <h3 id="account-delete-heading" className="wf-section-title" style={{ color: 'var(--wf-error)' }}>Delete all saved chat data</h3>
                     <p style={{ margin: '8px 0 0', fontSize: '0.875rem' }}>
-                      Permanently remove saved conversations, feedback, uploads, share snapshots, and chat-app telemetry from WindowsForum.
+                      Permanently remove saved conversations, devices, projects, answer copies, feedback, uploads, share snapshots, and chat-app telemetry from WindowsForum.
                     </p>
                     <p className="wf-detail">
                       Provider conversation mappings are not deleted by this action. They follow a separate 30-day cleanup process.

@@ -2521,3 +2521,33 @@
 #react-chat-container .wf-temporary .wf-user-bubble { white-space: pre-wrap; }
 #react-chat-container .wf-note summary { cursor: pointer; margin-bottom: 4px; }
 #react-chat-container .wf-note a, #react-chat-container .wf-composer-hint a { color: var(--wf-primary); overflow-wrap: anywhere; }
+
+#react-chat-container .wf-work-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  align-items: start;
+  gap: 12px;
+}
+#react-chat-container .wf-work .wf-btn[aria-pressed="true"] {
+  color: var(--wf-primary);
+  background: var(--wf-selected);
+}
+#react-chat-container .wf-work .wf-work-item {
+  justify-content: space-between;
+  text-align: left;
+  padding: 12px;
+}
+#react-chat-container .wf-work-item > span:first-child,
+#react-chat-container .wf-work strong {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#react-chat-container .wf-work textarea { resize: vertical; }
+#react-chat-container .wf-work .wf-stack > .wf-field { min-width: 0; }
+#react-chat-container .wf-composer-hint > button.wf-btn {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 359px) {
+  #react-chat-container .wf-work-open { display: none; }
+}

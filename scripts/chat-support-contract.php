@@ -11,10 +11,11 @@ function wfChatSupportCapabilities(array $flags): array
     foreach (['diagnostics', 'branches'] as $feature) {
         $features[$feature] = ($flags[$feature] ?? false) === true;
     }
-    foreach (['source_check', 'public_threads', 'temporary'] as $feature) {
+    foreach (['source_check', 'public_threads', 'temporary', 'workspace', 'staged_files', 'pdf_review', 'answer_editor'] as $feature) {
         if (($flags[$feature] ?? false) === true) $features[$feature] = true;
     }
-    return ['success' => true, 'version' => 1,
+    return (isset($flags['workspace_generation']) ? ['workspace_generation' => $flags['workspace_generation']] : [])
+        + ['success' => true, 'version' => 1,
         'features' => $features, 'limits' => [
             'max_attachments' => 4, 'max_image_bytes' => 8388608, 'max_text_file_bytes' => 1048576,
             'max_total_text_bytes' => 131072, 'max_total_image_bytes' => 10485760,
@@ -88,6 +89,10 @@ function wfChatSupportNormalizeEvidence($value): ?array
             $evidence['line_start'] = $start;
             $evidence['line_end'] = $end;
         }
+        if (isset($item['page_count'])) {
+            if ($kind !== 'diagnostic' || !is_int($item['page_count']) || $item['page_count'] < 1 || $item['page_count'] > 40) return null;
+            $evidence['page_count'] = $item['page_count'];
+        }
         $out[] = $evidence;
     }
     return $out;
@@ -156,7 +161,15 @@ function wfChatSupportDiagnosticFilename(string $name): bool
 {
     $name = basename(str_replace('\\', '/', $name));
     return preg_match('/\.(?:log|xml|nfo)$/i', $name) === 1
-        || preg_match('/\.(?:txt|csv|json|log|xml|nfo)\.reviewed\.txt$/i', $name) === 1;
+        || preg_match('/\.(?:txt|csv|json|log|xml|nfo|pdf)\.reviewed\.txt$/i', $name) === 1;
+}
+
+function wfChatReviewedPages(string $name, string $bytes): int
+{
+    if (!str_ends_with(strtolower($name), '.pdf.reviewed.txt') || !str_starts_with($bytes, "--- Page 1 ---\n")) return 0;
+    $count = preg_match_all('/^--- Page ([0-9]+) ---$/m', $bytes, $pages);
+    if (!$count || $count > 40 || $pages[1] !== array_map('strval', range(1, $count))) return 0;
+    return $count;
 }
 
 function wfChatSupportContractVersion(array $input): ?int
@@ -196,7 +209,9 @@ function wfChatSupportTextAttachment(string $name, string $mime, string $bytes, 
     $numbered = [];
     foreach ($lines as $index => $line) $numbered[] = ($index + 1) . ': ' . $line;
     $text = implode("\n", $numbered);
+    $pages = wfChatReviewedPages($name, $bytes);
     return ['text_block' => "\n\n--- User attachment: {$name} ({$mime}); evidence {$evidenceId}; reviewed derivative lines 1-{$lineCount} ---\n{$text}\n--- End user attachment ---",
         'evidence' => [['id' => $evidenceId, 'kind' => 'diagnostic', 'title' => $name,
-            'attachment_id' => $attachmentId, 'line_start' => 1, 'line_end' => $lineCount]]];
+            'attachment_id' => $attachmentId, 'line_start' => 1, 'line_end' => $lineCount]
+            + ($pages ? ['page_count' => $pages] : [])]];
 }

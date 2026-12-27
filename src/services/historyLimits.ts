@@ -1,5 +1,6 @@
 import type { Annotation, Conversation, Message, StreamActivity } from '../types';
 import type { SavedConversation, SavedConversationDraft } from './apiContracts';
+import { normalizeResponseDetails } from './supportContracts';
 
 // Correspond to the private saved-copy contract in chat-product-contract.php.
 const descriptions = {
@@ -72,8 +73,10 @@ function accountActivity(item: StreamActivity): StreamActivity | null {
 export const accountMessages = (messages: readonly Message[]): Message[] => messages.map(message => ({
   ...message,
   // Keep response evidence on the original answer when saving before a fork.
-  // Only the browser needs the captured request options for a failed turn.
-  details: message.details?.evidence ? { evidence: message.details.evidence } : undefined,
+  // Preserve only versioned references on user turns for cross-device retries.
+  details: message.role === 'user' && message.details?.request?.generation
+    ? normalizeResponseDetails(message.details)
+    : message.details?.evidence ? { evidence: message.details.evidence } : undefined,
   rawContent: storableText(message.rawContent),
   annotations: message.annotations?.map(accountAnnotation).filter(item => item !== null).slice(0, 20),
   activities: message.activities?.map(accountActivity).filter(item => item !== null).slice(0, 20),
@@ -97,7 +100,7 @@ export function historyLimit(messages: readonly Message[]): SaveIssue | undefine
   // Presentation details live in a separate table. PHP is authoritative
   // for encoding and any extra provider-specific metadata.
   const json = JSON.stringify(messages, (key, value) => (
-    key === 'details' || (key && Array.isArray(value) && !value.length) ? undefined : value
+    (key === 'details' && !value?.request?.generation) || (key && Array.isArray(value) && !value.length) ? undefined : value
   )).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   if (json.length * 3 > 220000 && encoder.encode(json).length > 220000) return 'messages_too_large';
 }
@@ -115,6 +118,11 @@ function sameItems(a: object[] = [], b: object[] = []): boolean {
   });
 }
 
+function sameRequest(a: Message, b: Message): boolean {
+  if (!a.details?.request?.generation && !b.details?.request?.generation) return true;
+  return JSON.stringify(normalizeResponseDetails(a.details)?.request) === JSON.stringify(normalizeResponseDetails(b.details)?.request);
+}
+
 export function sameTranscript(a: SavedConversationDraft, b: SavedConversationDraft): boolean {
   if (a === b) return true;
   return a.id === b.id && a.title === b.title && Array.isArray(b.messages)
@@ -123,7 +131,7 @@ export function sameTranscript(a: SavedConversationDraft, b: SavedConversationDr
       const other = b.messages[i];
       return msg === other || (msg.id === other?.id && msg.role === other.role && msg.rawContent === other.rawContent
         && msg.timestamp === other.timestamp && msg.status === other.status && msg.turnId === other.turnId
-        && msg.responseId === other.responseId && sameItems(msg.annotations, other.annotations)
+        && msg.responseId === other.responseId && sameRequest(msg, other) && sameItems(msg.annotations, other.annotations)
         && sameItems(msg.attachments, other.attachments) && sameItems(msg.activities, other.activities));
     });
 }

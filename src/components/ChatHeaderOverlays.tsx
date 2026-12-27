@@ -174,6 +174,7 @@ export interface ChatActionsMenuProps {
   onPrint: () => void;
   onUsage: () => void;
   onTemporary?: () => void;
+  onWorkspace?: () => void;
   onPreferences: () => void;
   onAccountData: () => void;
   onClear: () => void;
@@ -197,6 +198,7 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
   onPrint,
   onUsage,
   onTemporary,
+  onWorkspace,
   onPreferences,
   onAccountData,
   onClear,
@@ -249,6 +251,7 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
           {divider}
         </>
       )}
+      {onWorkspace && item('pin', 'My workspace', onWorkspace, isLoading || attachmentBusy)}
       {onTemporary && item('cloudOff', 'Temporary chat', onTemporary, isLoading || attachmentBusy)}
       {item('usage', 'Usage', onUsage, isLoading || !isOnline)}
       {item('sliders', 'Chat settings', onPreferences)}

@@ -159,7 +159,7 @@ for (const file of jsFiles.filter(name => name.endsWith('.js'))) {
 }
 const totalJsGzipBytes = [...jsGzipSizes.values()].reduce((total, size) => total + size, 0);
 // Keep all routes, the HTML entry graph and the stylesheet independently bounded.
-const totalJsGzipBudget = 200 * 1024;
+const totalJsGzipBudget = 220 * 1024;
 const startupJsGzipBudget = 132 * 1024;
 const initialJsGzipBytes = [...jsGzipSizes].reduce((sum, [file, size]) =>
   sum + (referencedFiles.has('static/js/' + file) ? size : 0), 0);

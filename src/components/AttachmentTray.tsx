@@ -55,6 +55,9 @@ interface ReviewFile {
   file: File;
   text?: string;
   included: boolean;
+  pdf?: boolean;
+  pages?: number;
+  problem?: string;
 }
 
 interface DiagnosticReview {
@@ -86,6 +89,8 @@ export interface AttachmentTrayProps {
   onChange: (attachments: ChatAttachment[]) => void;
   conversationId?: string;
   disabled?: boolean;
+  generation?: string;
+  pdfReview?: boolean;
   /** Kept configurable for reuse, but never allowed above the backend limit. */
   maxAttachments?: number;
   onBusyChange?: (busy: boolean) => void;
@@ -104,6 +109,8 @@ const fileExtension = (name: string): string => {
   return dot < 0 ? '' : name.slice(dot + 1).toLocaleLowerCase();
 };
 
+const isPdf = (file: File) => fileExtension(file.name) === 'pdf' || file.type === 'application/pdf';
+
 const attachmentKind = (file: File, diagnostics = false): AttachmentKind | 'mismatch' | null => {
   const mime = file.type.toLowerCase();
   const ext = fileExtension(file.name);
@@ -113,7 +120,12 @@ const attachmentKind = (file: File, diagnostics = false): AttachmentKind | 'mism
   return fromMime && fromName && fromMime !== fromName ? 'mismatch' : fromMime ?? fromName;
 };
 
-const validateFile = (file: File, capability?: DiagnosticAttachmentCapability): string | null => {
+const validateFile = (file: File, capability?: DiagnosticAttachmentCapability, pdfReview = false): string | null => {
+  if (isPdf(file)) {
+    if (!pdfReview || !capability?.enabled) return 'PDF review is unavailable. Please choose a JPG, PNG, WebP, TXT, CSV, or JSON file.';
+    if (fileExtension(file.name) !== 'pdf' || utf8Size(file.name) > 230) return 'Choose a PDF with a short .pdf filename.';
+    return file.size && file.size <= 8 * 1024 * 1024 ? null : 'Choose a non-empty PDF up to 8 MiB.';
+  }
   const kind = attachmentKind(file, capability?.enabled);
   if (kind === 'mismatch') {
     return `${file.name}: file type and extension mismatch. Check the file format or choose another file.`;
@@ -157,6 +169,8 @@ function useAttachments({
   onBusyChange,
   onRemoveAttachment,
   compact = false,
+  generation: stageGeneration,
+  pdfReview,
   diagnosticCapability,
   maxMessageBytes,
 }: AttachmentTrayProps) {
@@ -184,7 +198,7 @@ function useAttachments({
   const busy = progress !== null || removingId !== null || preparing || review !== null;
   const unavailable = disabled || busy || !signedIn;
   const remaining = Math.max(0, limit - attachments.length);
-  const accept = capability ? `${ATTACHMENT_ACCEPT},.log,.xml,.nfo,text/xml,application/xml` : ATTACHMENT_ACCEPT;
+  const accept = capability ? `${ATTACHMENT_ACCEPT},.log,.xml,.nfo,text/xml,application/xml${pdfReview ? ',.pdf,application/pdf' : ''}` : ATTACHMENT_ACCEPT;
 
   useEffect(() => {
     latestAttachmentsRef.current = attachments;
@@ -236,6 +250,7 @@ function useAttachments({
         try {
           const response = await ChatAPI.uploadChatAttachment(file, {
             conversationId,
+            ...(stageGeneration ? { generation: stageGeneration } : {}),
             signal: controller.signal,
           });
           if (!mountedRef.current || controller.signal.aborted || generation !== operationGenerationRef.current) return;
@@ -264,7 +279,7 @@ function useAttachments({
         onBusyChangeRef.current?.(false);
       }
     }
-  }, [conversationId, onChange]);
+  }, [conversationId, onChange, stageGeneration]);
 
   const uploadFiles = useCallback(async (selectedFiles: readonly File[], paste?: PastedDraft) => {
     if (unavailable || operationRef.current || selectedFiles.length === 0) return;
@@ -276,7 +291,7 @@ function useAttachments({
     const validationErrors: string[] = [];
     const validFiles: File[] = [];
     for (const file of selectedFiles) {
-      const validationError = validateFile(file, capability);
+      const validationError = validateFile(file, capability, pdfReview);
       if (validationError) validationErrors.push(validationError);
       else if (!capability && validFiles.length >= slots) validationErrors.push(`${file.name}: omitted; only ${slots} more ${slots === 1 ? 'file fits' : 'files fit'} in this message.`);
       else if (capability && validFiles.length >= limit) validationErrors.push(`${file.name}: omitted; review up to ${limit} files at a time. Choose this file in a later selection.`);
@@ -287,12 +302,16 @@ function useAttachments({
     operationRef.current = true;
     onBusyChangeRef.current?.(true);
 
-    if (capability && validFiles.some(file => attachmentKind(file, true) === 'text')) {
+    if (capability && validFiles.some(file => isPdf(file) || attachmentKind(file, true) === 'text')) {
       const generation = operationGenerationRef.current;
       setPreparing(true);
       const files: ReviewFile[] = [];
       for (const file of validFiles) {
         try {
+          if (isPdf(file)) {
+            files.push({ file, pdf: true, included: true });
+            continue;
+          }
           const text = attachmentKind(file, true) === 'text'
             ? await readDiagnosticFile(file, capability.maxTextFileBytes) : undefined;
           files.push({ file, text, included: true });
@@ -321,7 +340,7 @@ function useAttachments({
       }
     }
     await performUploads(validFiles, validationErrors);
-  }, [capability, conversationId, limit, performUploads, unavailable]);
+  }, [capability, conversationId, limit, performUploads, unavailable, pdfReview]);
 
   const handleFileInput = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
@@ -432,22 +451,33 @@ function useAttachments({
   const selectedReviewFiles = review?.files.filter(file => file.included) ?? [];
   const reviewErrors = capability && review ? diagnosticBudgetErrors([
     ...attachments,
-    ...selectedReviewFiles.map(({ file, text }) => ({
+    ...selectedReviewFiles.filter(row => !row.pdf || row.pages).map(({ file, text }) => ({
       name: file.name,
       size: text === undefined ? file.size : utf8Size(text),
       mime: text === undefined ? 'image/*' : 'text/plain',
     })),
   ], { ...capability, maxAttachments: limit }) : [];
   if (review && !selectedReviewFiles.length) reviewErrors.push('Select at least one file to upload.');
+  for (const { pdf, pages, text } of selectedReviewFiles) {
+    if (!pdf || !pages || text === undefined) continue;
+    const labels = text.match(/^--- Page \d+ ---$/gm) ?? [];
+    if (!text.startsWith('--- Page 1 ---\n') || labels.length !== pages
+      || labels.some((label, i) => label !== `--- Page ${i + 1} ---`)) {
+      reviewErrors.push('Keep the numbered page labels in order when editing a PDF.');
+    } else if (!text.replace(/^--- Page \d+ ---$/gm, '').trim()) reviewErrors.push('Include some text or exclude the PDF.');
+  }
+  const awaitingPdf = preparing || selectedReviewFiles.some(row => row.pdf && !row.pages);
 
   const cancelReview = () => {
+    abortRef.current?.abort();
+    setPreparing(false);
     setReview(null);
     operationRef.current = false;
     onBusyChangeRef.current?.(false);
   };
 
   const approveReview = () => {
-    if (!review || reviewErrors.length || !capability || disabled || review.conversationId !== conversationId) return;
+    if (!review || awaitingPdf || reviewErrors.length || !capability || disabled || review.conversationId !== conversationId) return;
     const files = selectedReviewFiles.map(({ file, text }) => text === undefined
       ? file : reviewedDiagnosticFile(file.name, text));
     const omissions = [...review.omissions, ...review.files.filter(file => !file.included)
@@ -489,10 +519,33 @@ function useAttachments({
     void uploadFiles([new File([pastedDraft.text], 'pasted-diagnostic.txt', { type: 'text/plain' })], pastedDraft);
   };
 
-  const changeReview = (index: number, edit: Partial<Pick<ReviewFile, 'text' | 'included'>>) => {
+  const changeReview = (index: number, edit: Partial<ReviewFile>) => {
     setReview(current => current && ({
       ...current, files: current.files.map((item, i) => i === index ? { ...item, ...edit } : item),
     }));
+  };
+
+  const extractPdf = async (file: File, index: number) => {
+    if (preparing || disabled || abortRef.current) return;
+    const controller = abortRef.current = new AbortController();
+    setPreparing(true);
+    changeReview(index, { problem: undefined });
+    try {
+      const { pages } = await ChatAPI.extractChatPdf(file, controller.signal);
+      if (!Array.isArray(pages) || !pages.length || pages.length > 40 || pages.some(page => typeof page !== 'string')) {
+        throw new Error('No readable PDF pages were returned.');
+      }
+      const text = pages.map((page, i) =>
+        `--- Page ${i + 1} ---\n${page.replace(/^--- Page \d+ ---$/gm, '> $&')}`).join('\n\n');
+      if (!controller.signal.aborted) changeReview(index, { pages: pages.length, text });
+    } catch (error) {
+      if (!controller.signal.aborted) changeReview(index, { problem: uploadErrorMessage(error, file.name) });
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setPreparing(false);
+      }
+    }
   };
 
   const rowStyle = compact ? { order: 1, flex: '1 0 100%' } : undefined;
@@ -509,15 +562,18 @@ function useAttachments({
     </BannerAlert>
   ) : (
     <dialogs.Dialog open={review !== null && signedIn} onClose={cancelReview} fullWidth maxWidth="md" aria-labelledby={`${inputId}-review-title`}>
-      <dialogs.DialogTitle id={`${inputId}-review-title`}>Review diagnostic files</dialogs.DialogTitle>
+      <dialogs.DialogTitle id={`${inputId}-review-title`}>{review?.files.some(row => row.pdf) ? 'Review documents' : 'Review diagnostic files'}</dialogs.DialogTitle>
       <dialogs.DialogContent dividers>
         <div className="wf-stack">
           <BannerAlert severity="info" role="note">
-            Originals stay on your device during review. Approve only the files and edited UTF-8 text you want to upload.
+            {review?.files.some(row => row.pdf)
+              ? 'Only approved text from a PDF is attached. Page labels refer to the original. Check the order and spacing after extraction.'
+              : 'Originals stay on your device during review. Approve only the files and edited UTF-8 text you want to upload.'}
+            {' '}
             Line numbers refer to the uploaded text. Check for private details the suggested redactions may miss.
           </BannerAlert>
           {review?.omissions.map((omission, index) => <BannerAlert severity="warning" key={index}>{omission}</BannerAlert>)}
-          {review?.files.map(({ file, text, included }, index) => {
+          {review?.files.map(({ file, text, included, pdf, pages, problem }, index) => {
             const suggestion = text === undefined ? null : suggestDiagnosticRedactions(text);
             return (
               <div key={index} className="wf-card">
@@ -527,7 +583,17 @@ function useAttachments({
                   label={`Include ${file.name}`}
                 />
                 {!included && <p role="status" className="wf-note">{file.name} will be excluded.</p>}
-                {text !== undefined ? (
+                {pdf && !pages ? (
+                  <div className="wf-stack-sm">
+                    <p className="wf-note">Extract text sends this PDF to WindowsForum for temporary server processing.
+                      The original is discarded after extraction. You can edit the text before attaching it.
+                      Up to 40 pages and 128 KiB of text. Scans and password-protected PDFs are unsupported.</p>
+                    <button type="button" className="wf-btn wf-btn-outlined" disabled={disabled || preparing || !included}
+                      onClick={() => { void extractPdf(file, index); }}>Extract text</button>
+                    {preparing && <span role="status">Reading PDF…</span>}
+                    {problem && <BannerAlert severity="error" role="alert">{problem}</BannerAlert>}
+                  </div>
+                ) : text !== undefined ? (
                   <div className="wf-stack-sm" style={{ marginTop: 8 }}>
                     <span className="wf-detail">
                       Uploaded name: {file.name}.reviewed.txt · {utf8Size(text).toLocaleString()} UTF-8 bytes · {text.split('\n').length} lines
@@ -541,7 +607,8 @@ function useAttachments({
                       disabled={!included}
                       spellCheck={false}
                       monospace
-                      helperText="Edit or remove private and irrelevant text. Nothing is automatically truncated."
+                      helperText={pages ? `${pages} pages. Edit or redact text between the numbered page labels.`
+                        : 'Edit or remove private and irrelevant text. Nothing is automatically truncated.'}
                     />
                     {suggestion !== null && suggestion.count > 0 && (
                       <button
@@ -568,7 +635,7 @@ function useAttachments({
             );
           })}
           <p role="status" className="wf-note">
-            {selectedReviewFiles.length} files selected; {review ? review.files.length - selectedReviewFiles.length : 0} excluded.
+            {selectedReviewFiles.length} {selectedReviewFiles.length === 1 ? 'file' : 'files'} selected · {review ? review.files.length - selectedReviewFiles.length : 0} excluded.
             {' '}Existing attachments also count toward message limits.
           </p>
           {reviewErrors.map((reviewError, index) => <BannerAlert key={index} severity="warning" role="alert">{reviewError}</BannerAlert>)}
@@ -576,7 +643,7 @@ function useAttachments({
       </dialogs.DialogContent>
       <dialogs.DialogActions>
         <button type="button" className="wf-btn" onClick={cancelReview}>Cancel review</button>
-        <button type="button" className="wf-btn wf-btn-contained" onClick={approveReview} disabled={reviewErrors.length > 0 || disabled || !capability}>
+        <button type="button" className="wf-btn wf-btn-contained" onClick={approveReview} disabled={awaitingPdf || reviewErrors.length > 0 || disabled || !capability}>
           Upload reviewed selection
         </button>
       </dialogs.DialogActions>
@@ -695,7 +762,7 @@ export const ComposerAttachmentTray = (props: ActiveTrayProps) => {
         aria-describedby={`${inputId}-guidance`}
         className={dragActive ? 'wf-attach is-dragging' : 'wf-attach'}
       >
-        <Tooltip title={remaining === 0 ? 'Attachment limit reached' : 'Attach screenshots or files'}>
+        <Tooltip title={remaining === 0 ? 'Attachment limit reached' : props.pdfReview ? 'Attach screenshots, text or PDF' : 'Attach screenshots or files'}>
           <span>
             <button
               type="button"
@@ -715,7 +782,7 @@ export const ComposerAttachmentTray = (props: ActiveTrayProps) => {
           className="wf-sr-only"
           style={attachments.length ? { display: 'none' } : undefined}
         >
-          Add a screenshot, log, or text file · {remaining} slots available
+          Add a screenshot, log, text file{props.pdfReview ? ' or PDF' : ''} · {remaining} slots available
         </span>
       </div>
 

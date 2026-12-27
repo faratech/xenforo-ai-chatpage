@@ -280,6 +280,7 @@ export interface MessageProps {
   onFeedback?: (messageId: string, rating: 'up' | 'down') => Promise<void> | void;
   answerContext?: AnswerContext;
   onQuote?: (id: string, text: string) => boolean;
+  onEditCopy?: (answer: string) => void;
 }
 
 export interface ConversationSidebarProps {

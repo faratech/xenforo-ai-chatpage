@@ -180,7 +180,9 @@ export interface SavedChatDataFeedback {
 }
 
 export interface SavedChatDataExport {
-  version: 1;
+  version: 1 | 2;
+  workspace?: import('./workspace').WorkspaceItem[];
+  staged_files?: { attachment_id: string; client_conversation_id: string }[];
   scope: 'saved_chat_product_data';
   generated_at: number;
   conversations: SavedConversation[];
@@ -196,6 +198,7 @@ export interface SavedChatDataExportResponse {
 
 export interface DeleteAllSavedChatDataResponse {
   success: true;
+  workspace_generation?: string;
   deleted_scope: 'saved_chat_product_data';
   attachment_files_deleted: number;
   attachment_files_deferred: number;

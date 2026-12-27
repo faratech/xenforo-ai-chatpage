@@ -17,6 +17,7 @@ import type {
 } from '../types';
 import { generateTurnId } from '../utils/ids';
 import type { TTSVoice } from './speech';
+import type { EditRequest, ProjectChat, WorkspaceEdit, WorkspaceItem, WorkspaceSummary } from './workspace';
 import {
   normalizeAnnotation, normalizeCapabilities, normalizeEvidence, normalizeTurnContext,
   type ChatCapabilities, type ChatResponseDetails, type ThreadPreview, type TurnOptions,
@@ -129,9 +130,13 @@ const activityLabel = (key: string | undefined): string | null => {
 };
 
 interface SendMessagePayload extends TurnOptions {
-  action?: 'temporaryChat' | 'chatWithOptions';
+  action?: 'temporaryChat' | 'chatWithOptions' | 'reviseChatCopy';
+  _xfToken?: string;
+  instruction?: string;
+  copy_version?: 1;
+  format?: EditRequest['format'];
   temporary_version?: 1;
-  options_version?: 1;
+  options_version?: 1 | 2;
   message?: string;
   text?: string;
   expected_identity_id?: string;
@@ -553,6 +558,7 @@ export class ChatAPI {
       supportContractVersion?: 1;
       request?: TurnOptions;
       temporary?: boolean;
+      revision?: EditRequest;
     } = {}
   ): Promise<StreamingResponse> {
     const {
@@ -573,30 +579,35 @@ export class ChatAPI {
       if (expires <= startedAt) ChatAPI.#historyPromotedTurns.delete(key);
     }
     const historyKey = `${ChatAPI.#expectedIdentityId}:${conversationId ?? ''}:${turnId}`;
-    const includeHistory = options.includeHistory || ChatAPI.#historyPromotedTurns.has(historyKey);
+    const includeHistory = options.includeHistory || !!options.request?.user_context || ChatAPI.#historyPromotedTurns.has(historyKey);
+    const privateText = options.temporary || !!options.revision;
 
-    const payload: SendMessagePayload = options.temporary
+    const payload: SendMessagePayload = options.revision
+      ? { action: 'reviseChatCopy', copy_version: 1, text: options.revision.text, format: options.revision.format, instruction: message }
+      : options.temporary
       ? { action: 'temporaryChat', temporary_version: 1, text: message, history }
       : options.request
-        ? { ...options.request, message, action: 'chatWithOptions', options_version: 1 }
+        ? { ...options.request, message, action: 'chatWithOptions', options_version: options.request.generation ? 2 : 1 }
         : { message };
-    if (options.supportContractVersion === 1) payload.support_contract_version = 1;
+    if (options.revision || options.request?.generation) payload._xfToken = ChatAPI.#requireCsrfToken();
     if (ChatAPI.#expectedIdentityId) payload.expected_identity_id = ChatAPI.#expectedIdentityId;
     if (captchaToken) payload.captcha_token = captchaToken;
-    if (conversationId) payload.client_conversation_id = conversationId;
-    if (options.clearRevision) payload.clear_revision = options.clearRevision;
-    // A turn that brings the history starts over on every attempt. Without the
-    // reset, a resend would continue the conversation that a failed attempt made.
-    const startsOver = resetConversation || includeHistory;
-    if (startsOver) payload.reset_conversation = true;
-    if (history?.length && !options.temporary) {
-      if (startsOver) payload.history = history;
-      else payload.has_local_history = true;
-    }
-    if (attachmentIds?.length) {
-      payload.attachment_ids = [...new Set(
-        attachmentIds.filter(id => typeof id === 'string' && id.trim() !== '').map(id => id.trim()),
-      )];
+    if (!privateText) {
+      if (options.supportContractVersion === 1) payload.support_contract_version = 1;
+      if (conversationId) payload.client_conversation_id = conversationId;
+      if (options.clearRevision) payload.clear_revision = options.clearRevision;
+      // A turn that brings history starts over on every attempt.
+      const startsOver = resetConversation || includeHistory;
+      if (startsOver) payload.reset_conversation = true;
+      if (history?.length) {
+        if (startsOver) payload.history = history;
+        else payload.has_local_history = true;
+      }
+      if (attachmentIds?.length) {
+        payload.attachment_ids = [...new Set(
+          attachmentIds.filter(id => typeof id === 'string' && id.trim() !== '').map(id => id.trim()),
+        )];
+      }
     }
 
     // One deadline covers connection, headers, and the first body byte.
@@ -609,7 +620,7 @@ export class ChatAPI {
         credentials: 'include',
         headers: { 'Content-Type': 'application/json', 'X-WF-Turn-Id': turnId },
         body: JSON.stringify(payload),
-        ...(options.temporary ? { cache: 'no-store', redirect: 'error', referrerPolicy: 'origin' } as const : {}),
+        ...(privateText ? { cache: 'no-store', redirect: 'error', referrerPolicy: 'origin' } as const : {}),
         signal: firstByte.signal,
       });
     } catch (error) {
@@ -640,7 +651,7 @@ export class ChatAPI {
       if (errorData.captcha_required) throw new CaptchaRequiredError();
       const code = errorCode(errorData);
       if (isIdentityLockResponse(response.status, code)) notifyIdentityChanged();
-      if (!options.temporary && code === 'history_required' && history?.length && !includeHistory) {
+      if (!privateText && code === 'history_required' && history?.length && !includeHistory) {
         if (ChatAPI.#historyPromotedTurns.size >= 128) {
           ChatAPI.#historyPromotedTurns.delete(ChatAPI.#historyPromotedTurns.keys().next().value ?? '');
         }
@@ -679,7 +690,7 @@ export class ChatAPI {
       startedAt,
       onActivity,
       options.onDetails,
-      options.temporary,
+      privateText,
     );
   }
 
@@ -1134,7 +1145,7 @@ export class ChatAPI {
   ): Promise<{ success: boolean }> {
     const result = await post<{ success?: boolean }>(ENV.ENDPOINTS.CHAT, {
       action,
-      ...(action === 'deleteConversation' ? { delete_intent: 'user_confirmed_v1' } : {}),
+      ...(action === 'deleteConversation' ? { delete_intent: 'user_confirmed_v1', _xfToken: ChatAPI.#resolveCsrfToken() || undefined } : {}),
       client_conversation_id: conversationId,
       expected_identity_id: ChatAPI.#expectedIdentityId,
     });
@@ -1264,16 +1275,61 @@ export class ChatAPI {
     }, options.signal);
   }
 
-  static async uploadChatAttachment(
-    file: File,
-    options: { conversationId?: string; signal?: AbortSignal } = {},
-  ): Promise<ChatAttachmentResponse> {
-    const csrfToken = ChatAPI.#requireCsrfToken();
+  static async listChatItems(signal?: AbortSignal) {
+    return ChatAPI.#postProtected<{ items: WorkspaceSummary[] }>({ action: 'listChatItems' }, signal);
+  }
+
+  static async getChatItem(id: string, signal?: AbortSignal) {
+    return ChatAPI.#postProtected<{ item: WorkspaceItem }>({ action: 'getChatItem', id }, signal);
+  }
+
+  static async saveChatItem(entry: WorkspaceEdit, generation: string, signal?: AbortSignal) {
+    const { id, revision, kind, title, body } = entry;
+    return ChatAPI.#postProtected<{ item: WorkspaceItem }>({
+      action: 'saveChatItem', id, kind, title, body, expected_revision: revision ?? 0, generation,
+      chats: entry.kind === 'project' ? entry.chats : undefined,
+    }, signal);
+  }
+
+  static async deleteChatItem(item: WorkspaceSummary, generation: string, signal?: AbortSignal) {
+    return ChatAPI.#postProtected<{ success: true }>({
+      action: 'deleteChatItem', id: item.id, expected_revision: item.revision, generation, intent: 'delete_item_v1',
+    }, signal);
+  }
+
+  static async listProjectChats(project_id?: string, query?: string, signal?: AbortSignal) {
+    return ChatAPI.#postProtected<{ chats: ProjectChat[] }>({ action: 'listProjectChats', project_id, query }, signal);
+  }
+
+  static async validateChatStaging(chat: string, ids: string[], generation: string, signal?: AbortSignal) {
+    return ChatAPI.#postProtected<{ attachments: import('./apiContracts').ChatAttachment[]; unavailable: number }>({
+      action: 'validateChatStaging', client_conversation_id: chat, attachment_ids: ids, generation, inventory: true,
+    }, signal);
+  }
+
+  static async extractChatPdf(file: File, signal: AbortSignal): Promise<{ pages: string[] }> {
+    const body = ChatAPI.#fileRequest('extractChatPdf', file);
+    return post(ENV.ENDPOINTS.CHAT, body, signal);
+  }
+
+  static #fileRequest(action: string, file: File) {
     const body = new FormData();
-    body.set('action', 'uploadChatAttachment');
+    body.set('action', action);
     body.set('file', file, file.name);
     body.set('expected_identity_id', ChatAPI.#expectedIdentityId);
-    body.set('_xfToken', csrfToken);
+    body.set('_xfToken', ChatAPI.#requireCsrfToken());
+    return body;
+  }
+
+  static async uploadChatAttachment(
+    file: File,
+    options: { conversationId?: string; signal?: AbortSignal; generation?: string } = {},
+  ): Promise<ChatAttachmentResponse> {
+    const body = ChatAPI.#fileRequest(options.generation ? 'stageChatAttachment' : 'uploadChatAttachment', file);
+    if (options.generation) {
+      body.set('stage_version', '1');
+      body.set('generation', options.generation);
+    }
     if (options.conversationId) body.set('client_conversation_id', options.conversationId);
 
     return post(ENV.ENDPOINTS.CHAT, body, options.signal);
