@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { BannerAlert } from './StartupPrimitives';
+import { ExportChoice } from './ExportChoice';
 import { Icon } from './icons';
 import {
   NativeDialog,
@@ -25,46 +26,6 @@ export interface ConversationCollectionExportOutcome {
   format: ConversationExportFormat;
   conversationCount: number;
 }
-
-
-interface CollectionExportChoiceProps {
-  title: string;
-  description: string;
-  icon: ReactNode;
-  disabled: boolean;
-  onClick: () => void;
-}
-
-const CollectionExportChoice = ({
-  title,
-  description,
-  icon,
-  disabled,
-  onClick,
-}: CollectionExportChoiceProps) => (
-  <button
-    type="button"
-    className="wf-btn wf-btn-outlined"
-    disabled={disabled}
-    onClick={onClick}
-    style={{
-      width: '100%',
-      justifyContent: 'flex-start',
-      alignItems: 'flex-start',
-      gap: 10,
-      padding: '10px 12px',
-      textAlign: 'left',
-    }}
-  >
-    {icon}
-    <span style={{ minWidth: 0 }}>
-      <span style={{ display: 'block', fontSize: 14, fontWeight: 700 }}>{title}</span>
-      <span style={{ display: 'block', fontSize: 12.5, lineHeight: 1.4, fontWeight: 400, color: 'var(--wf-muted)' }}>
-        {description}
-      </span>
-    </span>
-  </button>
-);
 
 type OpenCollectionDialogProps = Omit<ExportConversationCollectionDialogProps, 'open'>;
 
@@ -113,14 +74,14 @@ const OpenCollectionDialog = ({
             <BannerAlert severity="info" role="status">Select at least one chat to export.</BannerAlert>
           )}
           {error && <BannerAlert severity="error" role="alert">{error}</BannerAlert>}
-          <CollectionExportChoice
+          <ExportChoice
             title="Download Markdown"
             description="A readable document with every selected transcript and its normalized sources."
             icon={<Icon name="file" />}
             disabled={!hasConversations}
             onClick={() => download('markdown')}
           />
-          <CollectionExportChoice
+          <ExportChoice
             title="Download JSON"
             description="A structured backup that preserves every selected conversation in one file."
             icon={<Icon name="code" />}

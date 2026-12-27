@@ -161,6 +161,15 @@ export default defineConfig(({ command, mode }) => {
     },
     build: {
       target: 'es2022',
+      modulePreload: {
+        resolveDependencies(file, deps, { hostId, hostType }) {
+          // main.js owns the complete standalone and XenForo preload graph.
+          // Later imports already have this graph. Only hint additional children
+          // (e.g. the dialog primitives), not the dynamic import itself.
+          if (hostType === 'html' || hostId === 'static/js/main.js') return deps;
+          return deps.filter(dep => dep !== file && !/^static\/js\/(?:app|ChatWindow|runtime|rolldown-runtime|vendor)-/.test(dep));
+        },
+      },
       outDir: 'dist',
       sourcemap: false,
       cssCodeSplit: false,
@@ -180,9 +189,7 @@ export default defineConfig(({ command, mode }) => {
               // import the stable main.js entry, even for the PWA singleton.
               { name: 'runtime', priority: 40, test: id => id === '\0vite/preload-helper.js' || /\/src\/services\/pwa\.ts$/.test(id) },
               { name: 'vendor', priority: 50, test: /node_modules\/(react|react-dom)\// },
-              // Follow only static imports from each startup root. Give the
-              // shell first choice of shared code, then the composer. Menus,
-              // rich text and the rest of MUI can arrive independently.
+              // Follow the shell's static imports first, then the composer's.
               { name: 'app', priority: 10, test: /\/src\/index\.tsx$/ },
               // Message and the menus share the menu keys. In Message, the menus
               // would make an empty chat download the rich text renderer.
@@ -190,7 +197,8 @@ export default defineConfig(({ command, mode }) => {
               // A forum worker can claim the page between a modulepreload
               // and its import. Ship Markdown with its lazy renderer so
               // WebKit never downloads the parser twice during that handoff.
-              { name: 'Message', test: /\/src\/(?:components\/Message\.tsx|utils\/helpers\.ts)$/ },
+              // The read-only snapshot always requests the same renderer.
+              { name: 'Message', test: /\/src\/(?:components\/(?:SharedChatView|Message)\.tsx|utils\/helpers\.ts)$/ },
               {
                 name: 'panels',
                 test: /\/src\/components\/(chatPanels\.ts|ConversationSidebar\.tsx|ChatHeaderOverlays\.tsx)$/,
@@ -203,7 +211,7 @@ export default defineConfig(({ command, mode }) => {
               // shared chunks so these optional routes stay off the startup path.
               {
                 name: 'PreferencesDialog',
-                test: /\/src\/(components\/(AccountData|ShareLinks|Preferences|ExportConversation(Collection)?)Dialog\.tsx|services\/conversationExport\.ts)$/,
+                test: /\/src\/(components\/(ManagementHeading|ExportChoice|(AccountData|ShareLinks|Preferences|ExportConversation(Collection)?)Dialog)\.tsx|services\/conversationExport\.ts)$/,
                 includeDependenciesRecursively: false,
               },
             ],

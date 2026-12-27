@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { BannerAlert } from './StartupPrimitives';
+import { ExportChoice } from './ExportChoice';
 import { Icon } from './icons';
 import {
   NativeDialog,
@@ -46,40 +47,6 @@ const actionError = (action: ConversationExportAction, error: unknown): string =
     : '';
   return `The conversation could not be exported.${detail}`;
 };
-
-
-interface ExportChoiceProps {
-  title: string;
-  description: string;
-  icon: ReactNode;
-  disabled: boolean;
-  onClick: () => void;
-}
-
-const ExportChoice = ({ title, description, icon, disabled, onClick }: ExportChoiceProps) => (
-  <button
-    type="button"
-    className="wf-btn wf-btn-outlined"
-    disabled={disabled}
-    onClick={onClick}
-    style={{
-      width: '100%',
-      justifyContent: 'flex-start',
-      alignItems: 'flex-start',
-      gap: 10,
-      padding: '10px 12px',
-      textAlign: 'left',
-    }}
-  >
-    {icon}
-    <span style={{ minWidth: 0 }}>
-      <span style={{ display: 'block', fontSize: 14, fontWeight: 700 }}>{title}</span>
-      <span style={{ display: 'block', fontSize: 12.5, lineHeight: 1.4, fontWeight: 400, color: 'var(--wf-muted)' }}>
-        {description}
-      </span>
-    </span>
-  </button>
-);
 
 export const ExportConversationDialog = ({
   open,

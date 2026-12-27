@@ -1,15 +1,10 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 
-export function useMediaMinWidth(minWidthPx: number): boolean {
-  const query = `(min-width:${minWidthPx}px)`;
-  const [matches, setMatches] = useState(() => (
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia(query).matches
-      : true
-  ));
+export function useMediaQuery(query: string, fallback = false): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia?.(query).matches ?? fallback);
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const media = window.matchMedia(query);
+    const media = window.matchMedia?.(query);
+    if (!media) return;
     const update = () => setMatches(media.matches);
     update();
     media.addEventListener('change', update);
@@ -18,22 +13,7 @@ export function useMediaMinWidth(minWidthPx: number): boolean {
   return matches;
 }
 
-export function useCompactLayout(): boolean {
-  const [compact, setCompact] = useState(() => (
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(max-width: 899.95px)').matches
-      : false
-  ));
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const media = window.matchMedia('(max-width: 899.95px)');
-    const update = () => setCompact(media.matches);
-    update();
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, []);
-  return compact;
-}
+export const useCompactLayout = () => useMediaQuery('(max-width: 899.95px)');
 
 export function Spinner({
   size = 24,

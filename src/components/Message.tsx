@@ -8,7 +8,8 @@ import { Icon } from './icons';
 import { SOURCE_PANEL_EVENT, SOURCE_PANEL_ID, SourcePanelContext } from './sourcePanel';
 import type { Annotation, MessageProps } from '../types';
 import {
-  canonicalHttpUrlKey,
+  mergeSourceAnnotations,
+  sourceIdentity,
   parseHttpUrl,
   sanitizeAndParseToFragment,
   userTextToFragment,
@@ -18,6 +19,7 @@ import {
   sanitizeEnhancedHtml,
   splitStreamingMarkdown,
 } from '../utils/helpers';
+import { downloadFile } from '../utils/downloadFile';
 import { ASSISTANT_NAME } from '../config/brand';
 import { focusFirstMenuItem, moveMenuFocus } from '../utils/menuFocus';
 import { loadOptionalModule } from '../services/lazyImport';
@@ -25,71 +27,13 @@ const MessageOverlays = lazy(() => loadOptionalModule(async () => {
   const module = await import('./MessageOverlays');
   return { default: module.MessageOverlays };
 }));
-import { reportClientEvent, reportSourceOpened, type SourceKind } from '../services/telemetry';
+import { reportClientEvent, reportSourceOpened } from '../services/telemetry';
 
 
-const citationLabel = (annotation: Annotation): string => {
-  switch (annotation.type) {
-    case 'url_citation': {
-      if (annotation.title?.trim()) return annotation.title.trim();
-      const url = parseHttpUrl(annotation.url);
-      return url ? url.hostname : annotation.url;
-    }
-    case 'file_citation':
-      return annotation.filename || annotation.fileId || 'Source';
-    case 'container_file_citation':
-      return annotation.filename || annotation.fileId || annotation.containerId || 'Source';
-    case 'file_path':
-      return annotation.filename || annotation.fileId || 'Source';
-  }
-};
-
-const citationReactKey = (annotation: Annotation, index: number): string => {
-  switch (annotation.type) {
-    case 'url_citation':
-      return `url_${canonicalHttpUrlKey(annotation.url) ?? annotation.url}_${index}`;
-    case 'file_citation':
-      return `file_${annotation.fileId || annotation.filename || ''}_${index}`;
-    case 'container_file_citation':
-      return `container_${annotation.containerId || ''}_${annotation.fileId || ''}_${index}`;
-    case 'file_path':
-      return `path_${annotation.fileId || ''}_${index}`;
-  }
-};
-
-const sourceIdentity = (annotation: Annotation): string => {
-  switch (annotation.type) {
-    case 'url_citation':
-      return `url:${canonicalHttpUrlKey(annotation.url) ?? annotation.url}`;
-    case 'file_citation':
-      return `file:${annotation.fileId || annotation.filename || ''}`;
-    case 'container_file_citation':
-      return `container:${annotation.containerId || ''}:${annotation.fileId || ''}`;
-    case 'file_path':
-      return `path:${annotation.fileId || ''}`;
-  }
-};
-
-const citationTitleScore = (annotation: Annotation): number => {
-  if (annotation.type !== 'url_citation' || !annotation.title?.trim()) return 0;
-  const title = annotation.title.trim();
-  const hostname = parseHttpUrl(annotation.url)?.hostname.replace(/^www\./, '') ?? '';
-  return title.replace(/^www\./, '').toLowerCase() === hostname.toLowerCase()
-    ? 1
-    : 10 + Math.min(title.length, 100);
-};
-
-const citationMeta = (annotation: Annotation): string => {
-  switch (annotation.type) {
-    case 'url_citation':
-      return parseHttpUrl(annotation.url)?.hostname.replace(/^www\./, '') || 'Link unavailable';
-    case 'file_citation':
-      return 'File';
-    case 'container_file_citation':
-      return 'Attached file';
-    case 'file_path':
-      return 'Generated file';
-  }
+const fileLabels = {
+  file_citation: 'File',
+  container_file_citation: 'Attached file',
+  file_path: 'Generated file',
 };
 
 const COLLAPSED_SOURCE_COUNT = 4;
@@ -314,27 +258,6 @@ const codeFilename = (code: HTMLElement): string => {
   return `windowsforum-snippet.${CODE_FILE_EXTENSIONS[language ?? ''] ?? 'txt'}`;
 };
 
-const downloadText = (text: string, filename: string): void => {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  // Deferred like the export helpers: Safari may resolve the URL only after
-  // the user confirms the save, so revoking on the next tick can yield an
-  // empty file.
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-};
-
-const sourceKind = (annotation: Annotation): SourceKind => {
-  switch (annotation.type) {
-    case 'url_citation': return 'url';
-    case 'file_citation': return 'file';
-    case 'container_file_citation': return 'container_file';
-    case 'file_path': return 'generated_file';
-  }
-};
-
 // The side-by-side desktop panel remains nonmodal. When the same panel
 // overlays the chat, only the panel should receive keyboard and touch input.
 function SourcePanel({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
@@ -439,15 +362,20 @@ const SourcesList = ({
         {annotations.map((annotation, index) => {
           // Only validated http(s) URLs become links; everything else is text.
           const safeUrl = annotation.type === 'url_citation' ? parseHttpUrl(annotation.url) : null;
-          const label = citationLabel(annotation);
-          const meta = citationMeta(annotation);
+          const meta = annotation.type === 'url_citation'
+            ? safeUrl?.hostname.replace(/^www\./, '') || 'Link unavailable'
+            : fileLabels[annotation.type];
+          // File and container handles are private, even when no label was supplied.
+          const label = annotation.type === 'url_citation'
+            ? annotation.title?.trim() || safeUrl?.hostname || meta
+            : annotation.filename?.trim() || meta;
           const showMeta = meta.replace(/^www\./, '').toLowerCase()
             !== label.trim().replace(/^www\./, '').toLowerCase();
           const highlighted = highlightedIndex === index + 1;
           const collapsed = !expanded && index >= COLLAPSED_SOURCE_COUNT;
           return (
             <li
-              key={citationReactKey(annotation, index)}
+              key={sourceIdentity(annotation)}
               className="wf-source-row"
               style={collapsed ? { display: 'none' } : undefined}
               tabIndex={-1}
@@ -464,7 +392,7 @@ const SourcesList = ({
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label={label}
-                    onClick={() => reportSourceOpened(sourceKind(annotation), index + 1, eventId)}
+                    onClick={() => reportSourceOpened('url', index + 1, eventId)}
                   >
                     {label}
                   </a>
@@ -747,36 +675,10 @@ export const Message = memo<MessageComponentProps>(({ msg,
     return () => observer?.disconnect();
   }, [renderedContent]);
 
-  // Inline citations and SSE annotations can describe the same source. Merge
-  // them by canonical URL/file identity before rendering a single panel.
-  const visibleAnnotations = useMemo(() => {
-    if (isStreaming) return [];
-    const merged: Annotation[] = [];
-    const positions = new Map<string, number>();
-
-    for (const annotation of [...renderedAnswer.citations, ...annotations]) {
-      const key = sourceIdentity(annotation);
-      const existingIndex = positions.get(key);
-      if (existingIndex === undefined) {
-        positions.set(key, merged.length);
-        merged.push(annotation);
-        continue;
-      }
-
-      const existing = merged[existingIndex];
-      if (
-        existing.type === 'url_citation'
-        && annotation.type === 'url_citation'
-        && citationTitleScore(annotation) > citationTitleScore(existing)
-      ) {
-        // Inline order determines marker numbering. Keep its position and URL,
-        // but let the richer structured annotation improve the visible title.
-        merged[existingIndex] = { ...existing, title: annotation.title };
-      }
-    }
-
-    return merged;
-  }, [annotations, isStreaming, renderedAnswer.citations]);
+  const visibleAnnotations = useMemo(
+    () => isStreaming ? [] : mergeSourceAnnotations(renderedAnswer.citations, annotations),
+    [annotations, isStreaming, renderedAnswer.citations],
+  );
 
   const copyResetRef = useRef<number | null>(null);
   useEffect(() => () => {
@@ -898,7 +800,10 @@ export const Message = memo<MessageComponentProps>(({ msg,
           window.setTimeout(() => { if (button.isConnected) button.textContent = 'Copy'; }, 1800);
         }).catch(() => setActionAnnouncement('Code could not be copied.'));
       } else if (action === 'download') {
-        downloadText(code.textContent ?? '', codeFilename(code));
+        downloadFile({
+          blob: new Blob([code.textContent ?? ''], { type: 'text/plain;charset=utf-8' }),
+          filename: codeFilename(code),
+        });
         setActionAnnouncement('Code download started.');
       }
       return;

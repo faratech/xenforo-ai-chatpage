@@ -1,7 +1,8 @@
+import { downloadFile } from '../utils/downloadFile';
 import { lexer, walkTokens, type Token } from 'marked';
 import { isTranscriptMessage } from './localMessages';
 import type { Annotation, Conversation, Message } from '../types';
-import { canonicalHttpUrlKey, normalizeAssistantMarkup, parseHttpUrl, readerAnnotations } from '../utils/helpers';
+import { mergeSourceAnnotations, normalizeAssistantMarkup, parseHttpUrl, readerAnnotations } from '../utils/helpers';
 
 export type ConversationExportFormat = 'markdown' | 'json';
 export type ConversationShareMethod = 'web-share-file' | 'web-share-text' | 'download' | 'cancelled';
@@ -173,57 +174,6 @@ const foldTrailingMarkdownSources = (content: string): FoldedMarkdownSources => 
   return { content, annotations: [], folded: false };
 };
 
-const annotationIdentity = (annotation: Annotation): string => {
-  switch (annotation.type) {
-    case 'url_citation':
-      return `url:${canonicalHttpUrlKey(annotation.url) ?? annotation.url}`;
-    case 'file_citation':
-      return `file:${annotation.fileId || annotation.filename || ''}`;
-    case 'container_file_citation':
-      return `container:${annotation.containerId || ''}:${annotation.fileId || ''}`;
-    case 'file_path':
-      return `path:${annotation.fileId || ''}`;
-  }
-};
-
-const annotationTitleScore = (annotation: Annotation): number => {
-  if (annotation.type !== 'url_citation' || !annotation.title?.trim()) return 0;
-  const title = annotation.title.trim();
-  const hostname = parseHttpUrl(annotation.url)?.hostname.replace(/^www\./, '') ?? '';
-  return title.replace(/^www\./, '').toLocaleLowerCase() === hostname.toLocaleLowerCase()
-    ? 1
-    : 10 + Math.min(title.length, 100);
-};
-
-const mergeSourceAnnotations = (
-  authored: readonly Annotation[],
-  structured: readonly Annotation[],
-): Annotation[] => {
-  const merged: Annotation[] = [];
-  const positions = new Map<string, number>();
-
-  for (const annotation of [...authored, ...structured]) {
-    const identity = annotationIdentity(annotation);
-    const existingIndex = positions.get(identity);
-    if (existingIndex === undefined) {
-      positions.set(identity, merged.length);
-      merged.push(annotation);
-      continue;
-    }
-
-    const existing = merged[existingIndex];
-    if (
-      existing?.type === 'url_citation'
-      && annotation.type === 'url_citation'
-      && annotationTitleScore(annotation) > annotationTitleScore(existing)
-    ) {
-      merged[existingIndex] = { ...existing, title: annotation.title };
-    }
-  }
-
-  return merged;
-};
-
 /** A deterministic speaker-labelled transcript for the clipboard. */
 export const conversationToPlainText = (conversation: Conversation): string => {
   const transcript = conversation.messages.filter(isTranscriptMessage).flatMap(message => [
@@ -302,90 +252,62 @@ const conversationToJSONRecord = (conversation: Conversation): ConversationJSONR
   })),
 });
 
+function needsVersionTwo(conversation: Conversation): boolean {
+  return Boolean(conversation.lineage || conversation.messages.some(message => message.details));
+}
+
 /** JSON retains only conversation data needed for a future local import. */
 export const conversationToJSON = (
   conversation: Conversation,
   options: ConversationExportOptions = {},
 ): string => JSON.stringify({
   schema: 'windowsforum-ai-conversation',
-  version: conversation.lineage || conversation.messages.some(message => message.details) ? 2 : 1,
+  version: needsVersionTwo(conversation) ? 2 : 1,
   exported_at: options.exportedAt ?? Date.now(),
   conversation: conversationToJSONRecord(conversation),
 }, null, 2) + '\n';
 
-export const createConversationExport = (
-  conversation: Conversation,
-  format: ConversationExportFormat,
-  options: ConversationExportOptions = {},
-): ConversationExportArtifact => {
-  const exportedAt = options.exportedAt ?? Date.now();
-  const stableOptions = { ...options, exportedAt };
-  const content = format === 'markdown'
-    ? conversationToMarkdown(conversation, stableOptions)
-    : conversationToJSON(conversation, stableOptions);
-  const extension = format === 'markdown' ? 'md' : 'json';
-  const mimeType = format === 'markdown'
-    ? 'text/markdown;charset=utf-8'
-    : 'application/json;charset=utf-8';
-  const date = isoDate(exportedAt).slice(0, 10);
-
+function exportArtifact(
+  prefix: string, format: ConversationExportFormat, exportedAt: number, content: string,
+): ConversationExportArtifact {
+  const markdown = format === 'markdown';
+  const mimeType = markdown ? 'text/markdown;charset=utf-8' : 'application/json;charset=utf-8';
   return {
     format,
-    filename: `${filenamePart(conversation.title)}-${date}.${extension}`,
+    filename: `${prefix}-${isoDate(exportedAt).slice(0, 10)}.${markdown ? 'md' : 'json'}`,
     mimeType,
     content,
     blob: new Blob([content], { type: mimeType }),
   };
-};
+}
+
+export const createConversationExport = (
+  conversation: Conversation,
+  format: ConversationExportFormat,
+  { exportedAt = Date.now() }: ConversationExportOptions = {},
+): ConversationExportArtifact => exportArtifact(
+  filenamePart(conversation.title), format, exportedAt,
+  (format === 'markdown' ? conversationToMarkdown : conversationToJSON)(conversation, { exportedAt }),
+);
 
 export const createConversationCollectionExport = (
   conversations: readonly Conversation[],
   format: ConversationExportFormat,
-  options: ConversationExportOptions = {},
+  { exportedAt = Date.now() }: ConversationExportOptions = {},
 ): ConversationExportArtifact => {
-  const exportedAt = options.exportedAt ?? Date.now();
-  const date = isoDate(exportedAt).slice(0, 10);
-  const markdownDocuments = conversations.map(conversation => (
-    conversationToMarkdown(conversation, { exportedAt }).trim()
-  ));
+  // A JSON backup never needs to parse Markdown for the entire library.
   const content = format === 'markdown'
-    ? (markdownDocuments.length ? `${markdownDocuments.join('\n\n---\n\n')}\n` : '')
-    : `${JSON.stringify({
+    ? conversations.map(chat => conversationToMarkdown(chat, { exportedAt }).trim()).join('\n\n---\n\n')
+    : JSON.stringify({
       schema: 'windowsforum-ai-conversation-collection',
-      version: conversations.some(conversation => conversation.lineage || conversation.messages.some(message => message.details)) ? 2 : 1,
+      version: conversations.some(needsVersionTwo) ? 2 : 1,
       exported_at: exportedAt,
       conversations: conversations.map(conversationToJSONRecord),
-    }, null, 2)}\n`;
-  const mimeType = format === 'markdown'
-    ? 'text/markdown;charset=utf-8'
-    : 'application/json;charset=utf-8';
-  return {
-    format,
-    filename: `windowsforum-ai-chats-${date}.${format === 'markdown' ? 'md' : 'json'}`,
-    mimeType,
-    content,
-    blob: new Blob([content], { type: mimeType }),
-  };
+    }, null, 2);
+  return exportArtifact('windowsforum-ai-chats', format, exportedAt, content && content + '\n');
 };
 
-export const downloadConversationExport = (
-  artifact: ConversationExportArtifact,
-  targetDocument: Document = document,
-): void => {
-  const objectUrl = URL.createObjectURL(artifact.blob);
-  const link = targetDocument.createElement('a');
-  link.href = objectUrl;
-  link.download = artifact.filename;
-  link.hidden = true;
-  targetDocument.body.append(link);
-  link.click();
-  link.remove();
-  // The URL used to be revoked synchronously after click(); engines that
-  // start the save asynchronously (Safari defers until the user confirms)
-  // could then resolve a dead URL and produce an empty download. A deferred
-  // revoke leaves the blob alive long enough for the save to read it.
-  targetDocument.defaultView?.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
-};
+export { downloadFile as downloadConversationExport };
 
 /**
  * Shares the local export without creating a server-side/public snapshot.
@@ -421,6 +343,6 @@ export const shareConversationPrivately = async (
     }
   }
 
-  downloadConversationExport(artifact, targetDocument);
+  downloadFile(artifact, targetDocument);
   return 'download';
 };

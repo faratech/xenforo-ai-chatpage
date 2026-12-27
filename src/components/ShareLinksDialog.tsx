@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from './Tooltip';
+import { ManagementHeading } from './ManagementHeading';
 import { BannerAlert, Spinner, useCompactLayout } from './StartupPrimitives';
 import { Icon } from './icons';
 import {
@@ -138,7 +139,7 @@ export const ShareLinksDialog = ({
     onSharesChange?.(next);
   }, [onSharesChange]);
 
-  const loadFirstPage = useCallback(async () => {
+  const loadPage = useCallback(async (cursor?: string) => {
     if (!signedIn || !conversationId) return;
     listControllerRef.current?.abort();
     const controller = new AbortController();
@@ -149,15 +150,16 @@ export const ShareLinksDialog = ({
     try {
       const response = await ChatAPI.listConversationShares({
         limit: SHARE_PAGE_SIZE,
+        ...(cursor ? { cursor } : {}),
         conversationId,
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      publishShares(response.shares);
+      publishShares(cursor ? mergeSharePages(sharesRef.current, response.shares) : response.shares);
       setNextCursor(response.next_cursor);
     } catch (loadError) {
       if (!controller.signal.aborted) {
-        setError(errorText(loadError, 'Share links could not be loaded.'));
+        setError(errorText(loadError, cursor ? 'More share links could not be loaded.' : 'Share links could not be loaded.'));
         setErrorCanReload(true);
       }
     } finally {
@@ -194,13 +196,13 @@ export const ShareLinksDialog = ({
       return () => { cancelled = true; };
     }
     queueMicrotask(() => {
-      if (!cancelled) void loadFirstPage();
+      if (!cancelled) void loadPage();
     });
     return () => {
       cancelled = true;
       listControllerRef.current?.abort();
     };
-  }, [conversationId, loadFirstPage, open, signedIn]);
+  }, [conversationId, loadPage, open, signedIn]);
 
   useEffect(() => () => {
     listControllerRef.current?.abort();
@@ -217,34 +219,6 @@ export const ShareLinksDialog = ({
       window.removeEventListener('focus', refresh);
     };
   }, [open]);
-
-  const loadMore = async () => {
-    if (!conversationId || !nextCursor || listLoading) return;
-    const controller = new AbortController();
-    listControllerRef.current = controller;
-    setListLoading(true);
-    setError(null);
-    setErrorCanReload(false);
-    try {
-      const response = await ChatAPI.listConversationShares({
-        limit: SHARE_PAGE_SIZE,
-        cursor: nextCursor,
-        conversationId,
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
-      publishShares(mergeSharePages(sharesRef.current, response.shares));
-      setNextCursor(response.next_cursor);
-    } catch (loadError) {
-      if (!controller.signal.aborted) {
-        setError(errorText(loadError, 'More share links could not be loaded.'));
-        setErrorCanReload(true);
-      }
-    } finally {
-      if (listControllerRef.current === controller) listControllerRef.current = null;
-      if (!controller.signal.aborted) setListLoading(false);
-    }
-  };
 
   const copyNewLink = async (link: NewShareLink) => {
     try {
@@ -357,31 +331,14 @@ export const ShareLinksDialog = ({
         maxWidth="sm"
         aria-labelledby="share-links-title"
       >
-        <NativeDialogTitle id="share-links-title" style={{ position: 'relative', paddingRight: 52 }}>
-          <div>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>Share links</div>
-              <div style={{ fontSize: '0.82rem', fontWeight: 400, color: 'var(--wf-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {conversationTitle?.trim() || 'Current conversation'}
-              </div>
-            </div>
-          </div>
-          <Tooltip title="Close">
-            <span>
-              <button
-                type="button"
-                className="wf-icon-btn"
-                aria-label="Close share links"
-                onClick={requestClose}
-                disabled={mutation !== null}
-                style={{ position: 'absolute', right: 12, top: 12 }}
-              >
-                <Icon name="close" />
-              </button>
-            </span>
-          </Tooltip>
-        </NativeDialogTitle>
-
+        <ManagementHeading
+          id="share-links-title"
+          title="Share links"
+          subtitle={conversationTitle?.trim() || 'Current conversation'}
+          closeLabel="Close share links"
+          onClose={requestClose}
+          disabled={mutation !== null}
+        />
         <NativeDialogContent dividers>
           <div className="wf-stack" style={{ gap: 16 }}>
             {!signedIn ? (
@@ -390,19 +347,19 @@ export const ShareLinksDialog = ({
               <BannerAlert severity="info">Save this conversation before managing public snapshots.</BannerAlert>
             ) : (
               <>
-                <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
-                  Anyone with an active link can read its snapshot. Existing token URLs are never shown again and cannot be recovered; revoke a lost link and create a new one.
+                <p className="wf-note">
+                  Anyone with an active link can read its snapshot. Existing token URLs are never shown again and cannot be recovered. Revoke a lost link and create a new one.
                 </p>
 
                 {canCreate ? (
                   <section aria-labelledby="create-share-heading">
-                    <h3 id="create-share-heading" style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>
+                    <h3 id="create-share-heading" className="wf-section-title">
                       Create a fresh snapshot
                     </h3>
-                    <p style={{ margin: '4px 0 12px', fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
+                    <p className="wf-note">
                       The link captures revision {conversationRevision}. Later chat edits do not change it.
                     </p>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-end' }}>
+                    <div className="wf-row" style={{ alignItems: 'flex-end' }}>
                       <div style={{ flex: '1 1 200px' }}>
                         <NativeSelect
                           label="Link expires after"
@@ -446,7 +403,7 @@ export const ShareLinksDialog = ({
                     <p style={{ margin: '4px 0 10px', fontSize: '0.85rem' }}>
                       This URL is disclosed only now. Copy it before dismissing this notice. It expires {formatDateTime(newLink.expiresAt)}.
                     </p>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end' }}>
+                    <div className="wf-row" style={{ alignItems: 'flex-end' }}>
                       <div style={{ flex: '1 1 200px' }}>
                         <NativeTextField
                           label="New share URL"
@@ -473,7 +430,7 @@ export const ShareLinksDialog = ({
                     severity="error"
                     role="alert"
                     action={errorCanReload ? (
-                      <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={() => { void loadFirstPage(); }}>
+                      <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={() => { void loadPage(); }}>
                         Reload
                       </button>
                     ) : undefined}
@@ -485,10 +442,10 @@ export const ShareLinksDialog = ({
                 <section aria-labelledby="existing-shares-heading">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                     <div>
-                      <h3 id="existing-shares-heading" style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>
+                      <h3 id="existing-shares-heading" className="wf-section-title">
                         Snapshot history
                       </h3>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
+                      <div className="wf-detail">
                         Token URLs are intentionally absent from this inventory.
                       </div>
                     </div>
@@ -498,7 +455,7 @@ export const ShareLinksDialog = ({
                           type="button"
                           className="wf-icon-btn"
                           aria-label="Reload share links"
-                          onClick={() => { void loadFirstPage(); }}
+                          onClick={() => { void loadPage(); }}
                           disabled={listLoading || mutation !== null}
                         >
                           <Icon name="refresh" />
@@ -534,18 +491,18 @@ export const ShareLinksDialog = ({
                               padding: '10px 12px',
                             }}
                           >
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', alignItems: 'center' }}>
+                            <div className="wf-row" style={{ justifyContent: 'space-between' }}>
                               <div style={{ minWidth: 0 }}>
                                 <div className="wf-row">
                                   <NativeChip label={statusLabel(status)} tone={statusTone(status)} />
-                                  <span style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
+                                  <span className="wf-detail">
                                     Revision {share.source_revision}
                                   </span>
                                 </div>
                                 <div style={{ marginTop: 6, fontSize: '0.875rem' }}>
                                   Created {formatDateTime(share.created_at)}
                                 </div>
-                                <div style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
+                                <div className="wf-detail">
                                   {status === 'revoked' && share.revoked_at !== null
                                     ? `Revoked ${formatDateTime(share.revoked_at)}`
                                     : `${status === 'expired' ? 'Expired' : 'Expires'} ${formatDateTime(share.expires_at)}`}
@@ -577,7 +534,7 @@ export const ShareLinksDialog = ({
                       type="button"
                       className="wf-btn wf-btn-sm"
                       style={{ width: '100%', marginTop: 8 }}
-                      onClick={() => { void loadMore(); }}
+                      onClick={() => { void loadPage(nextCursor); }}
                       disabled={listLoading || mutation !== null}
                     >
                       {listLoading ? 'Loading…' : 'Load older links'}

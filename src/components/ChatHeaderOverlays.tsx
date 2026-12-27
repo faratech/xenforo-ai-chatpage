@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BannerAlert } from './StartupPrimitives';
-import { Icon } from './icons';
+import { Icon, type IconName } from './icons';
 import { focusFirstMenuItem, moveMenuFocus } from '../utils/menuFocus';
 
 function useAnchoredOverlay(
@@ -211,6 +211,14 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
   if (!anchorEl) return null;
   const container = document.getElementById('wf-chat-window') ?? document.body;
 
+  const item = (icon: IconName, label: string, onClick: () => void, disabled = false) => (
+    <button type="button" role="menuitem" disabled={disabled} onClick={onClick}
+      className={icon === 'trash' ? 'wf-msg-menu-item is-danger' : 'wf-msg-menu-item'}>
+      <Icon name={icon} />{label}
+    </button>
+  );
+  const divider = <div className="wf-menu-divider" role="separator" />;
+
   return createPortal(
     <div
       ref={menuRef}
@@ -230,47 +238,23 @@ export const ChatActionsMenu: React.FC<ChatActionsMenuProps> = ({
     >
       {hasTranscript && (
         <>
-          <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading} onClick={onRename}>
-            <Icon name="edit" />Rename
-          </button>
-          <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading || !canBranch} onClick={onBranch}>
-            <Icon name="branch" />Branch to new chat
-          </button>
-          {!isGuest && (
-            <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={!hasCloudRevision} onClick={onShareLinks}>
-              <Icon name="link" />Share links
-            </button>
-          )}
-          <div className="wf-menu-divider" role="separator" />
-          <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={onExport}>
-            <Icon name="download" />Export conversation
-          </button>
-          <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={onPrint}>
-            <Icon name="print" />Print
-          </button>
-          <div className="wf-menu-divider" role="separator" />
+          {item('edit', 'Rename', onRename, isLoading)}
+          {item('branch', 'Branch to new chat', onBranch, isLoading || !canBranch)}
+          {!isGuest && item('link', 'Share links', onShareLinks, !hasCloudRevision)}
+          {divider}
+          {item('download', 'Export conversation', onExport)}
+          {item('print', 'Print', onPrint)}
+          {divider}
         </>
       )}
-      <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading || !isOnline} onClick={onUsage}>
-        <Icon name="usage" />Usage
-      </button>
-      <button type="button" role="menuitem" className="wf-msg-menu-item" onClick={onPreferences}>
-        <Icon name="sliders" />Chat settings
-      </button>
-      {!isGuest && (
-        <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading || attachmentBusy} onClick={onAccountData}>
-          <Icon name="user" />Account data
-        </button>
-      )}
+      {item('usage', 'Usage', onUsage, isLoading || !isOnline)}
+      {item('sliders', 'Chat settings', onPreferences)}
+      {!isGuest && item('user', 'Account data', onAccountData, isLoading || attachmentBusy)}
       {hasTranscript && (
         <>
-          <div className="wf-menu-divider" role="separator" />
-          <button type="button" role="menuitem" className="wf-msg-menu-item" disabled={isLoading || !isOnline} onClick={onClear}>
-            <Icon name="erase" />Clear messages
-          </button>
-          <button type="button" role="menuitem" className="wf-msg-menu-item is-danger" disabled={isLoading} onClick={onDelete}>
-            <Icon name="trash" />Delete chat
-          </button>
+          {divider}
+          {item('erase', 'Clear messages', onClear, isLoading || !isOnline)}
+          {item('trash', 'Delete chat', onDelete, isLoading)}
         </>
       )}
     </div>,

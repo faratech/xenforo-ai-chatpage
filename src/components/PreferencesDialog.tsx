@@ -43,32 +43,11 @@ const SHORTCUTS = [
 ] as const;
 
 const KeyboardShortcut = ({ label, keys }: (typeof SHORTCUTS)[number]) => (
-  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, padding: '4px 0' }}>
-    <dt style={{ fontSize: '0.875rem' }}>{label}</dt>
-    <dd aria-label={`${label}: ${keys.join(' plus ')}`} style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+  <div className="wf-row" style={{ justifyContent: 'space-between', padding: '4px 0' }}>
+    <dt>{label}</dt>
+    <dd aria-label={`${label}: ${keys.join(' plus ')}`} style={{ margin: 0 }}>
       {keys.map((key, index) => (
-        <span key={key} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          {index > 0 && <span aria-hidden style={{ fontSize: 11, color: 'var(--wf-muted)' }}>+</span>}
-          <kbd
-            aria-hidden
-            style={{
-              minWidth: 28,
-              padding: '2px 6px',
-              border: '1px solid var(--wf-border)',
-              borderBottomWidth: 2,
-              borderRadius: 5,
-              background: 'var(--wf-hover)',
-              color: 'var(--wf-muted)',
-              fontFamily: 'inherit',
-              fontSize: 11,
-              fontWeight: 700,
-              lineHeight: 1.35,
-              textAlign: 'center',
-            }}
-          >
-            {key}
-          </kbd>
-        </span>
+        <span key={key} aria-hidden>{index > 0 && ' + '}<kbd>{key}</kbd></span>
       ))}
     </dd>
   </div>
@@ -173,10 +152,8 @@ export const PreferencesDialog = ({ open, onClose, voiceEnabled }: PreferencesDi
           {notice && <BannerAlert severity={noticeIsError ? 'error' : 'info'} role={noticeIsError ? 'alert' : 'status'}>{notice}</BannerAlert>}
 
           <section aria-labelledby="wf-install-heading">
-            <div className="wf-row" style={{ marginBottom: 6 }}>
-              <h3 id="wf-install-heading" className="wf-section-title">Install app</h3>
-            </div>
-            <p style={{ margin: '0 0 10px', fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
+            <h3 id="wf-install-heading" className="wf-section-title">Install app</h3>
+            <p className="wf-note">
               Open WindowsForum AI in its own window and keep a launcher on this device.
             </p>
             <button
@@ -189,21 +166,17 @@ export const PreferencesDialog = ({ open, onClose, voiceEnabled }: PreferencesDi
               {installing ? 'Opening installer…' : 'Install WindowsForum AI'}
             </button>
             {!installAvailable && (
-              <div style={{ marginTop: 6, fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
+              <div className="wf-detail">
                 If your browser supports installation, use its app or “Add to home screen” menu.
               </div>
             )}
           </section>
 
           <section aria-labelledby="wf-notifications-heading">
-            <div className="wf-row" style={{ alignItems: 'flex-start', marginBottom: 8 }}>
-              <div>
-                <h3 id="wf-notifications-heading" className="wf-section-title">Completion notifications</h3>
-                <p style={{ margin: '2px 0 0', fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
-                  Notify you when a response finishes while this tab is in the background.
-                </p>
-              </div>
-            </div>
+            <h3 id="wf-notifications-heading" className="wf-section-title">Completion notifications</h3>
+            <p className="wf-note">
+              Notify you when a response finishes while this tab is in the background.
+            </p>
             <button
               type="button"
               className="wf-btn wf-btn-outlined wf-btn-sm"
@@ -216,51 +189,39 @@ export const PreferencesDialog = ({ open, onClose, voiceEnabled }: PreferencesDi
                 : notificationsEnabled ? 'Turn off notifications' : 'Turn on notifications'}
             </button>
             {!completionNotificationsSupported() && (
-              <div style={{ marginTop: 6, fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
+              <div className="wf-detail">
                 This browser does not support desktop notifications.
               </div>
             )}
           </section>
 
           {voiceEnabled && (
-            <>
-              <section aria-labelledby="wf-voice-heading">
-                <div className="wf-row" style={{ alignItems: 'flex-start', marginBottom: 10 }}>
-                  <div>
-                    <h3 id="wf-voice-heading" className="wf-section-title">Read aloud</h3>
-                    <p style={{ margin: '2px 0 0', fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
-                      Used when you play an assistant answer.
-                    </p>
-                  </div>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12 }}>
-                  <NativeSelect
-                    label="Voice"
-                    value={preferences.voice}
-                    options={VOICE_SELECT_OPTIONS}
-                    onChange={value => updatePreferences({ voice: value as TTSVoice })}
-                  />
-                  <NativeSelect
-                    label="Speed"
-                    value={String(preferences.speed)}
-                    options={SPEED_SELECT_OPTIONS}
-                    onChange={value => updatePreferences({ speed: Number(value) })}
-                  />
-                </div>
-              </section>
-            </>
+            <section aria-labelledby="wf-voice-heading">
+              <h3 id="wf-voice-heading" className="wf-section-title">Read aloud</h3>
+              <p className="wf-note">Used when you play an assistant answer.</p>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12 }}>
+                <NativeSelect
+                  label="Voice"
+                  value={preferences.voice}
+                  options={VOICE_SELECT_OPTIONS}
+                  onChange={value => updatePreferences({ voice: value as TTSVoice })}
+                />
+                <NativeSelect
+                  label="Speed"
+                  value={String(preferences.speed)}
+                  options={SPEED_SELECT_OPTIONS}
+                  onChange={value => updatePreferences({ speed: Number(value) })}
+                />
+              </div>
+            </section>
           )}
 
           <section aria-labelledby="wf-shortcuts-heading">
-            <div className="wf-row" style={{ alignItems: 'flex-start', marginBottom: 8 }}>
-              <div>
-                <h3 id="wf-shortcuts-heading" className="wf-section-title">Keyboard shortcuts</h3>
-                <p style={{ margin: '2px 0 0', fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
-                  Move through chat without leaving the keyboard.
-                </p>
-              </div>
-            </div>
-            <dl style={{ margin: 0 }}>
+            <h3 id="wf-shortcuts-heading" className="wf-section-title">Keyboard shortcuts</h3>
+            <p className="wf-note">
+              Move through chat without leaving the keyboard.
+            </p>
+            <dl className="wf-keys">
               {SHORTCUTS.map(shortcut => <KeyboardShortcut key={shortcut.label} {...shortcut} />)}
             </dl>
           </section>

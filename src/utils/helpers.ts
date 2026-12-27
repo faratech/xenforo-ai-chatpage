@@ -277,6 +277,58 @@ export const canonicalHttpUrlKey = (value: string): string | null => {
   return url.href;
 };
 
+export const sourceIdentity = (annotation: Annotation): string => {
+  switch (annotation.type) {
+    case 'url_citation':
+      return `url:${canonicalHttpUrlKey(annotation.url) ?? annotation.url}`;
+    case 'file_citation':
+      return `file:${annotation.fileId || annotation.filename || ''}`;
+    case 'container_file_citation':
+      return `container:${annotation.containerId || ''}:${annotation.fileId || ''}`;
+    case 'file_path':
+      return `path:${annotation.fileId || ''}`;
+  }
+};
+
+const citationTitleScore = (annotation: Annotation): number => {
+  if (annotation.type !== 'url_citation' || !annotation.title?.trim()) return 0;
+  const title = annotation.title.trim();
+  const hostname = parseHttpUrl(annotation.url)?.hostname.replace(/^www\./, '') ?? '';
+  return title.replace(/^www\./, '').toLowerCase() === hostname.toLowerCase()
+    ? 1
+    : 10 + Math.min(title.length, 100);
+};
+
+/** Keep inline numbering and the original URL when a richer source title arrives. */
+export const mergeSourceAnnotations = (
+  authored: readonly Annotation[],
+  structured: readonly Annotation[],
+): Annotation[] => {
+  const merged: Annotation[] = [];
+  const positions = new Map<string, number>();
+
+  for (const annotation of [...authored, ...structured]) {
+    const identity = sourceIdentity(annotation);
+    const existingIndex = positions.get(identity);
+    if (existingIndex === undefined) {
+      positions.set(identity, merged.length);
+      merged.push(annotation);
+      continue;
+    }
+
+    const existing = merged[existingIndex];
+    if (
+      existing?.type === 'url_citation'
+      && annotation.type === 'url_citation'
+      && citationTitleScore(annotation) > citationTitleScore(existing)
+    ) {
+      merged[existingIndex] = { ...existing, title: annotation.title };
+    }
+  }
+
+  return merged;
+};
+
 const isSafeLink = (href: string): boolean => {
   if (href.startsWith('#') || href.startsWith('?')) return true;
   // Browsers treat `\` as `/` in special-scheme URLs, so `/\` is `//` in disguise.

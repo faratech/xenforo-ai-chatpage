@@ -385,19 +385,6 @@ function annotationKey(annotation: Annotation): string {
   }
 }
 
-/** Appends new annotations, deduplicating across multipart events. */
-function mergeAnnotations(existing: Annotation[], incoming: Annotation[]): Annotation[] {
-  const seen = new Set(existing.map(annotationKey));
-  const merged = [...existing];
-  for (const annotation of incoming) {
-    const key = annotationKey(annotation);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    merged.push(annotation);
-  }
-  return merged;
-}
-
 interface DeadlineHandle {
   signal: AbortSignal;
   /** True once the deadline (not a caller abort) fired. */
@@ -433,69 +420,55 @@ function withDeadline(timeoutMs: number, signal?: AbortSignal): DeadlineHandle {
   };
 }
 
-/**
- * Base fetch wrapper for JSON endpoints with a 15-second deadline.
- */
-async function fetchAPI<T>(
+/** One deadline for headers and the entire JSON or audio body. */
+async function post<T>(
   endpoint: string,
-  options: RequestInit = {},
-  timeoutMs = JSON_REQUEST_TIMEOUT_MS,
+  payload: object,
+  signal?: AbortSignal,
+  keepalive = false,
 ): Promise<T> {
-  // The deadline must cover the body read, not just time-to-headers: a
-  // stalled response body would otherwise hang forever (json() ignores a
-  // cleared timer). It is cleared only after the body is fully consumed.
-  const deadline = withDeadline(timeoutMs, options.signal ?? undefined);
+  const audio = endpoint === ENV.ENDPOINTS.TTS;
+  const multipart = payload instanceof FormData;
+  const deadline = withDeadline(audio ? TTS_REQUEST_TIMEOUT_MS
+    : multipart ? UPLOAD_REQUEST_TIMEOUT_MS : JSON_REQUEST_TIMEOUT_MS, signal);
   try {
     let response: Response;
     try {
-      const headers = new Headers(options.headers);
-      const isMultipart = typeof FormData !== 'undefined' && options.body instanceof FormData;
-      if (!isMultipart && !headers.has('Content-Type')) {
-        headers.set('Content-Type', 'application/json');
-      }
-      const { signal: _callerSignal, headers: _callerHeaders, ...requestOptions } = options;
-      response = await fetch(`${apiBase}${endpoint}`, {
-        ...requestOptions,
+      response = await fetch(apiBase + endpoint, {
+        method: 'POST',
         credentials: 'include',
-        headers,
         signal: deadline.signal,
+        headers: new Headers(multipart ? undefined : { 'Content-Type': 'application/json' }),
+        body: multipart ? payload : JSON.stringify(payload),
+        keepalive,
       });
     } catch (error) {
-      if (deadline.timedOut()) {
-        throw new APIError('The server did not respond in time', {
-          code: 'timeout',
-          retryable: true,
-        });
-      }
-      if (isAbortError(error)) throw error;
-      throw new APIError('Network request failed', {
-        code: 'network_error',
-        retryable: true,
+      if (signal?.aborted || isAbortError(error)) throw error;
+      throw new APIError(audio ? 'TTS network request failed' : 'Network request failed', {
+        code: audio ? 'tts_network_error' : 'network_error', retryable: true,
       });
     }
-
     if (!response.ok) {
-      const errorData = await readErrorResponse(response);
-      const code = errorCode(errorData);
+      const data = await readErrorResponse(response);
+      const code = errorCode(data) ?? (audio ? 'tts_request_failed' : undefined);
       if (isIdentityLockResponse(response.status, code)) notifyIdentityChanged();
-      throw new APIError(
-        errorMessage(errorData, `HTTP ${response.status}: ${response.statusText}`),
-        {
-          status: response.status,
-          code,
-          retryable: isRetryableStatus(response.status),
-          retryAfterMs: retryAfterMs(response, errorData),
-        }
-      );
+      throw new APIError(errorMessage(data, audio ? 'TTS request failed' : `HTTP ${response.status}: ${response.statusText}`), {
+        status: response.status, code, retryable: isRetryableStatus(response.status),
+        retryAfterMs: retryAfterMs(response, data),
+      });
     }
-
-    return await response.json() as T;
+    if (!audio) return await response.json() as T;
+    if (!response.headers.get('content-type')?.toLowerCase().startsWith('audio/')) {
+      throw new APIError('TTS service returned a non-audio response', {
+        status: response.status, code: 'invalid_tts_content_type', retryable: true,
+      });
+    }
+    return await response.blob() as T;
   } catch (error) {
-    // A deadline abort during the body read surfaces here as an AbortError.
+    // readErrorResponse tolerates an unreadable body, so timeout wins even over HTTP errors.
     if (deadline.timedOut()) {
-      throw new APIError('The server did not respond in time', {
-        code: 'timeout',
-        retryable: true,
+      throw new APIError(audio ? 'TTS request timed out' : 'The server did not respond in time', {
+        code: audio ? 'tts_timeout' : 'timeout', retryable: true,
       });
     }
     throw error;
@@ -508,23 +481,23 @@ async function fetchAPI<T>(
  * Chat API Service.
  */
 export class ChatAPI {
-  private static expectedIdentityId = '';
-  private static csrfToken = '';
+  static #expectedIdentityId = '';
+  static #csrfToken = '';
   /** A recovered turn must replay with the same history fingerprint after a lost response. */
-  private static historyPromotedTurns = new Map<string, number>();
+  static #historyPromotedTurns = new Map<string, number>();
 
   static setExpectedIdentityId(identityId: string): void {
-    if (identityId !== this.expectedIdentityId) this.historyPromotedTurns.clear();
-    this.expectedIdentityId = identityId;
+    if (identityId !== ChatAPI.#expectedIdentityId) ChatAPI.#historyPromotedTurns.clear();
+    ChatAPI.#expectedIdentityId = identityId;
   }
 
   /** Allows the XenForo host shell to pass its current CSRF token explicitly. */
   static setCsrfToken(token: string): void {
-    this.csrfToken = token.trim();
+    ChatAPI.#csrfToken = token.trim();
   }
 
-  private static resolveCsrfToken(): string {
-    if (this.csrfToken) return this.csrfToken;
+  static #resolveCsrfToken(): string {
+    if (ChatAPI.#csrfToken) return ChatAPI.#csrfToken;
     if (typeof window === 'undefined' || typeof document === 'undefined') return '';
 
     const xenForo = (window as unknown as {
@@ -540,28 +513,24 @@ export class ChatAPI {
     ))?.trim() ?? '';
   }
 
-  private static protectedPayload<T extends Record<string, unknown>>(
-    payload: T,
-  ): T & { expected_identity_id: string; _xfToken: string } {
-    const csrfToken = this.resolveCsrfToken();
-    if (!csrfToken) {
+  static #requireCsrfToken(): string {
+    const token = ChatAPI.#resolveCsrfToken();
+    if (!token) {
       throw new APIError('The secure page token is unavailable. Reload the page and try again.', {
         code: 'csrf_unavailable',
-        retryable: false,
       });
     }
-    return {
-      ...payload,
-      expected_identity_id: this.expectedIdentityId,
-      _xfToken: csrfToken,
-    };
+    return token;
+  }
+
+  static #postProtected<T>(payload: object, signal?: AbortSignal): Promise<T> {
+    return post(ENV.ENDPOINTS.CHAT, {
+      ...payload, expected_identity_id: ChatAPI.#expectedIdentityId, _xfToken: ChatAPI.#requireCsrfToken(),
+    }, signal);
   }
 
   static async getUserData(): Promise<UserData> {
-    const data = await fetchAPI<UserData>(ENV.ENDPOINTS.USER_DATA, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'getUserData' }),
-    });
+    const data = await post<UserData>(ENV.ENDPOINTS.USER_DATA, { action: 'getUserData' });
     if (typeof data.csrf_token === 'string' && data.csrf_token.trim()) {
       this.setCsrfToken(data.csrf_token);
     }
@@ -569,17 +538,11 @@ export class ChatAPI {
   }
 
   static async getUsage(signal?: AbortSignal): Promise<UsageData> {
-    return fetchAPI<UsageData>(ENV.ENDPOINTS.USER_DATA, {
-      method: 'POST',
-      signal,
-      body: JSON.stringify({ action: 'getUsage' }),
-    });
+    return post(ENV.ENDPOINTS.USER_DATA, { action: 'getUsage' }, signal);
   }
 
   static async getChatCapabilities(signal?: AbortSignal): Promise<ChatCapabilities> {
-    const result = await fetchAPI<unknown>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST', signal, body: JSON.stringify({ action: 'getChatCapabilities' }),
-    });
+    const result = await post<unknown>(ENV.ENDPOINTS.CHAT, { action: 'getChatCapabilities' }, signal);
     return normalizeCapabilities(result);
   }
 
@@ -588,20 +551,15 @@ export class ChatAPI {
     kind: 'branch' | 'edit' | 'regenerate'; attachmentIds?: string[];
     signal?: AbortSignal;
   }): Promise<SavedConversationResponse & { attachments?: Array<{ source_id: string; attachment: import('./apiContracts').ChatAttachment }> }> {
-    return fetchAPI(ENV.ENDPOINTS.CHAT, {
-      method: 'POST', signal: options.signal, body: JSON.stringify(this.protectedPayload({
-        action: 'forkConversation', source_conversation_id: options.sourceConversationId,
-        expected_revision: options.expectedRevision, fork_message_id: options.forkMessageId,
-        kind: options.kind, attachment_ids: options.attachmentIds ?? [],
-      })),
-    });
+    return ChatAPI.#postProtected({
+      action: 'forkConversation', source_conversation_id: options.sourceConversationId,
+      expected_revision: options.expectedRevision, fork_message_id: options.forkMessageId,
+      kind: options.kind, attachment_ids: options.attachmentIds ?? [],
+    }, options.signal);
   }
 
   static async verifyCaptcha(token: string): Promise<{ success: boolean }> {
-    return fetchAPI<{ success: boolean }>(ENV.ENDPOINTS.TURNSTILE_VERIFY, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'verifyCaptcha', token, expected_identity_id: this.expectedIdentityId }),
-    });
+    return post(ENV.ENDPOINTS.TURNSTILE_VERIFY, { action: 'verifyCaptcha', token, expected_identity_id: ChatAPI.#expectedIdentityId });
   }
 
   static async sendMessage(
@@ -638,15 +596,15 @@ export class ChatAPI {
     // Correlates this turn with the server's log lines for the same request.
     const turnId = options.turnId ?? generateTurnId();
     const startedAt = Date.now();
-    for (const [key, expires] of this.historyPromotedTurns) {
-      if (expires <= startedAt) this.historyPromotedTurns.delete(key);
+    for (const [key, expires] of ChatAPI.#historyPromotedTurns) {
+      if (expires <= startedAt) ChatAPI.#historyPromotedTurns.delete(key);
     }
-    const historyKey = `${this.expectedIdentityId}:${conversationId ?? ''}:${turnId}`;
-    const includeHistory = options.includeHistory || this.historyPromotedTurns.has(historyKey);
+    const historyKey = `${ChatAPI.#expectedIdentityId}:${conversationId ?? ''}:${turnId}`;
+    const includeHistory = options.includeHistory || ChatAPI.#historyPromotedTurns.has(historyKey);
 
     const payload: SendMessagePayload = { message };
     if (options.supportContractVersion === 1) payload.support_contract_version = 1;
-    if (this.expectedIdentityId) payload.expected_identity_id = this.expectedIdentityId;
+    if (ChatAPI.#expectedIdentityId) payload.expected_identity_id = ChatAPI.#expectedIdentityId;
     if (captchaToken) payload.captcha_token = captchaToken;
     if (conversationId) payload.client_conversation_id = conversationId;
     if (options.clearRevision) payload.clear_revision = options.clearRevision;
@@ -695,31 +653,18 @@ export class ChatAPI {
 
     options.onResponse?.();
     if (!response.ok) {
-      // Read the error body while the first-byte deadline still governs, so
-      // a stalled error body cannot hang here; then clear it. An abort during
-      // this read (deadline expiry or the caller's Stop) must surface as a
-      // typed error and must always release the deadline listener.
-      let errorData;
-      try {
-        errorData = await readErrorResponse(response);
-      } catch (readError) {
-        firstByte.clear();
-        if (firstByte.timedOut()) {
-          throw new APIError('The AI service did not start responding in time', {
-            code: 'timeout',
-            retryable: true,
-          });
-        }
-        if (signal?.aborted || isAbortError(readError)) throw new StreamCancelledError();
-        throw readError;
-      }
+      const errorData = await readErrorResponse(response);
       firstByte.clear();
+      if (firstByte.timedOut()) {
+        throw new APIError('The AI service did not start responding in time', { code: 'timeout', retryable: true });
+      }
+      if (signal?.aborted) throw new StreamCancelledError();
       if (errorData.captcha_required) throw new CaptchaRequiredError();
       const code = errorCode(errorData);
       if (isIdentityLockResponse(response.status, code)) notifyIdentityChanged();
       if (code === 'history_required' && history?.length && !includeHistory) {
-        if (this.historyPromotedTurns.size >= 128) this.historyPromotedTurns.delete(this.historyPromotedTurns.keys().next().value ?? '');
-        this.historyPromotedTurns.set(historyKey, Date.now() + 15 * 60 * 1000);
+        if (ChatAPI.#historyPromotedTurns.size >= 128) ChatAPI.#historyPromotedTurns.delete(ChatAPI.#historyPromotedTurns.keys().next().value ?? '');
+        ChatAPI.#historyPromotedTurns.set(historyKey, Date.now() + 15 * 60 * 1000);
         return this.sendMessage(message, { ...options, turnId, includeHistory: true });
       }
 
@@ -745,7 +690,7 @@ export class ChatAPI {
       throw new StreamProtocolError('The chat service returned a non-streaming response');
     }
 
-    return this.processStreamingResponse(
+    return ChatAPI.#processStreamingResponse(
       response.body,
       firstByte,
       onChunk,
@@ -757,7 +702,7 @@ export class ChatAPI {
     );
   }
 
-  private static async processStreamingResponse(
+  static async #processStreamingResponse(
     body: ReadableStream<Uint8Array>,
     firstByte: DeadlineHandle,
     onChunk?: (partialText: string, annotations: Annotation[]) => void,
@@ -770,7 +715,8 @@ export class ChatAPI {
     const reader = body.getReader();
     const decoder = new TextDecoder();
     let partialText = '';
-    let annotations: Annotation[] = [];
+    const annotations: Annotation[] = [];
+    const seenAnnotations = new Set<string>();
     let responseId: string | undefined;
     let terminalReceived = false;
     let firstByteReceived = false;
@@ -785,49 +731,30 @@ export class ChatAPI {
       elapsedMs: Date.now() - startedAt,
     });
 
-    let activities: StreamActivity[] = [];
-    const notifyActivity = () => onActivity?.(activities);
-
-    /** Adds a step, or re-labels one already in flight. */
-    const upsertActivity = (id: string, label: string, activityState: StreamActivity['state']) => {
-      const existing = activities.find(activity => activity.id === id);
-      if (existing) {
-        if (existing.label === label && existing.state === activityState) return;
-        activities = activities.map(activity => (
-          activity.id === id ? { ...activity, label, state: activityState } : activity
-        ));
-      } else {
-        activities = [...activities, { id, label, state: activityState }];
-      }
-      notifyActivity();
+    // Keep insertion order across provider rounds. Publish immutable snapshots
+    // so a later step cannot change a row that React already rendered.
+    const activities = new Map<string, StreamActivity>();
+    const setActivity = (activity: StreamActivity) => {
+      activities.set(activity.id, activity);
+      onActivity?.([...activities.values()]);
     };
-
-    /** Appends streamed reasoning-summary text to the step it belongs to. */
+    const upsertActivity = (id: string, label: string, state: StreamActivity['state']) => {
+      const previous = activities.get(id);
+      if (previous?.label !== label || previous.state !== state) {
+        setActivity({ ...previous, id, label, state });
+      }
+    };
     const appendActivityDetail = (id: string, text: string) => {
       if (!text) return;
-      const existing = activities.find(activity => activity.id === id);
-      if (existing) {
-        activities = activities.map(activity => (
-          activity.id === id ? { ...activity, detail: (activity.detail ?? '') + text } : activity
-        ));
-      } else {
-        activities = [...activities, {
-          id,
-          label: ACTIVITY_LABELS.reasoning,
-          state: 'active' as const,
-          detail: text,
-        }];
-      }
-      notifyActivity();
+      const previous = activities.get(id);
+      setActivity({
+        id, label: ACTIVITY_LABELS.reasoning, state: 'active', ...previous,
+        detail: (previous?.detail ?? '') + text,
+      });
     };
-
     const completeActivity = (id: string) => {
-      const existing = activities.find(activity => activity.id === id);
-      if (!existing || existing.state !== 'active') return;
-      activities = activities.map(activity => (
-        activity.id === id ? { ...activity, state: 'done' as const } : activity
-      ));
-      notifyActivity();
+      const previous = activities.get(id);
+      if (previous?.state === 'active') setActivity({ ...previous, state: 'done' });
     };
 
     const state = () => ({ partialText, annotations, responseId });
@@ -943,6 +870,7 @@ export class ChatAPI {
           }
           break;
         }
+        case 'response.refusal.delta':
         case 'response.output_text.delta':
           partialText += parsedData.delta || '';
           notifyChunk();
@@ -953,11 +881,6 @@ export class ChatAPI {
           notifyChunk();
           break;
 
-        case 'response.refusal.delta':
-          partialText += parsedData.delta || '';
-          notifyChunk();
-          break;
-
         case 'response.refusal.done':
           if (!partialText && typeof parsedData.refusal === 'string') {
             partialText = parsedData.refusal;
@@ -965,26 +888,22 @@ export class ChatAPI {
           notifyChunk();
           break;
 
-        case 'response.output_text.annotation.added': {
-          const annotation = annotationFromSSE(parsedData.annotation);
-          if (annotation) {
-            annotations = mergeAnnotations(annotations, [annotation]);
-            notifyChunk();
+        case 'response.output_text.annotation.added':
+        case 'response.content_part.done': {
+          const items = eventType === 'response.content_part.done' ? parsedData.part?.annotations : [parsedData.annotation];
+          if (!Array.isArray(items)) break;
+          const before = annotations.length;
+          for (const item of items) {
+            const annotation = annotationFromSSE(item);
+            if (!annotation) continue;
+            const key = annotationKey(annotation);
+            if (seenAnnotations.has(key)) continue;
+            seenAnnotations.add(key);
+            annotations.push(annotation);
           }
+          if (annotations.length !== before) notifyChunk();
           break;
         }
-
-        case 'response.content_part.done':
-          if (Array.isArray(parsedData.part?.annotations)) {
-            const incoming = parsedData.part.annotations
-              .map(annotationFromSSE)
-              .filter((annotation): annotation is Annotation => annotation !== null);
-            if (incoming.length) {
-              annotations = mergeAnnotations(annotations, incoming);
-              notifyChunk();
-            }
-          }
-          break;
 
         // An upstream Responses API completion is not the application terminal
         // event. The PHP proxy may continue a tool chain after this event.
@@ -992,7 +911,7 @@ export class ChatAPI {
           break;
 
         case 'chat.stream.completed':
-          activities.forEach(activity => completeActivity(activity.id));
+          for (const id of activities.keys()) completeActivity(id);
           terminalReceived = true;
           break;
 
@@ -1002,7 +921,7 @@ export class ChatAPI {
           const label = activityLabel(item?.name) ?? activityLabel(item?.type);
           if (label) {
             const id = item?.id
-              ?? `item_${typeof parsedData.output_index === 'number' ? parsedData.output_index : activities.length}`;
+              ?? `item_${typeof parsedData.output_index === 'number' ? parsedData.output_index : activities.size}`;
             upsertActivity(id, label, 'active');
           }
           break;
@@ -1233,18 +1152,15 @@ export class ChatAPI {
    * reject rather than resolve — otherwise the client wipes its transcript
    * while the server keeps answering from the context the user deleted.
    */
-  private static async assertConversationCleared(
+  static async #assertConversationCleared(
     action: 'clearConversation' | 'deleteConversation',
     conversationId: string
   ): Promise<{ success: boolean }> {
-    const result = await fetchAPI<{ success?: boolean }>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      body: JSON.stringify({
-        action,
-        ...(action === 'deleteConversation' ? { delete_intent: 'user_confirmed_v1' } : {}),
-        client_conversation_id: conversationId,
-        expected_identity_id: this.expectedIdentityId,
-      }),
+    const result = await post<{ success?: boolean }>(ENV.ENDPOINTS.CHAT, {
+      action,
+      ...(action === 'deleteConversation' ? { delete_intent: 'user_confirmed_v1' } : {}),
+      client_conversation_id: conversationId,
+      expected_identity_id: ChatAPI.#expectedIdentityId,
     });
     if (result?.success !== true) {
       throw new APIError('The server did not confirm the conversation was cleared', {
@@ -1256,40 +1172,32 @@ export class ChatAPI {
   }
 
   static async clearConversation(conversationId: string): Promise<{ success: boolean }> {
-    return this.assertConversationCleared('clearConversation', conversationId);
+    return ChatAPI.#assertConversationCleared('clearConversation', conversationId);
   }
 
   static async deleteConversation(conversationId: string): Promise<{ success: boolean }> {
-    return this.assertConversationCleared('deleteConversation', conversationId);
+    return ChatAPI.#assertConversationCleared('deleteConversation', conversationId);
   }
 
   static async listSavedConversations(
     options: CursorPageOptions & { includeArchived?: boolean } = {},
   ): Promise<SavedConversationListResponse> {
-    return fetchAPI<SavedConversationListResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'listSavedConversations',
-        ...(options.limit === undefined ? {} : { limit: options.limit }),
-        ...(options.cursor ? { cursor: options.cursor } : {}),
-        ...(options.includeArchived === undefined ? {} : { include_archived: options.includeArchived }),
-      })),
-    });
+    return ChatAPI.#postProtected({
+      action: 'listSavedConversations',
+      ...(options.limit === undefined ? {} : { limit: options.limit }),
+      ...(options.cursor ? { cursor: options.cursor } : {}),
+      ...(options.includeArchived === undefined ? {} : { include_archived: options.includeArchived }),
+    }, options.signal);
   }
 
   static async getSavedConversation(
     conversationId: string,
     options: { signal?: AbortSignal } = {},
   ): Promise<SavedConversationResponse> {
-    return fetchAPI<SavedConversationResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'getSavedConversation',
-        client_conversation_id: conversationId,
-      })),
-    });
+    return ChatAPI.#postProtected({
+      action: 'getSavedConversation',
+      client_conversation_id: conversationId,
+    }, options.signal);
   }
 
   static async clearSavedConversation(
@@ -1299,17 +1207,14 @@ export class ChatAPI {
     },
     signal: AbortSignal,
   ): Promise<SavedConversationResponse> {
-    const result = await fetchAPI<SavedConversationResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST', signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'clearSavedConversation', client_conversation_id: request.id,
-        title: request.title, expected_revision: request.expectedRevision,
-        operation_id: request.operationId, resume_only: !!request.resumeOnly, clear_intent: 'user_confirmed_v1',
-        ...(request.expectedRevision === 0 && !request.resumeOnly ? {
-          initial_pinned: !!request.initialPinned, initial_archived: !!request.initialArchived,
-        } : {}),
-      })),
-    });
+    const result = await ChatAPI.#postProtected<SavedConversationResponse>({
+      action: 'clearSavedConversation', client_conversation_id: request.id,
+      title: request.title, expected_revision: request.expectedRevision,
+      operation_id: request.operationId, resume_only: !!request.resumeOnly, clear_intent: 'user_confirmed_v1',
+      ...(request.expectedRevision === 0 && !request.resumeOnly ? {
+        initial_pinned: !!request.initialPinned, initial_archived: !!request.initialArchived,
+    } : {}),
+    }, signal);
     const row = result?.conversation;
     if (result?.success !== true || row?.id !== request.id || !Array.isArray(row.messages)
       || row.messages.length || row.message_count !== 0 || typeof row.clear_pending !== 'boolean'
@@ -1325,15 +1230,11 @@ export class ChatAPI {
     expectedRevision: number,
     options: { signal?: AbortSignal } = {},
   ): Promise<SavedConversationResponse> {
-    return fetchAPI<SavedConversationResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'upsertSavedConversation',
-        conversation,
-        expected_revision: expectedRevision,
-      })),
-    });
+    return ChatAPI.#postProtected({
+      action: 'upsertSavedConversation',
+      conversation,
+      expected_revision: expectedRevision,
+    }, options.signal);
   }
 
   static async deleteSavedConversation(
@@ -1341,16 +1242,12 @@ export class ChatAPI {
     expectedRevision: number,
     options: { signal?: AbortSignal } = {},
   ): Promise<{ success: true }> {
-    return fetchAPI<{ success: true }>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'deleteSavedConversation',
-        delete_intent: 'user_confirmed_v1',
-        client_conversation_id: conversationId,
-        expected_revision: expectedRevision,
-      })),
-    });
+    return ChatAPI.#postProtected({
+      action: 'deleteSavedConversation',
+      delete_intent: 'user_confirmed_v1',
+      client_conversation_id: conversationId,
+      expected_revision: expectedRevision,
+    }, options.signal);
   }
 
   static async setSavedConversationState(
@@ -1359,17 +1256,13 @@ export class ChatAPI {
     changes: { pinned?: boolean | null; archived?: boolean | null },
     options: { signal?: AbortSignal } = {},
   ): Promise<SavedConversationStateResponse> {
-    return fetchAPI<SavedConversationStateResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'setSavedConversationState',
-        client_conversation_id: conversationId,
-        expected_metadata_revision: expectedMetadataRevision,
-        ...('pinned' in changes ? { pinned: changes.pinned } : {}),
-        ...('archived' in changes ? { archived: changes.archived } : {}),
-      })),
-    });
+    return ChatAPI.#postProtected({
+      action: 'setSavedConversationState',
+      client_conversation_id: conversationId,
+      expected_metadata_revision: expectedMetadataRevision,
+      ...('pinned' in changes ? { pinned: changes.pinned } : {}),
+      ...('archived' in changes ? { archived: changes.archived } : {}),
+    }, options.signal);
   }
 
   static async submitChatFeedback(
@@ -1382,77 +1275,55 @@ export class ChatAPI {
     },
     options: { signal?: AbortSignal } = {},
   ): Promise<ChatFeedbackResponse> {
-    const csrfToken = this.resolveCsrfToken();
-    return fetchAPI<ChatFeedbackResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify({
-        action: 'submitChatFeedback',
-        response_id: feedback.responseId,
-        turn_id: feedback.turnId,
-        ...(feedback.conversationId ? { client_conversation_id: feedback.conversationId } : {}),
-        rating: feedback.rating,
-        ...(feedback.reason?.trim() ? { reason: feedback.reason.trim() } : {}),
-        ...(this.expectedIdentityId ? { expected_identity_id: this.expectedIdentityId } : {}),
-        ...(csrfToken ? { _xfToken: csrfToken } : {}),
-      }),
-    });
+    const csrfToken = ChatAPI.#resolveCsrfToken();
+    return post(ENV.ENDPOINTS.CHAT, {
+      action: 'submitChatFeedback',
+      response_id: feedback.responseId,
+      turn_id: feedback.turnId,
+      ...(feedback.conversationId ? { client_conversation_id: feedback.conversationId } : {}),
+      rating: feedback.rating,
+      ...(feedback.reason?.trim() ? { reason: feedback.reason.trim() } : {}),
+      ...(ChatAPI.#expectedIdentityId ? { expected_identity_id: ChatAPI.#expectedIdentityId } : {}),
+      ...(csrfToken ? { _xfToken: csrfToken } : {}),
+    }, options.signal);
   }
 
   static async uploadChatAttachment(
     file: File,
     options: { conversationId?: string; signal?: AbortSignal } = {},
   ): Promise<ChatAttachmentResponse> {
-    const csrfToken = this.resolveCsrfToken();
-    if (!csrfToken) {
-      throw new APIError('The secure page token is unavailable. Reload the page and try again.', {
-        code: 'csrf_unavailable',
-        retryable: false,
-      });
-    }
+    const csrfToken = ChatAPI.#requireCsrfToken();
     const body = new FormData();
     body.set('action', 'uploadChatAttachment');
     body.set('file', file, file.name);
-    body.set('expected_identity_id', this.expectedIdentityId);
+    body.set('expected_identity_id', ChatAPI.#expectedIdentityId);
     body.set('_xfToken', csrfToken);
     if (options.conversationId) body.set('client_conversation_id', options.conversationId);
 
-    return fetchAPI<ChatAttachmentResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body,
-    }, UPLOAD_REQUEST_TIMEOUT_MS);
+    return post(ENV.ENDPOINTS.CHAT, body, options.signal);
   }
 
   static async deleteChatAttachment(
     attachmentId: string,
     options: { signal?: AbortSignal } = {},
   ): Promise<ChatAttachmentDeleteResponse> {
-    return fetchAPI<ChatAttachmentDeleteResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'deleteChatAttachment',
-        attachment_id: attachmentId,
-      })),
-    });
+    return ChatAPI.#postProtected({
+      action: 'deleteChatAttachment',
+      attachment_id: attachmentId,
+    }, options.signal);
   }
 
   static async listConversationShares(
     options: ConversationShareListOptions = {},
   ): Promise<ConversationShareListResponse> {
-    return fetchAPI<ConversationShareListResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'listConversationShares',
-        ...(options.limit === undefined ? {} : { limit: options.limit }),
-        ...(options.cursor ? { cursor: options.cursor } : {}),
-        ...(options.conversationId === undefined
-          ? {}
-          : { client_conversation_id: options.conversationId }),
-      })),
-    });
+    return ChatAPI.#postProtected({
+      action: 'listConversationShares',
+      ...(options.limit === undefined ? {} : { limit: options.limit }),
+      ...(options.cursor ? { cursor: options.cursor } : {}),
+      ...(options.conversationId === undefined
+        ? {}
+        : { client_conversation_id: options.conversationId }),
+    }, options.signal);
   }
 
   static async createConversationShare(
@@ -1460,172 +1331,59 @@ export class ChatAPI {
     expectedRevision: number,
     options: { expiresIn?: number; signal?: AbortSignal } = {},
   ): Promise<ConversationShareCreateResponse> {
-    return fetchAPI<ConversationShareCreateResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'createConversationShare',
-        client_conversation_id: conversationId,
-        expected_revision: expectedRevision,
-        ...(options.expiresIn === undefined ? {} : { expires_in: options.expiresIn }),
-      })),
-    });
+    return ChatAPI.#postProtected({
+      action: 'createConversationShare',
+      client_conversation_id: conversationId,
+      expected_revision: expectedRevision,
+      ...(options.expiresIn === undefined ? {} : { expires_in: options.expiresIn }),
+    }, options.signal);
   }
 
   static async getConversationShare(
     token: string,
     options: { signal?: AbortSignal } = {},
   ): Promise<ConversationShareResponse> {
-    return fetchAPI<ConversationShareResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify({ action: 'getConversationShare', token }),
-    });
+    return post(ENV.ENDPOINTS.CHAT, { action: 'getConversationShare', token }, options.signal);
   }
 
   static async revokeConversationShare(
     shareId: string,
     options: { signal?: AbortSignal } = {},
   ): Promise<{ success: true }> {
-    return fetchAPI<{ success: true }>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'revokeConversationShare',
-        share_id: shareId,
-      })),
-    });
+    return ChatAPI.#postProtected({
+      action: 'revokeConversationShare',
+      share_id: shareId,
+    }, options.signal);
   }
 
   static async exportSavedChatData(
     options: { signal?: AbortSignal } = {},
   ): Promise<SavedChatDataExportResponse> {
-    return fetchAPI<SavedChatDataExportResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'exportSavedChatData',
-      })),
-    });
+    return ChatAPI.#postProtected({
+      action: 'exportSavedChatData',
+    }, options.signal);
   }
 
   static async deleteAllSavedChatData(
     options: { signal?: AbortSignal } = {},
   ): Promise<DeleteAllSavedChatDataResponse> {
-    return fetchAPI<DeleteAllSavedChatDataResponse>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      signal: options.signal,
-      body: JSON.stringify(this.protectedPayload({
-        action: 'deleteAllSavedChatData',
-      })),
-    });
+    return ChatAPI.#postProtected({
+      action: 'deleteAllSavedChatData',
+    }, options.signal);
   }
 
   /** The only telemetry transport; callers cannot add content-bearing fields. */
   static async submitClientTelemetry(payload: ClientTelemetryPayload): Promise<void> {
-    await fetchAPI<{ success: boolean }>(ENV.ENDPOINTS.CHAT, {
-      method: 'POST',
-      keepalive: true,
-      body: JSON.stringify({ action: 'clientTelemetry', ...payload }),
-    });
+    await post<{ success: boolean }>(ENV.ENDPOINTS.CHAT, { action: 'clientTelemetry', ...payload }, undefined, true);
   }
 
   static async requestTTS(
     text: string,
     options: TTSRequestOptions = {}
   ): Promise<Blob> {
-    // Deadline covers the body read, not just the headers: a worker that
-    // accepts the connection and stalls would otherwise leave the audio
-    // queue wedged and silence every later reply.
-    const deadline = withDeadline(TTS_REQUEST_TIMEOUT_MS, options.signal);
-    try {
-      let response: Response;
-      try {
-        response = await fetch(`${apiBase}${ENV.ENDPOINTS.TTS}`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text,
-            expected_identity_id: this.expectedIdentityId,
-            ...(options.voice ? { voice: options.voice } : {}),
-          }),
-          signal: deadline.signal,
-        });
-      } catch (error) {
-        if (deadline.timedOut()) {
-          throw new APIError('TTS request timed out', {
-            code: 'tts_timeout',
-            retryable: true,
-          });
-        }
-        if (options.signal?.aborted || isAbortError(error)) throw error;
-        throw new APIError('TTS network request failed', {
-          code: 'tts_network_error',
-          retryable: true,
-        });
-      }
-
-      if (!response.ok) {
-        // The error-body read still runs under the deadline: a stalled
-        // non-2xx response must surface as tts_timeout, not as a bare
-        // AbortError callers would mistake for a user cancellation.
-        let errorData;
-        try {
-          errorData = await readErrorResponse(response);
-        } catch (readError) {
-          if (deadline.timedOut()) {
-            throw new APIError('TTS request timed out', {
-              code: 'tts_timeout',
-              retryable: true,
-            });
-          }
-          if (options.signal?.aborted || isAbortError(readError)) throw readError;
-          throw new APIError('TTS network request failed', {
-            code: 'tts_network_error',
-            retryable: true,
-          });
-        }
-        // readErrorResponse swallows body-read failures (including a deadline
-        // abort) into {}; the deadline check must still win over the status.
-        if (deadline.timedOut()) {
-          throw new APIError('TTS request timed out', {
-            code: 'tts_timeout',
-            retryable: true,
-          });
-        }
-        const code = errorCode(errorData) ?? 'tts_request_failed';
-        if (isIdentityLockResponse(response.status, code)) notifyIdentityChanged();
-        throw new APIError(errorMessage(errorData, 'TTS request failed'), {
-          status: response.status,
-          code,
-          retryable: isRetryableStatus(response.status),
-          retryAfterMs: retryAfterMs(response, errorData),
-        });
-      }
-
-      const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
-      if (!contentType.startsWith('audio/')) {
-        throw new APIError('TTS service returned a non-audio response', {
-          status: response.status,
-          code: 'invalid_tts_content_type',
-          retryable: true,
-        });
-      }
-
-      try {
-        return await response.blob();
-      } catch (error) {
-        if (deadline.timedOut()) {
-          throw new APIError('TTS request timed out', {
-            code: 'tts_timeout',
-            retryable: true,
-          });
-        }
-        throw error;
-      }
-    } finally {
-      deadline.clear();
-    }
+    return post(ENV.ENDPOINTS.TTS, {
+      text, expected_identity_id: ChatAPI.#expectedIdentityId,
+      ...(options.voice ? { voice: options.voice } : {}),
+    }, options.signal);
   }
 }

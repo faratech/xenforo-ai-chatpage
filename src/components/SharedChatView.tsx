@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BannerAlert, Spinner } from './StartupPrimitives';
 import type { Conversation } from '../types';
 import type { MessageView } from '../services/chatPanels';
@@ -7,8 +7,7 @@ import { BrandMark } from './icons';
 import { PendingMessage } from './PendingMessage';
 
 const noopEdit = () => false;
-const noopRetry = () => {};
-const noopRegenerate = () => {};
+const noop = () => {};
 
 interface SharedChatViewProps {
   token: string;
@@ -109,11 +108,9 @@ export const SharedChatView: React.FC<SharedChatViewProps> = ({
       </div>
       <div className="chat-messages-container" role="region" aria-label="Shared chat messages" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         {!conversation && !error && (
-          <div role="status" style={{ minHeight: 220, display: 'grid', placeItems: 'center' }}>
-            <div style={{ textAlign: 'center', color: 'var(--wf-muted)' }}>
-              <Spinner size={24} aria-hidden />
-              <p style={{ margin: '8px 0 0' }}>Loading shared chat…</p>
-            </div>
+          <div role="status" className="wf-app-center">
+            <Spinner aria-hidden />
+            Loading shared chat…
           </div>
         )}
         {error && (
@@ -127,19 +124,18 @@ export const SharedChatView: React.FC<SharedChatViewProps> = ({
           </div>
         )}
         {conversation?.messages.map(message => (
-          <React.Fragment key={message.id}>
-            <MessageComponent
-              msg={message}
-              userAvatar=""
-              userName="Shared participant"
-              onEdit={noopEdit}
-              onRegenerate={noopRegenerate}
-              onRetry={noopRetry}
-              isLastMessage={false}
-              isStreaming={false}
-              isBusy
-            />
-          </React.Fragment>
+        <MessageComponent
+            key={message.id}
+            msg={message}
+            userAvatar=""
+            userName="Shared participant"
+            onEdit={noopEdit}
+            onRegenerate={noop}
+            onRetry={noop}
+            isLastMessage={false}
+            isStreaming={false}
+            isBusy
+          />
         ))}
       </div>
     </main>

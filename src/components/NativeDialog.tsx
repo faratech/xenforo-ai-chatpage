@@ -186,7 +186,6 @@ export interface NativeTextFieldProps {
   autoFocus?: boolean;
   multiline?: boolean;
   minRows?: number;
-  maxRows?: number;
   maxLength?: number;
   min?: number;
   max?: number;
@@ -196,95 +195,50 @@ export interface NativeTextFieldProps {
   monospace?: boolean;
   className?: string;
   style?: React.CSSProperties;
-  inputRef?: React.Ref<HTMLInputElement & HTMLTextAreaElement>;
 }
 
-export const NativeTextField: React.FC<NativeTextFieldProps> = ({
-  id: providedId,
-  label,
-  'aria-label': ariaLabel,
-  value,
-  onChange,
-  onKeyDown,
-  placeholder,
-  helperText,
-  error = false,
-  disabled = false,
-  readOnly = false,
-  required = false,
-  autoFocus = false,
-  multiline = false,
-  minRows = 3,
-  maxLength,
-  min,
-  max,
-  step,
-  type = 'text',
-  spellCheck,
-  monospace = false,
-  className,
-  style,
-}) => {
-  const autoId = useId();
-  const id = providedId ?? autoId;
-  const helperId = helperText ? `${id}-helper` : undefined;
-  const controlClass = `wf-field-control${error ? ' is-error' : ''}${monospace ? ' is-mono' : ''}`;
-
+/** Keep input, textarea and select labels and help linked the same way. */
+function Field({ id, className, style, label, helperText, error, children }: {
+  id: string;
+  className?: string;
+  style?: React.CSSProperties;
+  label?: string;
+  helperText?: React.ReactNode;
+  error?: boolean;
+  children: React.ReactNode;
+}) {
   return (
     <div className={`wf-field${className ? ` ${className}` : ''}`} style={style}>
-      {label && (
-        <label className="wf-field-label" htmlFor={id}>
-          {label}
-        </label>
-      )}
-      {multiline ? (
-        <textarea
-          id={id}
-          className={controlClass}
-          value={value}
-          onChange={onChange}
-          onKeyDown={onKeyDown}
-          placeholder={placeholder}
-          disabled={disabled}
-          readOnly={readOnly}
-          required={required}
-          rows={minRows}
-          maxLength={maxLength}
-          spellCheck={spellCheck}
-          aria-label={ariaLabel}
-          aria-invalid={error || undefined}
-          aria-describedby={helperId}
-          data-autofocus={autoFocus ? 'true' : undefined}
-        />
-      ) : (
-        <input
-          id={id}
-          type={type}
-          className={controlClass}
-          value={value}
-          onChange={onChange}
-          onKeyDown={onKeyDown}
-          placeholder={placeholder}
-          disabled={disabled}
-          readOnly={readOnly}
-          required={required}
-          maxLength={maxLength}
-          min={min}
-          max={max}
-          step={step}
-          spellCheck={spellCheck}
-          aria-label={ariaLabel}
-          aria-invalid={error || undefined}
-          aria-describedby={helperId}
-          data-autofocus={autoFocus ? 'true' : undefined}
-        />
-      )}
+      {label && <label className="wf-field-label" htmlFor={id}>{label}</label>}
+      {children}
       {helperText && (
-        <div id={helperId} className={`wf-field-helper${error ? ' is-error' : ''}`}>
+        <div id={`${id}-helper`} className={`wf-field-helper${error ? ' is-error' : ''}`}>
           {helperText}
         </div>
       )}
     </div>
+  );
+}
+
+export const NativeTextField: React.FC<NativeTextFieldProps> = ({
+  id: providedId, label, helperText, error, autoFocus, multiline, minRows = 3, monospace,
+  className, style, min, max, step, type = 'text', ...input
+}) => {
+  const autoId = useId();
+  const id = providedId ?? autoId;
+  const control = {
+    ...input, id,
+    className: `wf-field-control${error ? ' is-error' : ''}${monospace ? ' is-mono' : ''}`,
+    'aria-invalid': error || undefined,
+    'aria-describedby': helperText ? `${id}-helper` : undefined,
+    'data-autofocus': autoFocus ? 'true' : undefined,
+  };
+  return (
+    <Field id={id} className={className} style={style} label={label} helperText={helperText} error={error}>
+      {multiline
+        ? <textarea {...control} rows={minRows} />
+        : <input {...control} type={type} min={min} max={max} step={step} />}
+    </Field>
   );
 };
 
@@ -360,10 +314,7 @@ export const NativeSelect: React.FC<NativeSelectProps> = ({
   const helperId = helperText ? `${id}-helper` : undefined;
 
   return (
-    <div className={`wf-field${className ? ` ${className}` : ''}`}>
-      <label className="wf-field-label" htmlFor={id}>
-        {label}
-      </label>
+    <Field id={id} className={className} label={label} helperText={helperText}>
       <select
         id={id}
         className="wf-field-control"
@@ -374,12 +325,7 @@ export const NativeSelect: React.FC<NativeSelectProps> = ({
       >
         {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select>
-      {helperText && (
-        <div id={helperId} className="wf-field-helper">
-          {helperText}
-        </div>
-      )}
-    </div>
+    </Field>
   );
 };
 

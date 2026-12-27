@@ -4,7 +4,7 @@ import { Tooltip } from './Tooltip';
 import {
   BannerAlert,
   Spinner,
-  useMediaMinWidth,
+  useMediaQuery,
 } from './StartupPrimitives';
 import { Icon } from './icons';
 import { useColorMode } from './ColorModeContext';
@@ -101,7 +101,7 @@ function UnavailableAttachments({ disabled }: AttachmentTrayProps) {
 }
 const AttachmentTray = lazyComponent<AttachmentTrayProps>(async () => {
   try {
-    return (await import('./AttachmentTray')).AttachmentTray;
+    return (await import('./AttachmentTray')).ComposerAttachmentTray;
   } catch {
     reportClientEvent('app_error', { errorCode: 'attachment_module' });
     return UnavailableAttachments;
@@ -1155,14 +1155,14 @@ const ChatSession = ({
   const [showExamples, setShowExamples] = useState(true);
   const [usage, setUsage] = useState<UsageData | null>(null);
   const [usageRefresh, setUsageRefresh] = useState(0);
-  const showUsageMeter = useMediaMinWidth(600) && !isGuest;
+  const showUsageMeter = useMediaQuery('(min-width:600px)', true) && !isGuest;
   const [autoFollow, setAutoFollow] = useState(true);
   const [unseenContent, setUnseenContent] = useState(false);
   const [searchTarget, setSearchTarget] = useState<{
     conversationId: string; ids: string[]; index: number;
   }>();
   const clearSearchTarget = useCallback(() => setSearchTarget(undefined), []);
-  const [reduceMotion, setReduceMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
   const [announcement, setAnnouncement] = useState('');
   const isStandalone = window.top === window.self;
 
@@ -3213,13 +3213,6 @@ const ChatSession = ({
     return () => controller.abort();
   }, [showUsageMeter, usageRefresh, userId]);
 
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const handleChange = (event: MediaQueryListEvent) => setReduceMotion(event.matches);
-    media.addEventListener('change', handleChange);
-    return () => media.removeEventListener('change', handleChange);
-  }, []);
-
   // Both entry points share a transient read. The result never becomes a
   // message and cannot block a send or arrive in a different conversation.
   const handleUsageCommand = useCallback(async (
@@ -4945,7 +4938,6 @@ const ChatSession = ({
     )}>
       <AttachmentTray
         key={currentConversationId}
-        compact
         signedIn
         conversationId={currentConversationId}
         attachments={currentComposerAttachments}

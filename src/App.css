@@ -2292,6 +2292,31 @@
   line-height: 1.4;
 }
 
+#react-chat-container .wf-detail,
+#react-chat-container .wf-note {
+  margin: 6px 0 0;
+  color: var(--wf-muted);
+  font-size: 0.75rem;
+}
+
+#react-chat-container .wf-note {
+  margin: 4px 0 10px;
+  font-size: 0.875rem;
+}
+
+#react-chat-container .wf-keys { margin: 0; font-size: 0.875rem; }
+#react-chat-container .wf-keys kbd {
+  padding: 2px 6px;
+  border: 1px solid var(--wf-border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--wf-hover);
+  color: var(--wf-muted);
+  font: inherit;
+  font-weight: 600;
+  font-size: 12px;
+}
+
 #react-chat-container .wf-section-divided {
   border-top: 1px solid var(--wf-border);
   padding-top: 24px;

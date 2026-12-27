@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Tooltip } from './Tooltip';
+import { ManagementHeading } from './ManagementHeading';
 import { BannerAlert, Spinner, useCompactLayout } from './StartupPrimitives';
 import { Icon } from './icons';
 import {
@@ -185,31 +185,14 @@ export const AccountDataDialog = ({
         maxWidth="sm"
         aria-labelledby="account-data-title"
       >
-        <NativeDialogTitle id="account-data-title" style={{ position: 'relative', paddingRight: 52 }}>
-          <div>
-            <div>
-              <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>Your AI chat data</div>
-              <div style={{ fontSize: '0.82rem', fontWeight: 400, color: 'var(--wf-muted)' }}>
-                Export or remove saved product data
-              </div>
-            </div>
-          </div>
-          <Tooltip title="Close">
-            <span>
-              <button
-                type="button"
-                className="wf-icon-btn"
-                aria-label="Close account data"
-                onClick={requestClose}
-                disabled={operation !== null}
-                style={{ position: 'absolute', right: 12, top: 12 }}
-              >
-                <Icon name="close" />
-              </button>
-            </span>
-          </Tooltip>
-        </NativeDialogTitle>
-
+        <ManagementHeading
+          id="account-data-title"
+          title="Your AI chat data"
+          subtitle="Export or remove saved product data"
+          closeLabel="Close account data"
+          onClose={requestClose}
+          disabled={operation !== null}
+        />
         <NativeDialogContent dividers>
           {!signedIn ? (
             <BannerAlert severity="info">Sign in to export or delete your saved AI chat data.</BannerAlert>
@@ -222,13 +205,13 @@ export const AccountDataDialog = ({
               )}
 
               <section aria-labelledby="account-export-heading">
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
+                <div className="wf-row" style={{ justifyContent: 'space-between' }}>
                   <div style={{ maxWidth: 420, flex: '1 1 240px' }}>
                     <h3 id="account-export-heading" className="wf-section-title">Download a copy</h3>
-                    <p style={{ margin: '8px 0 0', fontSize: '0.875rem', color: 'var(--wf-muted)' }}>
+                    <p className="wf-note">
                       Download JSON containing saved conversations, feedback, attachment metadata, and share records.
                     </p>
-                    <p style={{ margin: '6px 0 0', fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
+                    <p className="wf-detail">
                       Uploaded file contents and provider conversation mappings are not embedded in this export.
                     </p>
                   </div>
@@ -247,19 +230,19 @@ export const AccountDataDialog = ({
               </section>
 
               <section aria-labelledby="account-delete-heading" className="wf-section-divided">
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', alignItems: 'center' }}>
+                <div className="wf-row" style={{ justifyContent: 'space-between' }}>
                   <div style={{ maxWidth: 420, flex: '1 1 240px' }}>
                     <h3 id="account-delete-heading" className="wf-section-title" style={{ color: 'var(--wf-error)' }}>Delete all saved chat data</h3>
                     <p style={{ margin: '8px 0 0', fontSize: '0.875rem' }}>
                       Permanently remove saved conversations, feedback, uploads, share snapshots, and chat-app telemetry from WindowsForum.
                     </p>
-                    <p style={{ margin: '6px 0 0', fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
+                    <p className="wf-detail">
                       Provider conversation mappings are not deleted by this action. They follow a separate 30-day cleanup process.
                     </p>
-                    <p style={{ margin: '6px 0 0', fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
-                      After the server confirms deletion, this app will ask the parent chat surface to clear this browser’s account-scoped chat data.
+                    <p className="wf-detail">
+                      After the server confirms deletion, chat clears this account’s local data in this browser.
                     </p>
-                    <p style={{ margin: '6px 0 0', fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
+                    <p className="wf-detail">
                       To stop stale devices restoring deleted chats, WindowsForum retains only owner-scoped, one-way conversation ID hashes for up to 365 days. They contain no raw conversation ID, title, or message text.
                     </p>
                   </div>
@@ -319,10 +302,10 @@ export const AccountDataDialog = ({
                 : 'This check is case-sensitive.'}
             />
             <hr style={{ margin: 0, border: 'none', borderTop: '1px solid var(--wf-border)' }} />
-            <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
-              Provider conversation mappings are not part of this deletion and remain subject to their separate 30-day cleanup process.
+            <p className="wf-detail">
+              Provider conversation mappings are not deleted by this action. They follow a separate 30-day cleanup process.
             </p>
-            <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
+            <p className="wf-detail">
               A one-way, owner-scoped deletion guard may remain for up to 365 days solely to prevent stale-device restoration; it contains no transcript content.
             </p>
           </div>

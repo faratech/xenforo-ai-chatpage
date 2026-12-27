@@ -3,7 +3,7 @@ import { Tooltip } from './Tooltip';
 import { BannerAlert } from './StartupPrimitives';
 import { Icon } from './icons';
 import { NativeChip } from './NativeDialog';
-import { APIError, ChatAPI } from '../services/api';
+import { ChatAPI } from '../services/api';
 import type { ChatAttachment } from '../services/api';
 import { useChatDialogs } from '../services/chatPanels';
 import { reportClientEvent } from '../services/telemetry';
@@ -95,10 +95,7 @@ export interface AttachmentTrayProps {
   diagnosticCapability?: DiagnosticAttachmentCapability;
   /** Composer's UTF-8 message limit, used only for the optional long-paste offer. */
   maxMessageBytes?: number;
-  /**
-   * Optional server cleanup hook. The chip remains when this rejects (for
-   * example, when the backend reports that a saved case still uses the file).
-   */
+  /** The chip remains if server cleanup fails. */
   onRemoveAttachment?: (attachment: ChatAttachment) => void | Promise<void>;
 }
 
@@ -107,38 +104,20 @@ const fileExtension = (name: string): string => {
   return dot < 0 ? '' : name.slice(dot + 1).toLocaleLowerCase();
 };
 
-const kindForMime = (mime: string): AttachmentKind | null => {
-  if (IMAGE_MIMES.has(mime)) return 'image';
-  if (TEXT_MIMES.has(mime)) return 'text';
-  return null;
-};
-
-const kindForExtension = (extension: string): AttachmentKind | null => {
-  if (IMAGE_EXTENSIONS.has(extension)) return 'image';
-  if (TEXT_EXTENSIONS.has(extension)) return 'text';
-  return null;
-};
-
-const attachmentKind = (file: File, diagnostics = false): AttachmentKind | null => {
-  const mimeKind = kindForMime(file.type.toLocaleLowerCase());
-  const extensionKind = diagnostics && DIAGNOSTIC_EXTENSIONS.has(fileExtension(file.name))
-    ? 'text' : kindForExtension(fileExtension(file.name));
-  if (mimeKind && extensionKind && mimeKind !== extensionKind) return null;
-  return mimeKind ?? extensionKind;
-};
-
-const hasKindMismatch = (file: File, diagnostics = false): boolean => {
-  const mimeKind = kindForMime(file.type.toLocaleLowerCase());
-  const extensionKind = diagnostics && DIAGNOSTIC_EXTENSIONS.has(fileExtension(file.name))
-    ? 'text' : kindForExtension(fileExtension(file.name));
-  return mimeKind !== null && extensionKind !== null && mimeKind !== extensionKind;
+const attachmentKind = (file: File, diagnostics = false): AttachmentKind | 'mismatch' | null => {
+  const mime = file.type.toLowerCase();
+  const ext = fileExtension(file.name);
+  const fromMime = IMAGE_MIMES.has(mime) ? 'image' : TEXT_MIMES.has(mime) ? 'text' : null;
+  const fromName = IMAGE_EXTENSIONS.has(ext) ? 'image'
+    : TEXT_EXTENSIONS.has(ext) || (diagnostics && DIAGNOSTIC_EXTENSIONS.has(ext)) ? 'text' : null;
+  return fromMime && fromName && fromMime !== fromName ? 'mismatch' : fromMime ?? fromName;
 };
 
 const validateFile = (file: File, capability?: DiagnosticAttachmentCapability): string | null => {
-  if (hasKindMismatch(file, capability?.enabled)) {
+  const kind = attachmentKind(file, capability?.enabled);
+  if (kind === 'mismatch') {
     return `${file.name}: file type and extension mismatch — the content type and filename extension point to different file kinds. Rename the file or choose a file whose type and extension agree.`;
   }
-  const kind = attachmentKind(file, capability?.enabled);
   if (!kind) return `${file.name}: choose a JPG, PNG, WebP, TXT, CSV, or JSON${capability?.enabled ? ', LOG, XML, or text NFO' : ''} file.`;
   if (file.size < 1) return `${file.name}: empty files cannot be uploaded.`;
   const limit = kind === 'image'
@@ -158,7 +137,7 @@ export const formatAttachmentSize = (bytes: number): string => {
 };
 
 const uploadErrorMessage = (error: unknown, fileName: string): string => {
-  if (error instanceof APIError || error instanceof Error) {
+  if (error instanceof Error) {
     return `${fileName}: ${error.message}`;
   }
   return `${fileName}: the upload could not be completed.`;
@@ -168,7 +147,7 @@ const uploadErrorMessage = (error: unknown, fileName: string): string => {
  * Member-only upload surface. Files are validated locally for fast feedback,
  * then uploaded immediately so parents only receive server-issued handles.
  */
-export const AttachmentTray = ({
+function useAttachments({
   signedIn,
   attachments,
   onChange,
@@ -180,10 +159,10 @@ export const AttachmentTray = ({
   compact = false,
   diagnosticCapability,
   maxMessageBytes,
-}: AttachmentTrayProps) => {
+}: AttachmentTrayProps) {
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
-  const compactTriggerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const latestAttachmentsRef = useRef<readonly ChatAttachment[]>(attachments);
   const onBusyChangeRef = useRef(onBusyChange);
@@ -344,69 +323,33 @@ export const AttachmentTray = ({
     await performUploads(validFiles, validationErrors);
   }, [capability, conversationId, limit, performUploads, unavailable]);
 
-  const resetFileInput = () => {
-    if (inputRef.current) inputRef.current.value = '';
-  };
-
   const handleFileInput = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
-    resetFileInput();
-    void uploadFiles(files);
-  };
-
-  const handleDragEnter = (event: React.DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    if (unavailable) return;
-    dragDepthRef.current += 1;
-    setDragActive(true);
-  };
-
-  const handleDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-    if (dragDepthRef.current === 0) setDragActive(false);
-  };
-
-  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    dragDepthRef.current = 0;
-    setDragActive(false);
-    if (unavailable) return;
-    void uploadFiles(Array.from(event.dataTransfer.files));
-  };
-
-  const handlePaste = (event: React.ClipboardEvent<HTMLDivElement>) => {
-    if (unavailable) return;
-    const files = Array.from(event.clipboardData.items)
-      .filter(item => item.kind === 'file')
-      .map(item => item.getAsFile())
-      .filter((file): file is File => file !== null);
-    if (files.length === 0) return;
-    event.preventDefault();
+    event.target.value = '';
     void uploadFiles(files);
   };
 
   useEffect(() => {
-    if (!compact) return undefined;
-    const composer = compactTriggerRef.current?.closest<HTMLElement>('.wf-composer-shell');
+    const region = triggerRef.current;
+    const composer = compact ? region?.closest<HTMLElement>('.wf-composer-shell') : region;
     if (!composer) return undefined;
 
     // The browser handles dragged text itself.
     const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
     const onDragEnter = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
+      if (compact && !hasFiles(event)) return;
       event.preventDefault();
       if (unavailable) return;
       dragDepthRef.current += 1;
       setDragActive(true);
     };
     const onDragOver = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
+      if (compact && !hasFiles(event)) return;
       event.preventDefault();
       if (!unavailable && event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
     };
     const onDragLeave = (event: DragEvent) => {
-      if (!hasFiles(event)) return;
+      if (compact && !hasFiles(event)) return;
       event.preventDefault();
       dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
       if (dragDepthRef.current === 0) setDragActive(false);
@@ -453,18 +396,14 @@ export const AttachmentTray = ({
       void uploadFiles(files);
     };
 
-    composer.addEventListener('dragenter', onDragEnter);
-    composer.addEventListener('dragover', onDragOver);
-    composer.addEventListener('dragleave', onDragLeave);
-    composer.addEventListener('drop', onDrop);
-    composer.addEventListener('paste', onPaste);
-    return () => {
-      composer.removeEventListener('dragenter', onDragEnter);
-      composer.removeEventListener('dragover', onDragOver);
-      composer.removeEventListener('dragleave', onDragLeave);
-      composer.removeEventListener('drop', onDrop);
-      composer.removeEventListener('paste', onPaste);
-    };
+    const controller = new AbortController();
+    const { signal } = controller;
+    composer.addEventListener('dragenter', onDragEnter, { signal });
+    composer.addEventListener('dragover', onDragOver, { signal });
+    composer.addEventListener('dragleave', onDragLeave, { signal });
+    composer.addEventListener('drop', onDrop, { signal });
+    composer.addEventListener('paste', onPaste, { signal });
+    return () => controller.abort();
   }, [compact, unavailable, uploadFiles, capability, maxMessageBytes, conversationId]);
 
   const removeAttachment = async (attachment: ChatAttachment) => {
@@ -550,13 +489,20 @@ export const AttachmentTray = ({
     void uploadFiles([new File([pastedDraft.text], 'pasted-diagnostic.txt', { type: 'text/plain' })], pastedDraft);
   };
 
+  const changeReview = (index: number, edit: Partial<Pick<ReviewFile, 'text' | 'included'>>) => {
+    setReview(current => current && ({
+      ...current, files: current.files.map((item, i) => i === index ? { ...item, ...edit } : item),
+    }));
+  };
+
+  const rowStyle = compact ? { order: 1, flex: '1 0 100%' } : undefined;
   const reviewDialog = !dialogs ? review && (
     // Keep the notice off the textarea row. Shrinking the autosizing input
     // during review can retrigger resize observers in the same frame.
     <BannerAlert
       severity="info"
       role="status"
-      style={compact ? { order: 1, flex: '1 0 100%' } : undefined}
+      style={rowStyle}
       action={<button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={cancelReview}>Cancel review</button>}
     >
       Loading diagnostic review…
@@ -577,10 +523,7 @@ export const AttachmentTray = ({
               <div key={index} className="wf-card">
                 <dialogs.Checkbox
                   checked={included}
-                  onChange={event => setReview(current => current && ({
-                    ...current,
-                    files: current.files.map((item, fileIndex) => fileIndex === index ? { ...item, included: event.target.checked } : item),
-                  }))}
+                  onChange={event => changeReview(index, { included: event.target.checked })}
                   label={`Include ${file.name}`}
                 />
                 {!included && <p role="status" style={{ margin: '4px 0 0', fontSize: '0.85rem', color: 'var(--wf-muted)' }}>{file.name} will be excluded.</p>}
@@ -592,10 +535,7 @@ export const AttachmentTray = ({
                     <dialogs.TextField
                       label={`Reviewed text for ${file.name}`}
                       value={text}
-                      onChange={event => setReview(current => current && ({
-                        ...current,
-                        files: current.files.map((item, fileIndex) => fileIndex === index ? { ...item, text: event.target.value } : item),
-                      }))}
+                      onChange={event => changeReview(index, { text: event.target.value })}
                       multiline
                       minRows={4}
                       disabled={!included}
@@ -609,10 +549,7 @@ export const AttachmentTray = ({
                         className="wf-btn wf-btn-outlined wf-btn-sm"
                         style={{ alignSelf: 'flex-start' }}
                         disabled={!included}
-                        onClick={() => setReview(current => current && ({
-                          ...current,
-                          files: current.files.map((item, fileIndex) => fileIndex === index ? { ...item, text: suggestion.text } : item),
-                        }))}
+                        onClick={() => changeReview(index, { text: suggestion.text })}
                       >
                         Apply {suggestion.count} suggested redactions to {file.name}
                       </button>
@@ -646,21 +583,9 @@ export const AttachmentTray = ({
     </dialogs.Dialog>
   );
 
-  if (!signedIn) {
-    return (
-      <BannerAlert severity="info" variant="outlined">
-        Sign in to attach screenshots, logs, or text files to this chat.
-      </BannerAlert>
-    );
-  }
-
-  const fileIcon = <Icon name="file" size={15} />;
-
-  const cloudUploadIcon = <Icon name="cloudUp" size={22} style={{ color: dragActive ? 'var(--wf-primary)' : 'inherit' }} />;
-
   const percent = progress ? Math.round(100 * progress.completed / progress.total) : 0;
   const uploadProgress = busy && progress && (
-    <div aria-live="polite" style={compact ? { order: 1, flex: '1 0 100%' } : undefined}>
+    <div aria-live="polite" style={rowStyle}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 4, fontSize: '0.75rem', color: 'var(--wf-muted)' }}>
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           Uploading {Math.min(progress.completed + 1, progress.total)} of {progress.total}: {progress.fileName}
@@ -677,157 +602,175 @@ export const AttachmentTray = ({
     </div>
   );
 
-  if (compact) {
-    return (
-      <div style={{ display: 'contents' }} aria-busy={busy}>
-        {reviewDialog}
-        <div
-          ref={compactTriggerRef}
-          id={`${inputId}-compact-trigger`}
-          role="region"
-          aria-label="File attachment drop zone"
-          aria-describedby={`${inputId}-guidance`}
-          style={{
-            minHeight: 34,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 5,
-            flex: '0 0 auto',
-            borderRadius: 10,
-            background: dragActive ? 'var(--wf-hover)' : 'transparent',
-            outline: dragActive ? '1px dashed var(--wf-primary)' : 'none',
-          }}
-        >
-          <Tooltip title={remaining === 0 ? 'Attachment limit reached' : 'Attach screenshots or files'}>
-            <span>
-              <button
-                type="button"
-                className="wf-icon-btn"
-                disabled={unavailable || remaining === 0}
-                aria-label="Attach screenshots or files"
-                style={{ color: 'var(--wf-muted)', padding: 6 }}
-                onClick={() => inputRef.current?.click()}
-              >
-                <Icon name="paperclip" size={18} />
+  const chips = attachments.length > 0 && (
+    <div
+      aria-label="Attached files"
+      className={compact ? undefined : 'wf-row'}
+      style={compact ? {
+        order: -1,
+        flex: '1 0 100%',
+        width: '100%',
+        minWidth: 0,
+        display: 'flex',
+        flexWrap: 'nowrap',
+        gap: 4,
+        overflowX: 'auto',
+        overscrollBehaviorX: 'contain',
+        paddingBottom: 2,
+      } : undefined}
+    >
+      {attachments.map(attachment => (
+        <NativeChip
+          key={attachment.id}
+          icon={<Icon name="file" size={15} />}
+          label={`${attachment.name} · ${formatAttachmentSize(attachment.size)}`}
+          disabled={disabled}
+          onDelete={busy ? undefined : () => void removeAttachment(attachment)}
+          deleteLabel={`Remove ${attachment.name}`}
+          className={compact ? 'wf-attach-chip-compact' : undefined}
+        />
+      ))}
+    </div>
+  );
+  const fileInput = (
+    <input ref={inputRef} id={inputId} type="file" accept={accept} multiple hidden onChange={handleFileInput} />
+  );
+  const notices = (
+    <>
+      {uploadProgress}
+      {preparing && <span role="status" style={rowStyle}>Preparing local diagnostic preview…</span>}
+
+      {compact && pastedDraft && capability && !busy && (
+        <BannerAlert
+          severity="info"
+          style={rowStyle}
+          action={(
+            <>
+              <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={reviewPastedText} disabled={unavailable || remaining === 0}>
+                Review pasted text
               </button>
-              <input
-                ref={inputRef}
-                id={inputId}
-                type="file"
-                accept={accept}
-                multiple
-                hidden
-                onChange={handleFileInput}
-              />
-            </span>
-          </Tooltip>
-          <span
-            id={`${inputId}-guidance`}
-            className="wf-sr-only"
-            style={attachments.length ? { display: 'none' } : undefined}
-          >
-            Add a screenshot, log, or text file · {remaining} slots available
+              <button type="button" className="wf-icon-btn" aria-label="Close" onClick={() => setPastedDraft(null)}>×</button>
+            </>
+          )}
+        >
+          This draft exceeds the message limit. You can review the pasted text as a diagnostic attachment.
+        </BannerAlert>
+      )}
+
+      {compact && uploadedPaste && capability && !busy && (
+        <BannerAlert
+          severity="success"
+          role="status"
+          style={rowStyle}
+          action={(
+            <>
+              <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={selectUploadedPaste}>
+                Select pasted text
+              </button>
+              <button type="button" className="wf-icon-btn" aria-label="Close" onClick={() => setUploadedPaste(null)}>×</button>
+            </>
+          )}
+        >
+          Diagnostic attached. The original text remains in your draft; remove it if you do not want to send it as a message.
+        </BannerAlert>
+      )}
+
+      {error && (
+        <BannerAlert
+          severity="error"
+          role="alert"
+          style={rowStyle}
+          onClose={() => setError(null)}
+        >
+          {error}
+        </BannerAlert>
+      )}
+    </>
+  );
+  return {
+    inputId, triggerRef, dragActive, unavailable, busy, capability, limit, remaining,
+    reviewDialog, chips, notices, fileInput, pickFile: () => inputRef.current?.click(),
+  };
+}
+
+type ActiveTrayProps = Omit<AttachmentTrayProps, 'compact'>;
+
+/** The application uses only the compact picker. Keep the standalone drop zone out of its download. */
+export const ComposerAttachmentTray = (props: ActiveTrayProps) => {
+  const { inputId, triggerRef, dragActive, unavailable, busy, remaining, reviewDialog, chips, notices, fileInput, pickFile }
+    = useAttachments({ ...props, compact: true });
+  const { attachments } = props;
+  return (
+    <div style={{ display: 'contents' }} aria-busy={busy}>
+      {reviewDialog}
+      <div
+        ref={triggerRef}
+        id={`${inputId}-compact-trigger`}
+        role="region"
+        aria-label="File attachment drop zone"
+        aria-describedby={`${inputId}-guidance`}
+        style={{
+          minHeight: 34,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 5,
+          flex: '0 0 auto',
+          borderRadius: 10,
+          background: dragActive ? 'var(--wf-hover)' : 'transparent',
+          outline: dragActive ? '1px dashed var(--wf-primary)' : 'none',
+        }}
+      >
+        <Tooltip title={remaining === 0 ? 'Attachment limit reached' : 'Attach screenshots or files'}>
+          <span>
+            <button
+              type="button"
+              className="wf-icon-btn"
+              disabled={unavailable || remaining === 0}
+              aria-label="Attach screenshots or files"
+              style={{ color: 'var(--wf-muted)', padding: 6 }}
+              onClick={pickFile}
+            >
+              <Icon name="paperclip" size={18} />
+            </button>
+            {fileInput}
           </span>
-        </div>
-
-        {attachments.length > 0 && (
-          <div
-            aria-label="Attached files"
-            style={{
-              order: -1,
-              flex: '1 0 100%',
-              width: '100%',
-              minWidth: 0,
-              display: 'flex',
-              flexWrap: 'nowrap',
-              gap: 4,
-              overflowX: 'auto',
-              overscrollBehaviorX: 'contain',
-              paddingBottom: 2,
-            }}
-          >
-            {attachments.map(attachment => (
-              <NativeChip
-                key={attachment.id}
-                icon={fileIcon}
-                label={`${attachment.name} · ${formatAttachmentSize(attachment.size)}`}
-                disabled={disabled}
-                onDelete={busy ? undefined : () => void removeAttachment(attachment)}
-                deleteLabel={`Remove ${attachment.name}`}
-                className="wf-attach-chip-compact"
-              />
-            ))}
-          </div>
-        )}
-
-        {uploadProgress}
-        {preparing && <span role="status" style={{ flex: '1 0 100%', fontSize: '0.75rem', color: 'var(--wf-muted)' }}>Preparing local diagnostic preview…</span>}
-
-        {pastedDraft && capability && !busy && (
-          <BannerAlert
-            severity="info"
-            style={{ order: 1, flex: '1 0 100%' }}
-            action={(
-              <>
-                <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={reviewPastedText} disabled={unavailable || remaining === 0}>
-                  Review pasted text
-                </button>
-                <button type="button" className="wf-icon-btn" aria-label="Close" onClick={() => setPastedDraft(null)}>×</button>
-              </>
-            )}
-          >
-            This draft exceeds the message limit. You can review the pasted text as a diagnostic attachment.
-          </BannerAlert>
-        )}
-
-        {uploadedPaste && capability && !busy && (
-          <BannerAlert
-            severity="success"
-            role="status"
-            style={{ order: 1, flex: '1 0 100%' }}
-            action={(
-              <>
-                <button type="button" className="wf-btn wf-btn-inherit wf-btn-sm" onClick={selectUploadedPaste}>
-                  Select pasted text
-                </button>
-                <button type="button" className="wf-icon-btn" aria-label="Close" onClick={() => setUploadedPaste(null)}>×</button>
-              </>
-            )}
-          >
-            Diagnostic attached. The original text remains in your draft; remove it if you do not want to send it as a message.
-          </BannerAlert>
-        )}
-
-        {error && (
-          <BannerAlert
-            severity="error"
-            role="alert"
-            style={{ order: 1, flex: '1 0 100%' }}
-            action={<button type="button" className="wf-icon-btn" aria-label="Close" onClick={() => setError(null)}>×</button>}
-          >
-            {error}
-          </BannerAlert>
-        )}
+        </Tooltip>
+        <span
+          id={`${inputId}-guidance`}
+          className="wf-sr-only"
+          style={attachments.length ? { display: 'none' } : undefined}
+        >
+          Add a screenshot, log, or text file · {remaining} slots available
+        </span>
       </div>
-    );
-  }
 
+      {chips}
+      {notices}
+    </div>
+  );
+};
+
+export const AttachmentTray = ({ compact, ...props }: AttachmentTrayProps) => {
+  if (!props.signedIn) return (
+    <BannerAlert severity="info" variant="outlined">
+      Sign in to attach screenshots, logs, or text files to this chat.
+    </BannerAlert>
+  );
+  return compact ? <ComposerAttachmentTray {...props} /> : <DropZone {...props} />;
+};
+
+function DropZone(props: ActiveTrayProps) {
+  const { inputId, triggerRef, dragActive, unavailable, busy, capability, limit, remaining,
+    reviewDialog, chips, notices, fileInput, pickFile } = useAttachments(props);
   return (
     <div className="wf-stack-sm" aria-busy={busy}>
       {reviewDialog}
       <div
+        ref={triggerRef}
         role="region"
         tabIndex={unavailable ? -1 : 0}
         aria-label="File attachment drop zone"
         aria-describedby={`${inputId}-guidance`}
-        onDragEnter={handleDragEnter}
-        onDragOver={(event) => {
-          event.preventDefault();
-          if (!unavailable) event.dataTransfer.dropEffect = 'copy';
-        }}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-        onPaste={handlePaste}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -837,13 +780,13 @@ export const AttachmentTray = ({
           padding: '9px 12px',
           border: `1px dashed ${dragActive ? 'var(--wf-primary)' : 'var(--wf-border)'}`,
           borderRadius: 12,
-          color: disabled ? 'var(--wf-muted)' : 'var(--wf-muted)',
+          color: 'var(--wf-muted)',
           background: dragActive ? 'var(--wf-hover)' : 'transparent',
           transition: 'border-color 120ms ease, background-color 120ms ease',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
-          {cloudUploadIcon}
+          <Icon name="cloudUp" size={22} style={{ color: dragActive ? 'var(--wf-primary)' : 'inherit' }} />
           <div style={{ minWidth: 0 }}>
             <div style={{ color: 'var(--wf-text)', fontWeight: 700, fontSize: '0.875rem' }}>
               Drop or paste files here
@@ -861,50 +804,15 @@ export const AttachmentTray = ({
           className="wf-btn wf-btn-outlined wf-btn-sm"
           disabled={unavailable || remaining === 0}
           style={{ flexShrink: 0 }}
-          onClick={() => inputRef.current?.click()}
+          onClick={pickFile}
         >
           <Icon name="paperclip" size={16} />
           Add files
         </button>
-        <input
-          ref={inputRef}
-          id={inputId}
-          type="file"
-          accept={accept}
-          multiple
-          hidden
-          onChange={handleFileInput}
-        />
+        {fileInput}
       </div>
-
-      {preparing && <span role="status" style={{ fontSize: '0.75rem', color: 'var(--wf-muted)' }}>Preparing local diagnostic preview…</span>}
-
-      {uploadProgress}
-
-      {error && (
-        <BannerAlert
-          severity="error"
-          role="alert"
-          action={<button type="button" className="wf-icon-btn" aria-label="Close" onClick={() => setError(null)}>×</button>}
-        >
-          {error}
-        </BannerAlert>
-      )}
-
-      {attachments.length > 0 && (
-        <div className="wf-row" aria-label="Attached files">
-          {attachments.map(attachment => (
-            <NativeChip
-              key={attachment.id}
-              icon={fileIcon}
-              label={`${attachment.name} · ${formatAttachmentSize(attachment.size)}`}
-              disabled={disabled}
-              onDelete={busy ? undefined : () => void removeAttachment(attachment)}
-              deleteLabel={`Remove ${attachment.name}`}
-            />
-          ))}
-        </div>
-      )}
+      {notices}
+      {chips}
     </div>
   );
-};
+}
