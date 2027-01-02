@@ -1977,10 +1977,13 @@
 #react-chat-container .wf-sidebar-footer {
   padding: 8px;
 }
-/* The forum isolates its page body. Native chat overlays need to clear
-   both the phone tabs and the sticky forum notices (z-index 800). */
-/* The mobile drawer stays mounted while closed. Only raise visible overlays. */
-#XF .p-body:has(#react-chat-container :is(.wf-dialog-surface[data-open='true'], .wf-mobile-modal:not([aria-hidden='true']), .wf-floating-menu, .wf-floating-popover)) {
+/* Only raise open chat overlays above the forum tabs and notices. The drawer
+   stays mounted while closed. Track each overlay separately so Firefox
+   recomputes the layer when an actions menu is replaced with a dialog. */
+#XF .p-body:has(#react-chat-container .wf-dialog-surface[data-open='true']),
+#XF .p-body:has(#react-chat-container .wf-mobile-modal:not([aria-hidden='true'])),
+#XF .p-body:has(#react-chat-container .wf-floating-menu),
+#XF .p-body:has(#react-chat-container .wf-floating-popover) {
   z-index: 810 !important;
 }
 #react-chat-container .wf-swipe-area {
