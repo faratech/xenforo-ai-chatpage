@@ -91,6 +91,11 @@ export async function smallScreens(browser, origin, openPage) {
       });
       const pane = page.locator('.chat-messages-container');
       const label = viewport.width + 'x' + viewport.height;
+      const assertPageBehindTabs = async () => {
+        const layer = await page.locator('.p-body').evaluate(node => globalThis.getComputedStyle(node).zIndex);
+        assert.equal(layer, '1', label + ' closed chat overlays must leave forum navigation accessible');
+      };
+      await assertPageBehindTabs();
       const room = await pane.evaluate(element => element.clientHeight);
       if (viewport.height === 360) assert(room >= 90, label + ' shows only ' + room + 'px of the chat');
       if (viewport.width === 390) {
@@ -146,6 +151,9 @@ export async function smallScreens(browser, origin, openPage) {
         await page.waitForTimeout(250);
         await closed('.wf-history-mobile-drawer [aria-label="Close chat history"]', 'history');
         await page.locator('.wf-history-mobile-drawer').getByRole('button', { name: 'Settings' }).click({ trial: true });
+        await page.locator('.wf-history-mobile-drawer [aria-label="Close chat history"]').click();
+        await page.locator('.wf-history-mobile-drawer').waitFor({ state: 'hidden' });
+        await assertPageBehindTabs();
       }
       assert.deepEqual(errors, []);
     } finally { await context.close(); }

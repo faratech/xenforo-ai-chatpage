@@ -1979,7 +1979,8 @@
 }
 /* The forum isolates its page body. Native chat overlays need to clear
    both the phone tabs and the sticky forum notices (z-index 800). */
-#XF .p-body:has(#react-chat-container :is(.wf-dialog-surface[data-open='true'], .wf-mobile-modal, .wf-floating-menu, .wf-floating-popover)) {
+/* The mobile drawer stays mounted while closed. Only raise visible overlays. */
+#XF .p-body:has(#react-chat-container :is(.wf-dialog-surface[data-open='true'], .wf-mobile-modal:not([aria-hidden='true']), .wf-floating-menu, .wf-floating-popover)) {
   z-index: 810 !important;
 }
 #react-chat-container .wf-swipe-area {
