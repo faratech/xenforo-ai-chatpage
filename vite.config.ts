@@ -209,7 +209,9 @@ export default defineConfig(({ command, mode }) => {
               },
               // The file picker and every modal dialog share these primitives. Keep
               // them out of the panels, which must survive a failed download here.
-              { name: 'AttachmentTray', priority: 4, test: /\/src\/components\/(AttachmentTray\.tsx|MessageOverlays\.tsx|chatDialogs\.ts)$/ },
+              // Image review is only opened from the attachment tray. Share its
+              // lazy chunk to avoid a second download when reviewing a screenshot.
+              { name: 'AttachmentTray', priority: 4, test: /\/src\/components\/(AttachmentTray\.tsx|ImageReview\.tsx|MessageOverlays\.tsx|chatDialogs\.ts)$/ },
               // Compress related dialogs together. Keep their dependencies in
               // shared chunks so these optional routes stay off the startup path.
               {
